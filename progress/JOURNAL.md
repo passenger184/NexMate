@@ -1150,3 +1150,45 @@ latest `Version` row (off by one); it now uses `get_doc_before_save()`.
 Open product decision, recorded not changed: the 100-field projection bound
 refuses Item (132), Sales Order (170) and Sales Invoice (233) live. The
 implementation follows the spec; whether to raise the bound is a product call.
+
+## 2026-09-29 — Metadata projection null-contract fix — CLOSED, committed and pushed
+
+OpenSpec change `fix-metadata-projection-null-contract`. Committed
+`458e601992a6e292503b46b506dc052a4dfe7272` (parent `54dc291`) and pushed to
+`origin/main` as a normal non-force fast-forward; `main` and `origin/main` are
+both at `458e601`. **CLOSED.**
+
+Closed a producer/consumer representation-contract gap: the projection passed a
+nullable `label` through unchanged and the strict inference consumer refused the
+whole payload with HTTP 422, so 270 of 398 metadata-eligible DocTypes failed
+closed at the consumer. Producer-side normalization only — nullable string
+attributes to `""`, nullable boolean flags to `false`, integer `reqd`/`read_only`
+to `bool`, same five keys, all other valid values preserved, and the
+pre-existing blanket `str(value)` coercion removed as the arbitrary scalar
+coercion the approved decision forbids. `service/auth.py` deliberately unchanged
+and still strict; `audit.py` byte-identical to the prior baseline; audit
+vocabulary, authorization, policy, ceilings and business-read behavior
+unchanged.
+
+Evidence: 657 Python tests OK (1 skipped, 0 failures; baseline 633, +24 additive
+tests), 189 focused tests OK, OpenSpec strict valid, changes 2/0, specs 14/0,
+`git diff --check` clean, sweep **270 failing / 128 clean → 0 failing / 398
+clean** with no unrelated failures, live `Customer` and `DocShare` HTTP 200,
+employee and child-table/Single/nonexistent/wildcard denials preserved, zero
+`erpnext_read` calls on the metadata path, exactly one committed
+`doctype_schema` audit event per successful resolution. Business-read 6/6
+baseline preserved; the 4/4 rerun here is a strict subset that omitted the
+`Administrator` row, and `erpnext_read.py` is byte-identical to `54dc291`.
+
+Two open items carried forward, deliberately not closed here: **Task 16.3
+remains unchecked** (browser-rendered Desk hop untested; no browser available
+and none installed to work around it), and **audit durability under Frappe
+request rollback remains a separate future hardening item** — a request failing
+after its audit write leaves no trace, because the ordinary rollback destroys
+the row; recorded only, with no compensating write, no `flags.commit()`, no new
+vocabulary and no rollback handling. Also noted: the first post-change live
+request returned 417 until the long-running Frappe web worker was restarted to
+reload the edited module (module-lifetime behaviour of the dev deployment, not
+a code defect). No production-readiness, write or cloud-consent implication.
+The three pre-existing untracked exclusions (`.commandcode/commands/`,
+`.commandcode/skills/`, `docs/OPEN_SOURCE_LAUNCH_SPEC.md`) were left untouched.

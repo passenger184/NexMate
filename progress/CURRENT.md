@@ -1,10 +1,119 @@
 # progress/CURRENT.md — Current State
 
-**Last updated:** 2026-09-29 — `retire-chat-only-developer-capability-model` implemented and offline-verified (568 Python tests OK / 1 skipped), migrated on test Bench site `frontend` under migration approval subject to the backup gate, and live-verified for the control-plane metadata path. The fixed `chat-only` scope is replaced by a generic authenticated scope; Developer capability is derived live from Frappe roles; DocType metadata is served in-process under capability plus the administrator-controlled `NexMate Settings` policy (`all | allowlist`, fail-closed, uncached); the three legacy `/tools/erpnext/*` routes are removed. `audit.py` unchanged; `erpnext_read.py` changed only in three operational bound constants, aligned to the approved service ceilings (100 rows / 50 fields / 131072 bytes). The metadata field bound is configurable: default 300 fields, immutable ceiling 500, byte ceiling 131072; at the default every DocType observed live on the test site is served, the widest being Sales Invoice at 233 fields. M7 remains closed and authoritative; no M8.
+**Last updated:** 2026-09-29 — `fix-metadata-projection-null-contract` implemented, verified and **committed and pushed at `458e601`** (parent `54dc291`; `main` and `origin/main` both at `458e601`). **CLOSED.** A producer/consumer representation-contract gap: the Frappe metadata projection passed a nullable `label` through unchanged, and the strictly-validating inference consumer refused the whole payload with HTTP 422, so metadata for any DocType containing an unlabelled field failed closed at the consumer. The producer now emits a **total** projection — exactly the same five attributes `fieldname`, `fieldtype`, `label`, `reqd`, `read_only`, none ever `null`: nullable string attributes normalize to `""`, nullable boolean flags to `false`, and integer `reqd`/`read_only` normalize to `bool`, with all other already-valid values preserved unchanged and **no arbitrary blanket scalar coercion introduced**. The consumer was deliberately left strict; `service/auth.py` is byte-identical. No key was dropped, no fieldtype special-cased, and audit vocabulary, authorization, policy, ceilings and business-read behavior are unchanged; `audit.py` is byte-identical to the prior baseline. Measured before the fix on test site `frontend`: 270 of 398 metadata-eligible DocTypes produced a projection the consumer refused, 128 were clean; after the fix **398/398 pass**. Only `label` was ever observed null — the other four attributes had zero nulls across the eligible population, and the contract is stated as an invariant rather than as an observation. Evidence: 657 Python tests OK (1 skipped, 0 failures), 189 focused metadata/gateway tests OK, `openspec validate --strict` valid for the change, changes 2 passed / 0 failed, specs 14 passed / 0 failed, `git diff --check` clean, live `Customer` and `DocShare` round trips HTTP 200, employee and child-table/Single/nonexistent/wildcard denials preserved, zero `erpnext_read` calls on the metadata path, exactly one committed `doctype_schema` audit event per successful resolution. **Still open:** Task 16.3 (browser-rendered Desk hop) is **not** satisfied and remains unchecked — no browser is available in this environment and none was installed to work around that; and audit durability under Frappe request rollback is recorded as a **separate future hardening item**, explicitly not part of this fix. M7 remains closed and authoritative; no M8.
+**Prior:** 2026-09-29 — `retire-chat-only-developer-capability-model` implemented and offline-verified (568 Python tests OK / 1 skipped), migrated on test Bench site `frontend` under migration approval subject to the backup gate, and live-verified for the control-plane metadata path. The fixed `chat-only` scope is replaced by a generic authenticated scope; Developer capability is derived live from Frappe roles; DocType metadata is served in-process under capability plus the administrator-controlled `NexMate Settings` policy (`all | allowlist`, fail-closed, uncached); the three legacy `/tools/erpnext/*` routes are removed. `audit.py` unchanged; `erpnext_read.py` changed only in three operational bound constants, aligned to the approved service ceilings (100 rows / 50 fields / 131072 bytes). The metadata field bound is configurable: default 300 fields, immutable ceiling 500, byte ceiling 131072; at the default every DocType observed live on the test site is served, the widest being Sales Invoice at 233 fields. M7 remains closed and authoritative; no M8.
 **Prior:** 2026-09-27 — U5 `frappe-native-authorized-erpnext-reads` implemented and verified (457 Python tests OK / 1 skipped, Node harness passing), then live-verified on test Bench site `frontend` (Frappe 16.31.0 / ERPNext 16.33.0) under explicit project-owner approval: migration exit 0 with all four NexMate DocTypes persisting and no orphan deletion, the two-user authorization matrix, byte-identical anti-oracle output, and a credential-absent authorized read. ERPNext business-record reads are now authorized in the Frappe request process against `frappe.session.user`. Still not obtained: adapter-level field-level `permlevel` (L-7), and forged-`site` and oversized-list rejection, which are offline-verified only. M7 remains closed and authoritative; no M8.
 **Prior:** 2026-09-26 — documentation reconciliation of post-M7 project state completed under the documentation-only OpenSpec change `reconcile-post-m7-project-state`. M7 **CLOSED** with final decisions: release NOT READY, production writes DENIED/PENDING (none authorized), cloud consent NO GRANT. No active implementation milestone and no M8. `ARCHITECTURE.md` reconciled forward to delivered M2–M6 plus the two post-M7 routing changes.
 **Current phase:** Historical Phases 1–8 functionally accepted 2026-08-24 with recorded exceptions; M2–M7 closed; no new phase or production-readiness acceptance.
-**Current task:** None active. Work since M7 has been evidence and documentation stabilization, plus the completed and archived U5 change `frappe-native-authorized-erpnext-reads` (commit `486bf52`). No implementation change is in progress. Further implementation work needs a separately approved OpenSpec change.
+**Current task:** None active. The metadata projection null-contract fix `fix-metadata-projection-null-contract` is **CLOSED** — committed and pushed at `458e601`. Work since M7 has been evidence and documentation stabilization, plus the completed and archived U5 change `frappe-native-authorized-erpnext-reads` (commit `486bf52`) and the completed `retire-chat-only-developer-capability-model` and `fix-metadata-projection-null-contract` changes. No implementation change is in progress. Further implementation work needs a separately approved OpenSpec change.
+
+**Open items carried forward, do not read as closed:** (1) **Task 16.3 remains unchecked** — the browser-rendered Desk hop has still not been tested, because no browser binary or playwright/puppeteer cache is available in this environment; the metadata fix deliberately did not address it. (2) **Audit durability under Frappe request rollback is a separate future hardening item** — a request that fails after its audit write leaves no trace of the attempt, because the ordinary request rollback destroys the row; recorded only, with no compensating write, no `flags.commit()`, no new audit vocabulary and no rollback handling introduced by the metadata fix. (3) Still unproven from the earlier U5 pass: adapter-level field-level `permlevel` enforcement (L-7), plus forged-`site` and oversized-list rejection, which remain offline-verified only.
+
+## 2026-09-29 fix-metadata-projection-null-contract — CLOSED, committed and pushed (`458e601`)
+
+OpenSpec change `fix-metadata-projection-null-contract`, committed `458e601`
+(parent `54dc291`) and pushed to `origin/main`; `main` and `origin/main` are both
+at `458e601`. **CLOSED.** Source change is limited to the value-normalization
+block of `doctype_meta.project_meta`; no other source file, test, configuration
+or DocType was modified.
+
+The defect was a producer/consumer **representation-contract** gap rather than
+an authorization, policy or capability failure. `retire-chat-only-developer-capability-model`
+specified the projected attribute *set* and the *bounds* but never the *value
+representation*, so the consumer enforced a scalar guarantee the producer had
+never made. Frappe stores `DocField.label` as NULL when a field is saved without
+one — normal for every Section Break, Column Break and HTML field, and also
+occurring on ordinary data fields — and the old producer passed that NULL
+through verbatim, so the strict consumer refused the entire payload with HTTP
+422.
+
+**What the producer now guarantees (design D22).** The projection is *total*:
+for every projected field, exactly the five declared attributes, each present
+once and each a concrete scalar.
+
+| attribute | representation | null mapping |
+|---|---|---|
+| `fieldname` | `str` | `None` → `""` |
+| `fieldtype` | `str` | `None` → `""` |
+| `label` | `str` | `None` → `""` |
+| `reqd` | `bool` | `None` → `false`; integer → `bool` |
+| `read_only` | `bool` | `None` → `false`; integer → `bool` |
+
+No other value is coerced; a value that is already a `str` or a `bool` crosses
+unchanged. The pre-existing blanket `str(value)` conversion was removed, because
+it was precisely the arbitrary scalar coercion the approved decision forbids; it
+is observationally equivalent on this site (Frappe's `fieldname`/`fieldtype`/
+`label` are `varchar`, therefore always `str` or NULL) and is pinned by test.
+
+**The consumer remains strict, intentionally.** `service/auth.py` is
+byte-identical to the prior baseline; its `str`/`bool`/`int` assertion is the
+enforcement point that makes the producer's guarantee observable, and it still
+refuses a deliberately malformed payload. Relaxing it was considered and
+rejected: it would remove the second of two independent layers, would only fix
+`label` while leaving any future nullable attribute exposed, and would make the
+metadata validator more permissive than its business-read sibling, whose
+producer already guarantees `as_dict(no_nulls=True)`. No key is dropped, no
+fieldtype is special-cased, and the representation is not administrator-
+configurable — that matches D21, which fixes the attribute set as a hardcoded
+invariant. D21 itself was not edited; the D21/D22 relationship is recorded in
+this change's `design.md`, and D22 is stated once.
+
+**Evidence.** 657 Python tests OK (1 skipped, 0 failures; baseline was 633, so
++24 new tests across 13 producer and 11 integration/regression tests, all
+additive with zero removed lines). 189 focused tests OK across
+`test_doctype_schema_policy`, `test_gateway_metadata_dispatch`,
+`test_u5_read_boundary` and `test_erpnext_read_adapter`. `openspec validate
+fix-metadata-projection-null-contract --strict` valid; `--changes` 2 passed /
+0 failed; `--specs` 14 passed / 0 failed; `git diff --check` clean. Controlled
+sweep over all 398 metadata-eligible DocTypes, each projected by the real control
+plane and validated by the real consumer: **270 previously failing / 128 clean
+before the fix → 0 failing / 398 clean after**, with no unrelated failures.
+"Eligible" is structural (`istable=0`, `issingle=0`, non-NexMate) and independent
+of the metadata access policy; the sweep ran under `metadata_access_mode: all`
+with a developer session and is not a claim about authorization. Live on test
+site `frontend` (Frappe 16.31.0 / ERPNext 16.33.0): `Customer` and `DocShare`
+round trips HTTP 200 with `mode: developer`, `confidence: high` and the correct
+`tools.erpnext://` source; `Customer` projects 87 fields with exactly five keys
+per entry, no `None`, strings as `str`, flags as `bool`, 21 empty labels;
+employee metadata refused with the metadata-specific collapse and no sources;
+child table, Single, nonexistent and wildcard DocTypes all denied; the metadata
+path makes zero `erpnext_read.attempt_read` calls; no business value, `options`
+or `permissions` enters metadata context; no shared ERPNext credential is
+introduced or referenced; exactly one committed `doctype_schema` audit event per
+successful resolution, with the ordinary vocabulary. Business-read
+authorization is unchanged — the 6/6 baseline (3 users × 2 fixture customers,
+matching native `frappe.has_permission`) remains authoritative, and the 4/4
+rerun performed here is a strict subset that omitted the `Administrator` row,
+not a replacement for it; `erpnext_read.py` is byte-identical to `54dc291`.
+
+**Scope boundaries held.** `audit.py` byte-identical to the prior baseline
+(`7b6b135a9a90a5113b7c5fd630bacba1`); `service/auth.py`, `erpnext_read.py`,
+`api.py`, `orchestrator.py`, `policy_limits.py`, `hooks.py` and the NexMate
+Settings DocType all byte-identical. Audit vocabulary and authorization behavior
+unchanged. No compensating audit write, no `flags.commit()`, no out-of-band
+write, no new audit vocabulary, no duplicate audit event and no special
+rollback handling were introduced.
+
+**Runtime note, not a product defect.** The first post-change live `Customer`
+request still returned HTTP 417 while the sweep in the same container reported
+398/398 clean, because the long-running Frappe web process had imported
+`doctype_meta` before the edit and kept the old module in memory; the file on
+disk and the rebuilt `.pyc` were already correct. After a backend container
+restart, with no file edited, the identical request returned HTTP 200. This is
+module-lifetime behaviour of the dev deployment, recorded so the run is
+reproducible.
+
+**Not closed by this change.** **Task 16.3 remains OPEN** — the browser-rendered
+Desk hop is still untested, no browser was installed to work around that, and
+Task 16.3 is deliberately left unchecked in the change's `tasks.md`. **Audit
+durability is out of scope** and remains a separate future hardening item: the
+investigation established that the audit row for the previously failing request
+was genuinely written and then destroyed by the ordinary Frappe request
+rollback after the consumer's 422, leaving no trace of the attempt. The observed
+effect is now moot for that scenario, because the successful `Customer` request
+commits its single `doctype_schema` event as normal. Both items require their
+own separately approved OpenSpec change; no production-readiness, write, cloud
+consent or threshold implication is carried by this fix.
 
 ## 2026-09-27 U5 frappe-native-authorized-erpnext-reads — implementation and offline evidence
 
