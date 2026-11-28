@@ -1385,3 +1385,85 @@ and several test files) uncommitted in the worktree. Archive order recorded
 in the change: `x-style-desk-chat-ui` must archive first. No
 production-readiness, write or cloud-consent implication; M7 remains closed
 and authoritative.
+
+## 2026-11-28 — drawer-ui-upgrade implemented, deployed, live-verified (uncommitted)
+
+Change A `drawer-ui-upgrade` applied after the owner's approval with five
+rulings (validated-hint page_context deferred to Change B; escape-first +
+tables, no DOMPurify; Alt+/; separate form-update-proposals change; BYOK +
+capability archived at 0e02b17). Pre-work inspected e696f79 (BYOK +
+resilient streaming, +690 bundle lines) and the current archived
+nexmate-chat-ui spec.
+
+Bundle: floating drawer (12px insets/14px radius/z 1040), resize 360–560
+persisted via clampDrawerWidth, pin/unpin (unpinned DEFAULT, persisted on
+toggle) + click-outside minimize, Alt+/ with dialog precedence, drawer
+stays mounted + per-conversation scroll restore (LRU 20), Markdown pipe
+tables in the escape-first renderer (bounded; malformed falls back to
+text), header flex discipline (min-width 0, truncating 72px capability
+label, 30px hit targets, compact mode below 400px), messages bottom
+padding 22px, ghost action buttons, Frappe theme variables seed the
+neutral --nx-* tokens read-only when theme modes match (re-seeded on Desk
+theme flips). BYOK settings/composer/retry code untouched.
+
+Offline: 789 Python tests OK (1 skipped; no Python touched), Node harness
+exit 0 with 135 checks (new: geometry/z, clamp bounds, pin default +
+persist + lock, outside-click minimize + restore, Alt+/, header
+truncation, per-conversation scroll restore, inert tables incl. hostile
+and malformed). Two harness-only fixes: document listener capture +
+dispatchDocument, and stub Element contains/closest (the click-outside
+handler threw on detached targets without them).
+
+Deploy (task 11): node v24 present in the containers; `bench build --app
+erpnext_ai_copilot` ran but its asset linker skipped the app (bind-mounted
+monorepo: public/ at apps/<app>/public vs the conventional
+apps/<app>/<app>/public) and the clean step removed the assets dir; a
+container-side layout symlink + the runbook copy fallback restored
+serving; assets.json retains the entries; bench clear-cache + Redis
+assets-key clears done; bundle/CSS HTTP 200 with new-code markers. The
+layout finding is recorded for packaging follow-ups, not worked around in
+product code.
+
+Live (real browser, Administrator): floating geometry, z 1040, pin
+unpinned-default, outside-click minimize with state intact, Alt+/ toggle,
+"Developer" label truncating at 72px (a live zero-width collapse was found
+and fixed), bottom-line visibility, ghost actions, BYOK selector
+("deepseek-v4.1-flash") intact — screenshots captured. Table rendering is
+harness-verified; a live table-bearing answer needs a reachable generation
+backend (recorded blocked, not claimed). NOTHING COMMITTED — the owner
+does the visual check first; archive of this change can proceed after
+commit. M7 remains closed and authoritative.
+
+## 2026-11-29 — drawer-ui-upgrade second visual-check round, harness audit, committed
+
+Owner's two pre-commit fixes: (1) bottom-anchored vertical resizing —
+`#cp-panel` anchors `top: auto; right: 12px; bottom: 12px; height:
+calc(100vh - 24px)` so resizing shorter keeps the drawer pinned to the
+bottom-right corner (live drag 696→496px kept the bottom at the 12px
+inset, `copilot.height` persisted); (2) capability indicator legible
+again — the header drops the capability control entirely and the
+composer footer carries a visible text pill (`Developer` / `Employee` +
+chevron) opening the truthful explainer upward; pin glyph replaced with
+a clean Lucide-style pin at the uniform 2px stroke; stale duplicate
+header-cap CSS removed. Spec delta MODIFIES the archived "Capability
+indicator is truthful" requirement (header → composer pill) restating
+all five scenario names (merge-order safe). Live-verified on the test
+Bench with screenshots (both fixes + upward explainer).
+
+Pre-commit harness-count audit (owner-requested): the recorded drop was
+NOT strictly obsolete header-capability assertions — the header rework
+had also silently dropped 17 live checks (streaming display semantics,
+stop semantics, mid-stream failure + Retry, gate-off, buffered fallback,
+per-channel hostile-markup inertness). All 17 restored from the
+committed baseline against the current fixtures and passing unchanged —
+the drop was harness-only; the bundle honors every requirement. Final
+harness: 138 checks, 0 failures, exit 0. Name diff vs HEAD now contains
+only obsolete-assertion removals, renames (theme → ⋯ menu) and the
+navbar → persistent-launcher replacements.
+
+Offline: 789 Python OK (1 skipped), `node --check` clean, strict openspec
+valid, `git diff --check` clean. Deploy: docker cp bundle/CSS into the
+frontend assets dir `sites/assets/erpnext_ai_copilot/` (the URL
+`app_include_css` serves) + `sites/frontend/public/copilot.css` + backend
+monorepo path; caches cleared; HTTP 200 with new markers; browser assets
+force-refreshed. Committed after the owner's confirmation.

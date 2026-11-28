@@ -257,9 +257,12 @@ carries the Frappe-derived scope, validated before history or routing.
 
 ## Desk chat surface (drawer)
 
-In Desk, NexMate opens as a full-height right-side drawer from the navbar
-entry (no floating test toggle in Desk). The header carries history,
-expand/restore, new chat, a NexMate-only theme toggle and close.
+In Desk, NexMate opens as a floating right-side drawer (12px insets,
+resizable 360–560px) from the navbar entry or with **Alt+/**. It starts
+unpinned — clicking the Desk workspace outside it minimizes it without
+losing state — and **Pin** in the header locks it open. The header carries
+history, expand/restore, new chat, a NexMate-only theme toggle, model
+settings and close.
 
 - **History** lists only the caller's own conversations on the current site
   (owner-bounded, most recent 50, snippet from the first user turn) via the

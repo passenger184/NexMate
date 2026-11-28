@@ -8,9 +8,13 @@ conflicting visual details here). `ARCHITECTURE.md` alone owns the
 current/target HLD. The behavioral requirements for this surface live in
 the `nexmate-chat-ui` capability spec (OpenSpec).
 
-The product surface is a full-height right-side drawer opened from the
-Desk navbar/chrome entry — not the standalone preview page, which remains
-the dual-opt-in offline test fixture only.
+The product surface is a floating right-side drawer (12px insets, 14px
+radius, elevation, resizable 360–560px, z-index below Frappe's modal layer)
+opened from the Desk navbar/chrome entry or with **Alt+/** — not the
+standalone preview page, which remains the dual-opt-in offline test fixture
+only. The drawer starts **unpinned**: clicking the Desk workspace outside it
+minimizes it immediately without losing state; **Pin** in the header locks
+it open and persists.
 
 ## Model settings and selector
 

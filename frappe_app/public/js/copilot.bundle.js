@@ -60,7 +60,9 @@
     abortController: null,
     pendingStart: null,
     navObserver: null,
+    themeObserver: null,
     capOpen: false,
+    pinned: false,
     turns: [],
     history: [],
     historyOpen: false,
@@ -86,6 +88,14 @@
       S.conversationId = localStorage.getItem("copilot.conversation") || null;
       S.mode = localStorage.getItem("copilot.mode") || "developer";
       S.theme = localStorage.getItem("copilot.theme") || "light";
+      // Drawer width (360–560), height (420–vh-24) and pin state persist
+      // across reloads; pin defaults to UNPINNED on first run.
+      var w = parseInt(localStorage.getItem("copilot.width"), 10);
+      S.width = clampDrawerWidth(isNaN(w) ? 440 : w);
+      var h = parseInt(localStorage.getItem("copilot.height"), 10);
+      S.height = isNaN(h) ? null : h;
+      var pin = localStorage.getItem("copilot.pinned");
+      S.pinned = pin === "1";
       if (!localStorage.getItem("copilot.theme")) {
         // First use: respect the system preference (NexMate scope only).
         if (window.matchMedia &&
@@ -119,15 +129,131 @@
   // ---------- theme (NexMate scope only — never the Desk theme) ----------
   function applyTheme(theme) {
     S.theme = theme === "dark" ? "dark" : "light";
-    if (S.els.root) S.els.root.dataset.nxTheme = S.theme;
+    if (S.els.root) {
+      S.els.root.dataset.nxTheme = S.theme;
+      seedFrappeTokens();
+    }
     if (S.els.themeBtn) {
       S.els.themeBtn.title = S.theme === "dark"
         ? "Switch to light mode" : "Switch to dark mode";
+    }
+    if (S.els.themeLabel) {
+      S.els.themeLabel.textContent = S.theme === "dark"
+        ? "Switch to light mode" : "Dark mode";
     }
   }
   function toggleTheme() {
     applyTheme(S.theme === "dark" ? "light" : "dark");
     try { localStorage.setItem("copilot.theme", S.theme); } catch (e) { /* ignore */ }
+  }
+
+  // ---------- drawer geometry (floating, 360–560 × 420–vh-24) ----------
+  var DRAWER_MIN_WIDTH = 360;
+  var DRAWER_MAX_WIDTH = 560;
+  var DRAWER_MIN_HEIGHT = 420;
+  function clampDrawerWidth(w) {
+    if (typeof w !== "number" || isNaN(w)) return 440;
+    return Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, w));
+  }
+  function clampDrawerHeight(h) {
+    if (typeof h !== "number" || isNaN(h)) return null;
+    var max = window.innerHeight - 24;
+    return Math.max(DRAWER_MIN_HEIGHT, Math.min(max, h));
+  }
+  function applyDrawerWidth(w) {
+    S.width = clampDrawerWidth(w);
+    if (S.els.panel) S.els.panel.style.width = S.width + "px";
+    return S.width;
+  }
+  function applyDrawerHeight(h) {
+    S.height = clampDrawerHeight(h);
+    if (S.els.panel && S.height) S.els.panel.style.height = S.height + "px";
+    return S.height;
+  }
+  function persistWidth() {
+    try { localStorage.setItem("copilot.width", String(S.width)); } catch (e) { /* ignore */ }
+  }
+  function persistHeight() {
+    if (!S.height) return;
+    try { localStorage.setItem("copilot.height", String(S.height)); } catch (e) { /* ignore */ }
+  }
+  function applyPinned(pinned) {
+    S.pinned = !!pinned;
+    if (S.els.pinBtn) {
+      S.els.pinBtn.setAttribute("aria-pressed", S.pinned ? "true" : "false");
+      S.els.pinBtn.title = S.pinned ? "Unpin (click outside minimizes)"
+                                    : "Pin the drawer open";
+      S.els.pinBtn.classList.toggle("cp-pinned", S.pinned);
+    }
+  }
+  function setPinned(pinned) {
+    applyPinned(pinned);
+    // Persist only on an explicit toggle, never at build time.
+    try { localStorage.setItem("copilot.pinned", S.pinned ? "1" : "0"); }
+    catch (e) { /* ignore */ }
+  }
+  function togglePin() { setPinned(!S.pinned); }
+  function deskThemeMode() {
+    try {
+      var t = document.documentElement.getAttribute("data-theme");
+      return t === "dark" ? "dark" : (t === "light" ? "light" : null);
+    } catch (e) { return null; }
+  }
+  function seedFrappeTokens() {
+    // Read-only seed: the Desk theme's neutral variables prefill NexMate's
+    // surface/text/border fallbacks so Light/Dark Desk modes map cleanly.
+    // Only applied when the Desk theme mode matches the NexMate theme mode;
+    // the accent and status colors are never overridden.
+    if (!S.els.root) return;
+    try {
+      var desk = deskThemeMode();
+      var match = desk && desk === S.theme;
+      S.els.root.dataset.frappeSeed = match ? "1" : "0";
+      if (!match) return;
+      var cs = getComputedStyle(document.documentElement);
+      var colorRe = /^(#(?:[0-9a-f]{3}|[0-9a-f]{6})|rgba?\([^)]+\))$/i;
+      [["--frappe-card-bg", "--card-bg"],
+       ["--frappe-border-color", "--border-color"],
+       ["--frappe-text-color", "--text-color"],
+       ["--frappe-bg-light-gray", "--bg-light-gray"]].forEach(function (pair) {
+        var v = (cs.getPropertyValue(pair[1]) || "").trim();
+        if (v && colorRe.test(v)) S.els.root.style.setProperty(pair[0], v);
+      });
+    } catch (e) { /* stub or unusual theme: defaults remain */ }
+  }
+
+  // ---------- transcript scroll persistence (per conversation) ----------
+  var SCROLL_STORE_MAX = 20;
+  function rememberScroll() {
+    var id = S.conversationId;
+    if (!id || !S.els.messages) return;
+    var store;
+    try { store = JSON.parse(localStorage.getItem("copilot.scroll") || "{}"); }
+    catch (e) { store = {}; }
+    var ids = Object.keys(store);
+    if (ids.length >= SCROLL_STORE_MAX && !(id in store)) {
+      delete store[ids[0]]; // LRU: oldest inserted key evicted first
+    }
+    store[id] = S.els.messages.scrollTop;
+    try { localStorage.setItem("copilot.scroll", JSON.stringify(store)); }
+    catch (e) { /* ignore */ }
+  }
+  function restoreScroll(id) {
+    if (!S.els.messages) return;
+    var store;
+    try { store = JSON.parse(localStorage.getItem("copilot.scroll") || "{}"); }
+    catch (e) { store = {}; }
+    if (id && typeof store[id] === "number") {
+      S.els.messages.scrollTop = Math.min(store[id], S.els.messages.scrollHeight);
+    }
+  }
+  function bindScrollPersistence() {
+    if (!S.els.messages) return;
+    var timer = null;
+    S.els.messages.addEventListener("scroll", function () {
+      if (timer) return;
+      timer = setTimeout(function () { timer = null; rememberScroll(); }, 250);
+    });
   }
 
   // ---------- tiny helpers ----------
@@ -220,6 +346,58 @@
     }
     return out.join("\n");
   }
+  // Markdown pipe tables, rendered inside the escape-first pipeline: the
+  // text is already escaped and inline-formatted, so cells are inert by
+  // construction. Bounded (50 rows / 12 columns); anything malformed or
+  // overbound falls back to plain text lines.
+  function splitTableRow(line) {
+    return line.replace(/^\s*\|/, "").replace(/\|\s*$/, "")
+      .split("|").map(function (c) { return c.trim(); });
+  }
+  function isTableDelimiter(line) {
+    if (line.indexOf("|") === -1 || line.indexOf("-") === -1) return false;
+    var inner = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    return /^\s*:?-{2,}/.test(inner) && /^[\s:|\-]+$/.test(inner);
+  }
+  function renderTables(text) {
+    var lines = text.split("\n");
+    var out = [];
+    var MAX_ROWS = 50, MAX_COLS = 12;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.indexOf("|") !== -1 && line.trim() !== "" &&
+          i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+        var head = splitTableRow(line);
+        if (head.length < 2 || head.length > MAX_COLS) { out.push(line); continue; }
+        var rows = [];
+        var j = i + 2;
+        while (j < lines.length && rows.length < MAX_ROWS &&
+               lines[j].indexOf("|") !== -1 && lines[j].trim() !== "") {
+          rows.push(splitTableRow(lines[j]));
+          j++;
+        }
+        var html = ['<table class="cp-table">', "<thead>", "<tr>"];
+        head.forEach(function (c) { html.push("<th>" + c + "</th>"); });
+        html.push("</tr></thead>");
+        if (rows.length) {
+          html.push("<tbody>");
+          rows.forEach(function (r) {
+            html.push("<tr>");
+            for (var k = 0; k < head.length; k++)
+              html.push("<td>" + (r[k] !== undefined ? r[k] : "") + "</td>");
+            html.push("</tr>");
+          });
+          html.push("</tbody>");
+        }
+        html.push("</table>");
+        out.push(html.join(""));
+        i = j - 1;
+      } else {
+        out.push(line);
+      }
+    }
+    return out.join("\n");
+  }
   function md(src) {
     var out = esc(src == null ? "" : String(src));
     var blocks = [];
@@ -238,6 +416,7 @@
       .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g,
                '<a href="$2" target="_blank" rel="noopener">$1</a>');
     out = renderLists(out);
+    out = renderTables(out);
     out = out.split(/\n{2,}/).map(function (p) {
       p = p.trim();
       if (!p) return "";
@@ -540,6 +719,7 @@
         else if (t.role === "assistant") renderRestored(t.content);
       });
       scrollBottom();
+      restoreScroll(S.conversationId);
       showEmptyIfBlank();
     }).then(null, function () {
       S.conversationId = null;
@@ -681,6 +861,7 @@
         else if (t.role === "assistant") renderRestored(t.content);
       });
       scrollBottom();
+      restoreScroll(id);
       showEmptyIfBlank();
     }).catch(function () {
       appendError("Could not load that conversation.", { kind: "server", status: 0 });
@@ -1323,6 +1504,10 @@
   };
   function updateCapabilityControl() {
     var label = S.mode === "developer" ? "Developer" : "Employee";
+    if (S.els.capBtn) {
+      S.els.capBtn.setAttribute("aria-label", "NexMate capability: " + label);
+      S.els.capBtn.title = "NexMate capability: " + label;
+    }
     if (S.els.capLabel) S.els.capLabel.textContent = label;
     if (S.els.capCurrent) S.els.capCurrent.textContent = label;
     if (S.els.capDesc) S.els.capDesc.textContent = CAP_TEXT[S.mode] || "";
@@ -1333,6 +1518,17 @@
     if (S.els.capBtn) {
       S.els.capBtn.setAttribute("aria-expanded", open ? "true" : "false");
     }
+  }
+  function setMoreMenu(open) {
+    S.moreOpen = open;
+    if (S.els.moreMenu) S.els.moreMenu.classList.toggle("cp-show", open);
+    if (S.els.moreBtn) {
+      S.els.moreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+  }
+  function toggleMoreMenu() {
+    setMoreMenu(!S.moreOpen);
+    if (S.moreOpen) setCapMenu(false);
   }
 
   function askOrchestrate(question, existingShell) {
@@ -1633,82 +1829,39 @@
   }
 
   // ---------- panel build ----------
-  var DESK_ENTRY_RETRY_MS = 250;
-  var DESK_ENTRY_RETRY_MAX = 80; // ~20s of retries, then chrome fallback
-  function deskNavHost() {
-    // Frappe v16 Desk renders header.desktop-navbar; the launcher joins the
-    // right-side cluster so it sits before the avatar/bell flex. Older desk
-    // shapes remain as fallbacks.
-    return document.querySelector("header.desktop-navbar .right-nav")
-      || document.querySelector("header.desktop-navbar")
-      || document.querySelector(".navbar-right")
-      || document.querySelector("#navbar")
-      || document.querySelector(".navbar")
-      || null;
-  }
-  function placeLauncher(btn) {
-    var host = deskNavHost();
-    if (!host) return null;
-    var avatar = null;
-    var AVATAR_SELECTORS = [".avatar", ".frappe-avatar", ".user-avatar"];
-    for (var i = 0; i < AVATAR_SELECTORS.length; i++) {
-      avatar = host.querySelector(AVATAR_SELECTORS[i]);
-      if (avatar) break;
-    }
-    if (avatar && avatar.parentElement) {
-      avatar.parentElement.insertBefore(btn, avatar);
-    } else {
-      host.insertBefore(btn, host.firstChild);
-    }
-    var label = "header.desktop-navbar";
-    if (host.className) {
-      label += " ." + String(host.className).trim().split(/\s+/)[0];
-    }
-    return label;
-  }
-  function watchDeskNav(btn) {
-    // Desk route changes can re-render the navbar shell; re-insert the
-    // launcher whenever it is detached from the document.
-    if (typeof MutationObserver !== "function") return;
-    if (S.navObserver) {
-      try { S.navObserver.disconnect(); } catch (e) { /* stale */ }
-    }
-    S.navObserver = new MutationObserver(function () {
-      if (document.getElementById("cp-entry")) return;
-      var placed = placeLauncher(btn);
-      if (placed) S.entryPoint = placed;
-    });
-    S.navObserver.observe(document.body, { childList: true, subtree: true });
-  }
-  function addDeskEntry(attempt) {
-    // The Desk entry point replaces the floating test toggle in Desk. The
-    // v16 navbar may not exist yet at DOMContentLoaded, so wait for it with
-    // bounded retries before falling back to a chrome-anchored launcher.
-    attempt = attempt || 0;
+  function mountLauncher() {
+    // Persistent floating launcher on the page chrome: visible on EVERY
+    // Frappe route (home, workspaces, lists, forms, reports) whenever the
+    // drawer is closed/minimized, hidden while it is open. Mounted on
+    // document.body so no Desk route change can ever unmount it.
     if (document.getElementById("cp-entry")) return;
     var holder = el("div");
     holder.innerHTML =
-      '<button id="cp-entry" class="cp-naventry" type="button" title="NexMate" aria-label="Open NexMate assistant">' +
+      '<button id="cp-entry" class="cp-launcher" type="button" title="NexMate (Alt+/)" aria-label="Open NexMate assistant">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>';
     var btn = holder.querySelector("#cp-entry");
-    var placed = placeLauncher(btn);
-    if (placed) {
-      S.entryPoint = placed;
-      btn.addEventListener("click", function () { togglePanel(btn); });
-      watchDeskNav(btn);
-      return;
-    }
-    if (attempt < DESK_ENTRY_RETRY_MAX) {
-      setTimeout(function () { addDeskEntry(attempt + 1); }, DESK_ENTRY_RETRY_MS);
-      return;
-    }
-    // Recorded fallback: no Desk navbar container appeared within the retry
-    // budget; anchor the launcher to the page chrome so an accessible entry
-    // point always exists.
     document.body.appendChild(btn);
-    btn.classList.add("cp-naventry-fallback");
-    S.entryPoint = "body-fallback";
     btn.addEventListener("click", function () { togglePanel(btn); });
+  }
+  function syncLauncher() {
+    var btn = document.getElementById("cp-entry");
+    if (btn) btn.style.display =
+      (S.els.panel && S.els.panel.classList.contains("cp-open"))
+        ? "none" : "inline-flex";
+  }
+  function watchDeskTheme() {
+    // Desk Light/Dark flips: re-seed the read-only Frappe token mapping.
+    if (typeof MutationObserver !== "function" || !document.documentElement)
+      return;
+    if (S.themeObserver) {
+      try { S.themeObserver.disconnect(); } catch (e) { /* stale */ }
+    }
+    S.themeObserver = new MutationObserver(function () {
+      if (S.els.root) applyTheme(S.theme); // re-applies the seed match
+      seedFrappeTokens();
+    });
+    S.themeObserver.observe(document.documentElement,
+      { attributes: true, attributeFilter: ["data-theme"] });
   }
 
   function buildPanel() {
@@ -1719,28 +1872,16 @@
       '  <div id="cp-header">' +
       '    <span class="cp-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="5.5" cy="6.5" r="2" fill="currentColor"/><circle cx="18.5" cy="6.5" r="2" fill="currentColor"/><circle cx="5.5" cy="17.5" r="2" fill="currentColor"/><circle cx="18.5" cy="17.5" r="2" fill="currentColor"/><path d="M6.8 7.8 10.5 10.5M17.2 7.8 13.5 10.5M6.8 16.2 10.5 13.5M17.2 16.2 13.5 13.5" stroke="currentColor" stroke-width="1.1" fill="none"/></svg></span>' +
       '    <span class="cp-title">NexMate</span>' +
-      '    <div id="cp-cap" class="cp-cap">' +
-      '      <button id="cp-cap-btn" class="cp-capbtn" type="button" aria-haspopup="true" aria-expanded="false" title="Your NexMate capability">' +
-      '        <svg class="cp-capicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' +
-      '        <span id="cp-cap-label"></span>' +
-      '        <svg class="cp-capchev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
-      "      </button>" +
-      '      <div id="cp-cap-menu" class="cp-capmenu" role="region" aria-label="NexMate capability">' +
-      '        <div class="cp-capline">Your capability: <strong id="cp-cap-current"></strong></div>' +
-      '        <div class="cp-capdesc" id="cp-cap-desc"></div>' +
-      (isPreview
-        ? '        <div class="cp-capswitch"><span class="cp-capswitch-label">Preview persona:</span>' +
-          '          <select id="cp-mode" title="Preview persona"><option value="developer">developer</option><option value="employee">employee</option></select></div>'
-        : "") +
-      '        <div class="cp-capnote">Assigned by your Frappe roles — an administrator changes it in NexMate Settings (Developer Role Rule). It never widens your ERPNext permissions.</div>' +
-      "      </div>" +
-      "    </div>" +
+      '    <button id="cp-pin" class="cp-pinbtn" type="button" aria-pressed="false" title="Pin the drawer open" aria-label="Pin the drawer open"><svg class="cp-pin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="cp-pin-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 2l20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-history-btn" type="button" title="History" aria-label="Conversation history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-expand" type="button" title="Expand drawer" aria-label="Expand drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-fresh" type="button" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
-      '    <button id="cp-theme" type="button" title="Switch theme" aria-label="Switch theme"><svg class="cp-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor"/></svg><svg class="cp-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>' +
-      '    <button id="cp-settings-btn" type="button" title="Model settings" aria-label="Model settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>' +
+      '    <button id="cp-more-btn" type="button" title="More" aria-label="More options" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button>' +
       '    <button id="cp-close" type="button" title="Close" aria-label="Close assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
+      "  </div>" +
+      '  <div id="cp-more" class="cp-moremenu" role="menu" aria-label="More options">' +
+      '    <button id="cp-theme" role="menuitem" type="button" class="cp-moreitem"><svg class="cp-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor"/></svg><svg class="cp-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span id="cp-theme-label">Dark mode</span></button>' +
+      '    <button id="cp-settings-btn" role="menuitem" type="button" class="cp-moreitem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Model settings</span></button>' +
       "  </div>" +
       '  <div id="cp-history" role="region" aria-label="Conversation history">' +
       '    <div class="cp-history-head">' +
@@ -1757,10 +1898,27 @@
       '    <div id="cp-settings-body"></div>' +
       "  </div>" +
       '  <div id="cp-resize"></div>' +
+      '  <div id="cp-resize-top"></div>' +
+      '  <div id="cp-resize-corner"></div>' +
       '  <div id="cp-messages"></div>' +
       '  <div id="cp-composer">' +
       '    <textarea id="cp-input" rows="1" placeholder="Ask anything about ERPNext..." aria-label="Message NexMate"></textarea>' +
       '    <div class="cp-composer-row">' +
+      '    <div id="cp-cap" class="cp-cap">' +
+      '      <button id="cp-cap-btn" class="cp-capbtn" type="button" aria-haspopup="true" aria-expanded="false" title="NexMate capability">' +
+      '        <span id="cp-cap-label"></span>' +
+      '        <svg class="cp-capchev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+      "      </button>" +
+      '      <div id="cp-cap-menu" class="cp-capmenu" role="region" aria-label="NexMate capability">' +
+      '        <div class="cp-capline">Your capability: <strong id="cp-cap-current"></strong></div>' +
+      '        <div class="cp-capdesc" id="cp-cap-desc"></div>' +
+      (isPreview
+        ? '        <div class="cp-capswitch"><span class="cp-capswitch-label">Preview persona:</span>' +
+          '          <select id="cp-mode" title="Preview persona"><option value="developer">developer</option><option value="employee">employee</option></select></div>'
+        : "") +
+      '        <div class="cp-capnote">Assigned by your Frappe roles — an administrator changes it in NexMate Settings (Developer Role Rule). It never widens your ERPNext permissions.</div>' +
+      "      </div>" +
+      "    </div>" +
       (isPreview
         ? ""
         : '      <select id="cp-model-select" class="cp-modelselect" title="Active model" aria-label="Active model"><option value="">Server default</option></select>') +
@@ -1778,7 +1936,7 @@
         '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>';
       document.body.appendChild(th.querySelector("#cp-toggle"));
     } else {
-      addDeskEntry();
+      mountLauncher();
     }
 
     S.els = {
@@ -1788,12 +1946,16 @@
       sendBtn: wrap.querySelector("#cp-send"),
       panel: wrap.querySelector("#cp-panel"),
       mode: wrap.querySelector("#cp-mode"),
+      pinBtn: wrap.querySelector("#cp-pin"),
       capBtn: wrap.querySelector("#cp-cap-btn"),
-      capMenu: wrap.querySelector("#cp-cap-menu"),
       capLabel: wrap.querySelector("#cp-cap-label"),
+      capMenu: wrap.querySelector("#cp-cap-menu"),
       capCurrent: wrap.querySelector("#cp-cap-current"),
       capDesc: wrap.querySelector("#cp-cap-desc"),
+      moreBtn: wrap.querySelector("#cp-more-btn"),
+      moreMenu: wrap.querySelector("#cp-more"),
       themeBtn: wrap.querySelector("#cp-theme"),
+      themeLabel: wrap.querySelector("#cp-theme-label"),
       expandBtn: wrap.querySelector("#cp-expand"),
       history: wrap.querySelector("#cp-history"),
       historyBtn: wrap.querySelector("#cp-history-btn"),
@@ -1807,6 +1969,27 @@
       modelSelect: wrap.querySelector("#cp-model-select"),
     };
     applyTheme(S.theme);
+    applyDrawerWidth(S.width);
+    applyDrawerHeight(S.height);
+    applyPinned(S.pinned);
+    seedFrappeTokens();
+    bindScrollPersistence();
+    syncLauncher();
+    if (S.els.moreBtn) {
+      S.els.moreBtn.addEventListener("click", toggleMoreMenu);
+    }
+    if (S.els.themeBtn) {
+      S.els.themeBtn.addEventListener("click", function () {
+        toggleTheme();
+        setMoreMenu(false);
+      });
+    }
+    if (S.els.settingsBtn) {
+      S.els.settingsBtn.addEventListener("click", function () {
+        setMoreMenu(false);
+        openModelSettings();
+      });
+    }
     if (!isPreview) {
       // Desk: the truthful initial capability comes from boot (derived
       // server-side from live Frappe roles) — never from a stale
@@ -1844,12 +2027,14 @@
 
     var toggleEl = document.getElementById("cp-toggle");
     if (toggleEl) toggleEl.addEventListener("click", function () { togglePanel(toggleEl); });
+    if (S.els.pinBtn) {
+      S.els.pinBtn.addEventListener("click", togglePin);
+    }
     wrap.querySelector("#cp-close").addEventListener("click", function () { togglePanel(S.lastFocus); });
     S.els.historyBtn.addEventListener("click", openHistory);
     S.els.historyClose.addEventListener("click", closeHistory);
     S.els.historySearch.addEventListener("input", renderHistoryList);
-    if (S.els.settingsBtn) {
-      S.els.settingsBtn.addEventListener("click", openModelSettings);
+    if (S.els.settingsClose) {
       S.els.settingsClose.addEventListener("click", closeModelSettings);
     }
     if (!isPreview) loadModelSettings();
@@ -1875,7 +2060,6 @@
         });
       });
     }
-    S.els.themeBtn.addEventListener("click", toggleTheme);
     S.els.expandBtn.addEventListener("click", function () {
       S.expanded = !S.expanded;
       S.els.panel.classList.toggle("cp-expanded", S.expanded);
@@ -1894,25 +2078,80 @@
       newSession();
     });
 
-    // simple drag-to-resize (bounded width)
+    // drag-to-resize: left edge = width (360–560), top edge = height
+    // (420–vh-24), top-left corner = both; anchored bottom-right,
+    // width and height persisted.
     var handle = wrap.querySelector("#cp-resize");
     handle.addEventListener("pointerdown", function (e) {
       e.preventDefault();
       var startX = e.clientX, startW = S.els.panel.offsetWidth;
       function move(ev) {
-        var w = Math.max(320, Math.min(640, startW + (startX - ev.clientX)));
-        S.els.panel.style.width = w + "px";
+        applyDrawerWidth(startW + (startX - ev.clientX));
       }
       function up() {
+        persistWidth();
         document.removeEventListener("pointermove", move);
         document.removeEventListener("pointerup", up);
       }
       document.addEventListener("pointermove", move);
       document.addEventListener("pointerup", up);
     });
+    var topHandle = wrap.querySelector("#cp-resize-top");
+    topHandle.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      var startY = e.clientY, startH = S.els.panel.offsetHeight;
+      function move(ev) {
+        applyDrawerHeight(startH + (startY - ev.clientY));
+      }
+      function up() {
+        persistHeight();
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+      }
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+    var cornerHandle = wrap.querySelector("#cp-resize-corner");
+    cornerHandle.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      var startX = e.clientX, startY = e.clientY;
+      var startW = S.els.panel.offsetWidth, startH = S.els.panel.offsetHeight;
+      function move(ev) {
+        applyDrawerWidth(startW + (startX - ev.clientX));
+        applyDrawerHeight(startH + (startY - ev.clientY));
+      }
+      function up() {
+        persistWidth();
+        persistHeight();
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+      }
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+    window.addEventListener("resize", function () {
+      applyDrawerWidth(S.width);
+      applyDrawerHeight(S.height || null);
+    });
 
-    // Escape closes the history overlay first, then the drawer — never
-    // when a nested Frappe dialog is dismissing.
+    // click-outside minimize: only when open AND unpinned; clicks inside
+    // the drawer, the launcher, NexMate menus or a native modal never do.
+    document.addEventListener("pointerdown", function (ev) {
+      if (S.pinned || !S.els.panel.classList.contains("cp-open")) return;
+      try {
+        var t = ev.target;
+        if (!t || !t.nodeType) return;
+        var launcher = document.getElementById("cp-entry");
+        var inNexMate = S.els.panel.contains(t) ||
+          (launcher && launcher.contains(t)) ||
+          (t.closest && (t.closest(".modal-backdrop, .modal") ||
+                         t.closest("#cp-root")));
+        if (!inNexMate) togglePanel(S.lastFocus);
+      } catch (e) { /* detached node: ignore */ }
+    });
+
+    // Escape closes overlays first, then the drawer — never when a nested
+    // Frappe dialog is dismissing.
     document.addEventListener("keydown", function (ev) {
       if (!ev || ev.key !== "Escape") return;
       try {
@@ -1923,6 +2162,17 @@
       if (S.capOpen) { setCapMenu(false); return; }
       if (S.historyOpen) { closeHistory(); return; }
       if (S.els.panel.classList.contains("cp-open")) togglePanel(S.lastFocus);
+    });
+
+    // Alt+/ toggles the drawer from anywhere in Desk (same precedence).
+    document.addEventListener("keydown", function (ev) {
+      if (!ev || !ev.altKey || !(ev.key === "/" || ev.code === "Slash")) return;
+      try {
+        if (document.querySelector(".modal-backdrop.in, .modal.show, .modal-dialog"))
+          return;
+      } catch (e) { /* assume no nested dialog */ }
+      ev.preventDefault();
+      togglePanel(S.lastFocus);
     });
 
     if (!S.els.messages.children.length) emptyState();
@@ -1962,6 +2212,7 @@
     }
     p.classList.toggle("cp-closed", !opening);
     p.classList.toggle("cp-open", opening);
+    syncLauncher();
     if (opening) S.els.input.focus();
     else if (S.lastFocus && typeof S.lastFocus.focus === "function") {
       try { S.lastFocus.focus(); } catch (e) { /* gone */ }

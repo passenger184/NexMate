@@ -785,3 +785,44 @@ cleanliness verified; screenshots). **Archive order: after
 `x-style-desk-chat-ui`** (this change MODIFIES two requirements that change
 ADDED). No production-readiness, write or cloud-consent implication; M7
 remains closed and authoritative.
+
+## [2026-11-28] Floating drawer, pin/unpin, Alt+/ and bounded-window polish (drawer-ui-upgrade)
+
+**Decision:** The Desk drawer floats (12px insets, 14px radius, elevation,
+z-index 1040 — below Frappe's modal layer 1050), resizes within 360–560px
+(persisted), and starts **unpinned**: clicking the Desk workspace outside
+it minimizes it immediately without destroying state; **Pin** in the header
+locks it open and the choice persists in client storage once toggled.
+**Alt+/** toggles the drawer from anywhere in Desk (yielding to native
+dialogs, matching frappe_ai's convention). Reopening restores the exact
+conversation and the persisted per-conversation scroll position (LRU 20)
+within the gateway's bounded restore window. The escape-first renderer
+gains bounded Markdown **pipe tables** (50 rows / 12 columns; malformed or
+overbound tables fall back to inert text) — the owner ruled against adding
+DOMPurify, so the existing escape-first guarantee remains the only
+sanitization boundary. Message action rows become ghost buttons and the
+header gains flex discipline (`min-width: 0`, truncation) fixing the live
+"Develope" clipping defect and the last-line-behind-composer clipping.
+NexMate's neutral tokens seed (read-only) from the Desk theme's own
+variables when the Desk and NexMate theme modes match, so ERPNext Light and
+Dark map cleanly without abandoning Midnight Signal.
+
+**Why:** the owner approved the interaction upgrade modeled on
+assistant-ui (streaming/actions polish), CopilotKit/AG-UI (context +
+human-in-the-loop patterns), vyogotech/frappe_ai (Alt+/, floating sidebar,
+Allow/Deny cards) and LobeChat (floating drawer + semantic tokens), with
+five rulings recorded in the change design. A client-side capability
+switch was again rejected (capability model); DOMPurify and the LobeChat
+token system were rejected as dependency churn.
+
+**Provenance:** OpenSpec change `drawer-ui-upgrade` (proposal, design
+D1–D10, spec deltas MODIFYING two `nexmate-chat-ui` requirements and ADDING
+the persistence/toggle requirement, tasks). Implemented, offline-verified
+(789 Python tests OK / 1 skipped — BYOK regression suite unchanged; Node
+harness exit 0 with 135 checks incl. floating/pin/Alt+//tables/scroll
+cases) and deployed to the test Bench via the product build path
+(`bench build --app erpnext_ai_copilot` with node installed in the
+container; assets.json updated; site cache + Redis assets_json cleared).
+No Python/backend/API changes; no DocType change or migration; no new
+dependency. No production-readiness, write or cloud-consent implication;
+M7 remains closed and authoritative.

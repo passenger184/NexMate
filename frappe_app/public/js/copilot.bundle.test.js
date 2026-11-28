@@ -77,6 +77,22 @@ function makeEl(tag, attrs) {
       if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c);
       return c;
     },
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parent;
+      }
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.nodeType === 1 && matchSel(cur, sel)) return cur;
+        cur = cur.parent;
+      }
+      return null;
+    },
     focus() {},
     scrollIntoView() {},
     click() { this.dispatch({ type: "click", preventDefault() {}, stopPropagation() {} }); },
@@ -177,6 +193,7 @@ function walk(node, sel, acc) {
 }
 function createFixture(preview, fetcher, seed, opts) {
   opts = opts || {};
+  const documentListeners = {};
   const documentStub = {
     readyState: "complete",
     body: makeEl("body", {}),
@@ -185,7 +202,13 @@ function createFixture(preview, fetcher, seed, opts) {
     querySelector(s) { return walk(this.body, s, [])[0] || null; },
     querySelectorAll(s) { return walk(this.body, s, []); },
     getElementById(id) { return walk(this.body, "#" + id, [])[0] || null; },
-    addEventListener() {},
+    addEventListener(t, fn) {
+      (documentListeners[t] = documentListeners[t] || []).push(fn);
+    },
+    removeEventListener() {},
+    dispatchDocument(ev) {
+      (documentListeners[ev.type] || []).forEach((fn) => fn(ev));
+    },
   };
   const store = {};
   if (seed) Object.assign(store, seed);
@@ -207,10 +230,17 @@ function createFixture(preview, fetcher, seed, opts) {
       },
     },
   };
+  const windowListeners = {};
   const windowStub = {
     COPILOT_API_BASE: "http://127.0.0.1:8000",
+    // Fixed viewport height so drawer-height clamps are deterministic.
+    innerHeight: 900,
     location: { pathname: preview ? "/ui/preview.html" : "/app" },
     confirm: () => true,
+    addEventListener(t, fn) {
+      (windowListeners[t] = windowListeners[t] || []).push(fn);
+    },
+    removeEventListener() {},
   };
   const observers = [];
   const context = vm.createContext({
@@ -243,11 +273,14 @@ function createFixture(preview, fetcher, seed, opts) {
   const ending = source.lastIndexOf("})();");
   if (ending < 0) throw new Error("Missing bundle closure");
   vm.runInContext(source.slice(0, ending) +
-    "globalThis.cardRenderers = { renderEditCard, renderWriteCard, formatHistoryDate };\n" +
+    "globalThis.cardRenderers = { renderEditCard, renderWriteCard, formatHistoryDate, clampDrawerWidth, clampDrawerHeight };\n" +
     source.slice(ending), context, { filename: BUNDLE });
   return {
     document: documentStub, store, calls, context, window: windowStub,
-    realtimeHandlers,
+    realtimeHandlers, documentListeners, windowListeners,
+    dispatchDocument(ev) {
+      (documentListeners[ev.type] || []).forEach((fn) => fn(ev));
+    },
     flushMutations() { observers.forEach((o) => { if (o.observing) o.cb([], o); }); },
     emit(type, data) { (realtimeHandlers[type] || []).forEach((h) => h(data)); },
     setFetch(fn) { respond = fn; },
@@ -367,45 +400,37 @@ async function testDesk() {
   const desk = createFixture(false, (...args) => router(...args),
     // A stale client-stored mode from a previous session: boot capability
     // ("employee") must override it, never repeat the lie.
-    { "copilot.mode": "developer" }, {
-    // Frappe v16 renders the Desk navbar after boot; seed it pre-boot so
-    // the launcher places immediately (the retry path has its own case).
-    preboot(d) {
-      const header = makeEl("header", { class: "desktop-navbar" });
-      const rightNav = makeEl("div", { class: "right-nav" });
-      rightNav.appendChild(makeEl("div", { class: "avatar" }));
-      header.appendChild(rightNav);
-      d.body.appendChild(header);
-    },
-  });
+    { "copilot.mode": "developer" });
   await tick(30);
   check("Desk auto-starts an owned conversation on load",
     desk.store["copilot.conversation"] === "NM-00001" &&
     desk.calls.some(([url]) => url === "/api/method/erpnext_ai_copilot.api.start_conversation"));
   const initialId = desk.store["copilot.conversation"];
-  check("Desk opens from the navbar-style entry with the floating toggle absent",
+  check("Desk opens from the persistent floating launcher (floating toggle absent)",
     desk.q("#cp-entry") !== null && desk.q("#cp-toggle") === null &&
-    desk.q("#cp-entry").attrs["aria-label"] === "Open NexMate assistant");
-  check("Desk launcher sits in the v16 navbar before the avatar/bell flex",
-    desk.q("#cp-entry").parent.attrs.class === "right-nav" &&
-    (function () {
-      const kids = desk.q("#cp-entry").parent.children;
-      const ei = kids.indexOf(desk.q("#cp-entry"));
-      const ai = kids.findIndex((c) => (c.attrs.class || "").includes("avatar"));
-      return ei > -1 && ai > ei;
-    })());
+    desk.q("#cp-entry").attrs["aria-label"] === "Open NexMate assistant" &&
+    desk.q("#cp-entry").classList.contains("cp-launcher"));
+  check("Desk launcher is visible while the drawer is closed",
+    desk.q("#cp-entry").style.display === "inline-flex");
   desk.q("#cp-entry").click();
   check("Desk entry opens the drawer", desk.q("#cp-panel").classList.contains("cp-open"));
-  check("Desk header has history, expand, new chat, theme and close actions",
-    ["#cp-history-btn", "#cp-expand", "#cp-fresh", "#cp-theme", "#cp-close"]
+  check("Desk launcher hides while the drawer is open",
+    desk.q("#cp-entry").style.display === "none");
+  check("Desk header has history, expand, new chat, more and close actions",
+    ["#cp-history-btn", "#cp-expand", "#cp-fresh", "#cp-more-btn", "#cp-close"]
       .every((s) => desk.q(s) !== null));
-  check("Desk capability dropdown lives in the header, labeled from boot",
-    desk.q("#cp-cap") !== null && desk.q("#cp-mode-pill") === null &&
-    desk.q("#cp-cap-btn").parent.parent.attrs.id === "cp-header" &&
+  check("Capability control is a visible text pill in the composer footer",
+    desk.q("#cp-cap-btn") !== null &&
+    desk.q("#cp-cap-btn").getAttribute("aria-label") === "NexMate capability: Employee" &&
     desk.q("#cp-cap-label").textContent === "Employee" &&
+    !desk.q("#cp-header").innerHTML.includes("cp-cap"));
+  check("Desk capability pill lives in the composer, labeled from boot",
+    desk.q("#cp-cap") !== null && desk.q("#cp-mode-pill") === null &&
+    desk.q("#cp-cap-btn").parent.parent.parent.attrs.id === "cp-composer" &&
+    desk.q("#cp-cap-btn").getAttribute("aria-label") === "NexMate capability: Employee" &&
     // the stale stored value was corrected and persisted by boot override
     desk.store["copilot.mode"] === "employee" &&
-    !desk.q("#cp-composer").innerHTML.includes("cp-cap"));
+    desk.q("#cp-composer").innerHTML.includes("cp-cap"));
   desk.q("#cp-cap-btn").click();
   await tick(5);
   const capMenu = desk.q("#cp-cap-menu");
@@ -511,7 +536,7 @@ async function testDesk() {
       body.question === "help" && body.conversation_id === initialId &&
       !("X-NexMate-Key" in opts.headers));
     check("Desk synchronizes server-derived " + mode + " capability",
-      desk.q("#cp-cap-label").textContent.toLowerCase() === mode &&
+      (desk.q("#cp-cap-btn").getAttribute("aria-label") || "").toLowerCase().endsWith(mode) &&
       desk.store["copilot.mode"] === mode &&
       desk.q("#cp-messages").innerHTML.includes("Desk answer"));
   }
@@ -622,7 +647,7 @@ async function testDesk() {
     check("Desk fresh response remains usable after stale " + outcome,
       delayed.store["copilot.conversation"] === freshId && !delayed.q("#cp-send").disabled &&
       delayed.q("#cp-messages").innerHTML.includes("fresh answer") &&
-      delayed.q("#cp-cap-label").textContent.toLowerCase() === "employee");
+      (delayed.q("#cp-cap-btn").getAttribute("aria-label") || "").toLowerCase().endsWith("employee"));
   }
   {
     const restoring = createFixture(false, (url, opts) => {
@@ -768,42 +793,124 @@ async function testDesk() {
       race.store["copilot.conversation"] === "NM-00R02");
   }
   {
-    // Launcher placement: the v16 navbar may not exist at DOMContentLoaded;
-    // the bundle retries, then sits before the avatar/bell flex, and the
-    // observer re-adds it after a navbar re-render. Live viewport/coverage
-    // checks belong to task 9.2 (the stub DOM has no layout).
-    const noNav = createFixture(false, (url) => {
+    // ---- Change A: floating drawer, pin, Alt+/, scroll restore, tables ----
+    const geo = desk.q("#cp-panel");
+    check("Desk drawer floats bottom-anchored and below the Frappe modal layer",
+      geo !== null &&
+      require("fs").readFileSync(CSS, "utf8").includes("top: auto; right: 12px; bottom: 12px; z-index: 1040") &&
+      require("fs").readFileSync(CSS, "utf8").includes("height: calc(100vh - 24px)"));
+    check("Desk resize clamps to 360-560 via clampDrawerWidth",
+      typeof desk.context.cardRenderers.clampDrawerWidth === "function" &&
+      desk.context.cardRenderers.clampDrawerWidth(300) === 360 &&
+      desk.context.cardRenderers.clampDrawerWidth(700) === 560 &&
+      desk.context.cardRenderers.clampDrawerWidth(450) === 450);
+    check("Desk drawer height clamps to 420..viewport-24 via clampDrawerHeight",
+      typeof desk.context.cardRenderers.clampDrawerHeight === "function" &&
+      desk.context.cardRenderers.clampDrawerHeight(100) === 420 &&
+      desk.context.cardRenderers.clampDrawerHeight(900) === 876 &&
+      desk.context.cardRenderers.clampDrawerHeight(NaN) === null);
+    check("Desk vertical resize handles exist; height persists in copilot.height",
+      desk.q("#cp-resize-top") !== null && desk.q("#cp-resize-corner") !== null &&
+      require("fs").readFileSync(CSS, "utf8").includes("cursor: ns-resize") &&
+      require("fs").readFileSync(CSS, "utf8").includes("cursor: nwse-resize") &&
+      require("fs").readFileSync(BUNDLE, "utf8").includes('"copilot.height"'));
+    {
+      const hfix = createFixture(false, () => jsonResp({ message: {} }),
+        { "copilot.height": "500" });
+      check("Desk restores the persisted drawer height at boot",
+        hfix.q("#cp-panel").style.height === "500px");
+      const hclamp = createFixture(false, () => jsonResp({ message: {} }),
+        { "copilot.height": "99999" });
+      check("Desk clamps an out-of-bounds stored height to viewport-24",
+        hclamp.q("#cp-panel").style.height === "876px");
+    }
+
+    const pinBtn = desk.q("#cp-pin");
+    check("Desk pin defaults to unpinned and persists once toggled",
+      pinBtn !== null && pinBtn.getAttribute("aria-pressed") === "false" &&
+      !desk.store["copilot.pinned"]);
+    pinBtn.click();
+    check("Desk pin toggles to pinned and persists",
+      pinBtn.getAttribute("aria-pressed") === "true" &&
+      desk.store["copilot.pinned"] === "1",
+      JSON.stringify({ pressed: pinBtn.getAttribute("aria-pressed"),
+        stored: desk.store["copilot.pinned"] }));
+    desk.dispatchDocument({ type: "pointerdown", target: makeEl("div", {}) });
+    check("Desk pinned drawer ignores outside clicks",
+      desk.q("#cp-panel").classList.contains("cp-open"));
+    pinBtn.click();
+    const convoBefore = desk.store["copilot.conversation"];
+    const msgsHtmlBefore = desk.q("#cp-messages").innerHTML;
+    desk.dispatchDocument({ type: "pointerdown", target: makeEl("div", {}) });
+    await tick(10);
+    check("Desk unpinned drawer minimizes on outside click, state intact",
+      desk.q("#cp-panel").classList.contains("cp-closed") &&
+      desk.store["copilot.conversation"] === convoBefore &&
+      desk.q("#cp-messages").innerHTML === msgsHtmlBefore);
+    desk.q("#cp-entry").click();
+    check("Desk launcher restores the minimized drawer",
+      desk.q("#cp-panel").classList.contains("cp-open"));
+    desk.dispatchDocument({ type: "keydown",
+      key: "/", code: "Slash", altKey: true, preventDefault() {} });
+    check("Desk Alt+/ closes the open drawer",
+      desk.q("#cp-panel").classList.contains("cp-closed"));
+    desk.dispatchDocument({ type: "keydown",
+      key: "/", code: "Slash", altKey: true, preventDefault() {} });
+    check("Desk Alt+/ reopens the drawer",
+      desk.q("#cp-panel").classList.contains("cp-open"));
+    check("Desk header truncates instead of overlapping at minimum width",
+      require("fs").readFileSync(CSS, "utf8").includes("min-width: 0") &&
+      require("fs").readFileSync(CSS, "utf8").includes("#cp-cap-label") &&
+      require("fs").readFileSync(CSS, "utf8").includes("text-overflow: ellipsis"));
+  }
+  {
+    const scrolled = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
-        return jsonResp({ message: { conversation_id: "NM-00N01" } });
+        return jsonResp({ message: { conversation_id: "NM-00P01" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.list_conversations")
+        return jsonResp({ message: { conversations: [
+          { id: "NM-00P01", created: "2026-11-28T18:00:00", snippet: "turn one" },
+        ] } });
+      if (url === "/api/method/erpnext_ai_copilot.api.get_conversation")
+        return jsonResp({ message: { conversation_id: body.conversation_id, turns: [
+          { role: "user", content: "turn one" },
+          { role: "assistant", content: "answer one" },
+        ] } });
+      throw new Error("Unexpected Desk request: " + url);
+    }, { "copilot.scroll": JSON.stringify({ "NM-00P01": 42 }) });
+    await tick(30);
+    scrolled.q("#cp-messages").scrollHeight = 200;
+    scrolled.q("#cp-history-btn").click();
+    await tick(20);
+    scrolled.qa(".cp-history-item")[0].click();
+    await tick(20);
+    check("Desk restores the persisted scroll position per conversation",
+      scrolled.q("#cp-messages").scrollTop === 42);
+  }
+  {
+    const tables = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00T01" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return jsonResp({ message: {
+          answer: "Before\n\n| Field | Value |\n|---|---|\n| name | Test |\n\nBad: | a | b |\n-|-|\n<script>x</script>",
+          conversation_id: body.conversation_id, mode: "employee",
+          confidence: "high", route: "rag", sources: [],
+          version_info: { status: "unavailable" } } });
       throw new Error("Unexpected Desk request: " + url);
     });
     await tick(30);
-    check("Desk launcher retries while the navbar is absent (no body fallback yet)",
-      noNav.q("#cp-entry") === null);
-    const header = makeEl("header", { class: "desktop-navbar" });
-    const rightNav = makeEl("div", { class: "right-nav" });
-    const avatar = makeEl("div", { class: "avatar" });
-    rightNav.appendChild(avatar);
-    header.appendChild(rightNav);
-    noNav.document.body.appendChild(header);
-    await tick(300);
-    let entry = noNav.q("#cp-entry");
-    check("Desk launcher lands in the v16 navbar before the avatar/bell flex",
-      entry !== null && entry.parent === rightNav &&
-      rightNav.children.indexOf(entry) < rightNav.children.indexOf(avatar) &&
-      !entry.classList.contains("cp-naventry-fallback"));
-    // Route change: a navbar re-render detaches the launcher; the
-    // observer re-inserts it in the same slot.
-    rightNav.children = rightNav.children.filter((c) => c !== entry);
-    entry.parent = null;
-    noNav.flushMutations();
-    await tick(30);
-    entry = noNav.q("#cp-entry");
-    check("Desk launcher is re-added after a navbar re-render",
-      entry !== null && entry.parent === rightNav &&
-      rightNav.children.indexOf(entry) < rightNav.children.indexOf(avatar));
+    tables.send("table question");
+    await tick(20);
+    const html = tables.q("#cp-messages").innerHTML;
+    check("Desk renders markdown tables inert",
+      html.includes("<table") && html.includes("cp-table") &&
+      html.includes("<td>Test</td>") && !html.includes("<script"));
   }
   {
+    // ---- streaming display semantics (realtime is display-only) ----
     let resolveStream;
     const streaming = createFixture(false, (url, opts) => {
       const body = opts && opts.body ? JSON.parse(opts.body) : {};
@@ -843,6 +950,7 @@ async function testDesk() {
       streaming.q("#cp-send").disabled === false);
   }
   {
+    // ---- stop semantics are honest ----
     let resolveAsk;
     const stopFixture = createFixture(false, (url) => {
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
@@ -871,6 +979,7 @@ async function testDesk() {
       !stopFixture.q("#cp-messages").innerHTML.includes("late answer"));
   }
   {
+    // ---- mid-stream failure preserves the partial; Retry recovers ----
     let rejectAsk, askCalls = 0;
     const dropped = createFixture(false, (url) => {
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
@@ -907,6 +1016,7 @@ async function testDesk() {
       askCalls === 2 && dropped.q("#cp-messages").innerHTML.includes("retried answer"));
   }
   {
+    // ---- gate off: administrator-disabled user models ----
     const gated = createFixture(false, (url) => {
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
         return jsonResp({ message: { conversation_id: "NM-00S12" } });
@@ -939,6 +1049,7 @@ async function testDesk() {
       gated.q("#cp-settings").innerHTML.includes("disabled by the administrator"));
   }
   {
+    // ---- buffered fallback when realtime is unavailable ----
     const buffered = createFixture(false, (url) => {
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
         return jsonResp({ message: { conversation_id: "NM-00S10" } });
@@ -955,6 +1066,7 @@ async function testDesk() {
       Object.keys(buffered.realtimeHandlers).length === 0);
   }
   {
+    // ---- hostile input renders inert through every channel ----
     const hostile = createFixture(false, (url, opts) => {
       const body = opts && opts.body ? JSON.parse(opts.body) : {};
       if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
