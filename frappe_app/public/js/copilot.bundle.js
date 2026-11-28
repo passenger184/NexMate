@@ -59,6 +59,7 @@
     streamText: "",
     abortController: null,
     pendingStart: null,
+    navObserver: null,
     turns: [],
     history: [],
     historyOpen: false,
@@ -593,6 +594,23 @@
     list.innerHTML = "";
     list.appendChild(el("div", cls || "cp-history-status", esc(text)));
   }
+  function formatHistoryDate(iso) {
+    // Raw server ISO ("2026-11-28T17:51:49.327090") is never shown: same-day
+    // entries render as a clock time, older ones as a short date + time.
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    var sameDay = d.toDateString() === new Date().toDateString();
+    var time;
+    try {
+      time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      if (sameDay) return time;
+      return d.toLocaleDateString(undefined,
+        { day: "numeric", month: "short", year: "numeric" }) + " " + time;
+    } catch (e) {
+      return d.toDateString();
+    }
+  }
   function renderHistoryList() {
     // Search filters the already-fetched bounded list client-side; no
     // server-side search is implied.
@@ -619,7 +637,7 @@
         }
       });
       item.appendChild(el("div", "cp-history-meta",
-        esc(entry.created || "—")));
+        esc(formatHistoryDate(entry.created) || "—")));
       item.appendChild(el("div", "cp-history-snippet",
         esc(entry.snippet || "(empty conversation)")));
       var del = el("button", "cp-history-delete", "Delete");
@@ -1055,30 +1073,81 @@
   }
 
   // ---------- panel build ----------
-  var DESK_ENTRY_SELECTORS = [".navbar-right", "#navbar", ".navbar", "header.navbar"];
-  function addDeskEntry() {
-    // The Desk entry point replaces the floating test toggle in Desk.
-    var host = null, used = "";
-    for (var i = 0; i < DESK_ENTRY_SELECTORS.length; i++) {
-      try { host = document.querySelector(DESK_ENTRY_SELECTORS[i]); }
-      catch (e) { host = null; }
-      if (host) { used = DESK_ENTRY_SELECTORS[i]; break; }
+  var DESK_ENTRY_RETRY_MS = 250;
+  var DESK_ENTRY_RETRY_MAX = 80; // ~20s of retries, then chrome fallback
+  function deskNavHost() {
+    // Frappe v16 Desk renders header.desktop-navbar; the launcher joins the
+    // right-side cluster so it sits before the avatar/bell flex. Older desk
+    // shapes remain as fallbacks.
+    return document.querySelector("header.desktop-navbar .right-nav")
+      || document.querySelector("header.desktop-navbar")
+      || document.querySelector(".navbar-right")
+      || document.querySelector("#navbar")
+      || document.querySelector(".navbar")
+      || null;
+  }
+  function placeLauncher(btn) {
+    var host = deskNavHost();
+    if (!host) return null;
+    var avatar = null;
+    var AVATAR_SELECTORS = [".avatar", ".frappe-avatar", ".user-avatar"];
+    for (var i = 0; i < AVATAR_SELECTORS.length; i++) {
+      avatar = host.querySelector(AVATAR_SELECTORS[i]);
+      if (avatar) break;
     }
+    if (avatar && avatar.parentElement) {
+      avatar.parentElement.insertBefore(btn, avatar);
+    } else {
+      host.insertBefore(btn, host.firstChild);
+    }
+    var label = "header.desktop-navbar";
+    if (host.className) {
+      label += " ." + String(host.className).trim().split(/\s+/)[0];
+    }
+    return label;
+  }
+  function watchDeskNav(btn) {
+    // Desk route changes can re-render the navbar shell; re-insert the
+    // launcher whenever it is detached from the document.
+    if (typeof MutationObserver !== "function") return;
+    if (S.navObserver) {
+      try { S.navObserver.disconnect(); } catch (e) { /* stale */ }
+    }
+    S.navObserver = new MutationObserver(function () {
+      if (document.getElementById("cp-entry")) return;
+      var placed = placeLauncher(btn);
+      if (placed) S.entryPoint = placed;
+    });
+    S.navObserver.observe(document.body, { childList: true, subtree: true });
+  }
+  function addDeskEntry(attempt) {
+    // The Desk entry point replaces the floating test toggle in Desk. The
+    // v16 navbar may not exist yet at DOMContentLoaded, so wait for it with
+    // bounded retries before falling back to a chrome-anchored launcher.
+    attempt = attempt || 0;
+    if (document.getElementById("cp-entry")) return;
     var holder = el("div");
     holder.innerHTML =
       '<button id="cp-entry" class="cp-naventry" type="button" title="NexMate" aria-label="Open NexMate assistant">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>';
     var btn = holder.querySelector("#cp-entry");
-    if (host) host.appendChild(btn);
-    else {
-      // Recorded fallback: no Desk navbar container matched in this
-      // environment, so the launcher anchors to the page chrome instead —
-      // an accessible entry point always exists.
-      document.body.appendChild(btn);
-      btn.classList.add("cp-naventry-fallback");
-      used = "body-fallback";
+    var placed = placeLauncher(btn);
+    if (placed) {
+      S.entryPoint = placed;
+      btn.addEventListener("click", function () { togglePanel(btn); });
+      watchDeskNav(btn);
+      return;
     }
-    S.entryPoint = used;
+    if (attempt < DESK_ENTRY_RETRY_MAX) {
+      setTimeout(function () { addDeskEntry(attempt + 1); }, DESK_ENTRY_RETRY_MS);
+      return;
+    }
+    // Recorded fallback: no Desk navbar container appeared within the retry
+    // budget; anchor the launcher to the page chrome so an accessible entry
+    // point always exists.
+    document.body.appendChild(btn);
+    btn.classList.add("cp-naventry-fallback");
+    S.entryPoint = "body-fallback";
     btn.addEventListener("click", function () { togglePanel(btn); });
   }
 
@@ -1146,6 +1215,7 @@
       historySearch: wrap.querySelector("#cp-history-search"),
     };
     applyTheme(S.theme);
+    updateModePill();
     if (S.els.mode) {
       S.els.mode.value = S.mode;
       S.els.mode.addEventListener("change", function () {

@@ -119,6 +119,37 @@ final).
   the launcher's class); the actual Desk injection point is confirmed in
   task 9.2.
 
+## Test-Bench runbook (owner-verified, 2026-11-28)
+
+Recorded exactly as the owner ran the live UI on the test Bench
+(`frappe_docker_copilot_test`, site `frontend`, `http://localhost:8081`);
+these are operator facts, not claims made by this change:
+
+- Stack start with the host app dir mounted:
+  `NEXMATE_APP_DIR=~/nexmate-chat-ui/frappe_app docker compose -f pwd.yml up -d`
+- `bench build` needs node/yarn — the frappe/erpnext image lacks them; use
+  a Node-enabled build image or install them. The raw-asset mapping used for
+  the demo is a **test workaround, not the product build**.
+- FastAPI inference (WSL side): `PROJECT_ROOT` → index, `NEXMATE_FRAPPE_SITE`
+  → site, site_config `nexmate_service_key`, and
+  `copilot_api_base=http://host.docker.internal:8000`.
+- `localhost:8081` `/socket.io` needs Host/Origin aligned (or use the
+  frontend hostname), else realtime falls back to buffered delivery.
+- The test site needs a `NexMate Developer Role Rule`
+  (target_role = System Manager): `NexMate Settings` saves with
+  `metadata_access_mode=all` and no role rows, so Administrator currently
+  derives `employee` (no implicit elevation).
+
+Recon on 2026-11-28 (this environment): all eight Bench containers up;
+`/api/method/ping` 200; inference `/health` 200 on WSL :8000;
+`/socket.io/?EIO=4&transport=polling` 200 on :8081; gateway→inference 200
+from inside the `frontend` container (`host.docker.internal:8000`);
+**Ollama unreachable** (`http://172.30.224.1:11434`, http=000 timeout) from
+both WSL and inside the container — streaming is therefore blocked, not
+passed, until generation is reachable. The container-only `right:120px`
+CSS and nginx asset patches used for the demo are NOT part of the fix and
+are not committed; the launcher fix is the navbar-wait/placement code.
+
 ## Live verification (gated — unchecked)
 
 Tasks 9.1–9.5 require the owner to start the

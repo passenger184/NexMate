@@ -56,6 +56,9 @@ function makeEl(tag, attrs) {
     nodeType: 1, tag, attrs: attrs || {}, children: [], parent: null,
     style: {}, dataset: {}, value: "", disabled: false,
     scrollTop: 0, scrollHeight: 0,
+    get parentElement() { return this.parent && this.parent.nodeType === 1 ? this.parent : null; },
+    get parentNode() { return this.parent || null; },
+    get firstChild() { return this.children[0] || null; },
     _listeners: {},
     _cls: new Set(((attrs || {}).class || "").split(/\s+/).filter(Boolean)),
     get className() { return [...this._cls].join(" "); },
@@ -67,6 +70,13 @@ function makeEl(tag, attrs) {
     getAttribute(k) { const v = this.attrs[k]; return v === undefined ? null : String(v); },
     dispatch(ev) { (this._listeners[ev.type] || []).forEach((f) => f(ev)); },
     appendChild(c) { c.parent = this; this.children.push(c); return c; },
+    insertBefore(c, ref) {
+      c.parent = this;
+      if (!ref) { this.children.push(c); return c; }
+      const i = this.children.indexOf(ref);
+      if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c);
+      return c;
+    },
     focus() {},
     scrollIntoView() {},
     click() { this.dispatch({ type: "click", preventDefault() {}, stopPropagation() {} }); },
@@ -141,6 +151,24 @@ function matchSel(node, sel) {
   return true;
 }
 function walk(node, sel, acc) {
+  // Simple descendant combinators: match the rightmost part, then verify
+  // the ancestor chain against the earlier parts.
+  const parts = sel.trim().split(/\s+/);
+  if (parts.length > 1) {
+    for (const c of node.children || []) {
+      if (c.nodeType === 1 && matchSel(c, parts[parts.length - 1])) {
+        let cur = c.parent, ok = true;
+        for (let i = parts.length - 2; i >= 0 && ok; i--) {
+          while (cur && cur.nodeType === 1 && !matchSel(cur, parts[i])) cur = cur.parent;
+          if (!cur || cur.nodeType !== 1) ok = false;
+          else cur = cur.parent;
+        }
+        if (ok) acc.push(c);
+      }
+      walk(c, sel, acc);
+    }
+    return acc;
+  }
   for (const c of node.children || []) {
     if (matchSel(c, sel)) acc.push(c);
     walk(c, sel, acc);
@@ -181,6 +209,7 @@ function createFixture(preview, fetcher, seed, opts) {
     location: { pathname: preview ? "/ui/preview.html" : "/app" },
     confirm: () => true,
   };
+  const observers = [];
   const context = vm.createContext({
     window: windowStub,
     document: documentStub,
@@ -197,17 +226,26 @@ function createFixture(preview, fetcher, seed, opts) {
       constructor() { this.signal = { aborted: false, addEventListener() {} }; }
       abort() { this.signal.aborted = true; }
     },
+    // Manual-flush stand-in: flushMutations() drives re-add logic.
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; observers.push(this); this.observing = false; }
+      observe() { this.observing = true; }
+      disconnect() { this.observing = false; }
+    },
     frappe: frappeStub,
   });
+  // Seed DOM (e.g. the Frappe v16 navbar) before the bundle boots.
+  if (opts.preboot) opts.preboot(documentStub);
   const source = fs.readFileSync(BUNDLE, "utf8");
   const ending = source.lastIndexOf("})();");
   if (ending < 0) throw new Error("Missing bundle closure");
   vm.runInContext(source.slice(0, ending) +
-    "globalThis.cardRenderers = { renderEditCard, renderWriteCard };\n" +
+    "globalThis.cardRenderers = { renderEditCard, renderWriteCard, formatHistoryDate };\n" +
     source.slice(ending), context, { filename: BUNDLE });
   return {
     document: documentStub, store, calls, context, window: windowStub,
     realtimeHandlers,
+    flushMutations() { observers.forEach((o) => { if (o.observing) o.cb([], o); }); },
     emit(type, data) { (realtimeHandlers[type] || []).forEach((h) => h(data)); },
     setFetch(fn) { respond = fn; },
     q: (s) => documentStub.body.querySelector(s),
@@ -264,7 +302,17 @@ function deskRouter() {
 
 async function testDesk() {
   const router = deskRouter();
-  const desk = createFixture(false, (...args) => router(...args));
+  const desk = createFixture(false, (...args) => router(...args), null, {
+    // Frappe v16 renders the Desk navbar after boot; seed it pre-boot so
+    // the launcher places immediately (the retry path has its own case).
+    preboot(d) {
+      const header = makeEl("header", { class: "desktop-navbar" });
+      const rightNav = makeEl("div", { class: "right-nav" });
+      rightNav.appendChild(makeEl("div", { class: "avatar" }));
+      header.appendChild(rightNav);
+      d.body.appendChild(header);
+    },
+  });
   await tick(30);
   check("Desk auto-starts an owned conversation on load",
     desk.store["copilot.conversation"] === "NM-00001" &&
@@ -273,6 +321,14 @@ async function testDesk() {
   check("Desk opens from the navbar-style entry with the floating toggle absent",
     desk.q("#cp-entry") !== null && desk.q("#cp-toggle") === null &&
     desk.q("#cp-entry").attrs["aria-label"] === "Open NexMate assistant");
+  check("Desk launcher sits in the v16 navbar before the avatar/bell flex",
+    desk.q("#cp-entry").parent.attrs.class === "right-nav" &&
+    (function () {
+      const kids = desk.q("#cp-entry").parent.children;
+      const ei = kids.indexOf(desk.q("#cp-entry"));
+      const ai = kids.findIndex((c) => (c.attrs.class || "").includes("avatar"));
+      return ei > -1 && ai > ei;
+    })());
   desk.q("#cp-entry").click();
   check("Desk entry opens the drawer", desk.q("#cp-panel").classList.contains("cp-open"));
   check("Desk header has history, expand, new chat, theme and close actions",
@@ -562,6 +618,42 @@ async function testDesk() {
       race.store["copilot.conversation"] === "NM-00R02");
   }
   {
+    // Launcher placement: the v16 navbar may not exist at DOMContentLoaded;
+    // the bundle retries, then sits before the avatar/bell flex, and the
+    // observer re-adds it after a navbar re-render. Live viewport/coverage
+    // checks belong to task 9.2 (the stub DOM has no layout).
+    const noNav = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00N01" } });
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    check("Desk launcher retries while the navbar is absent (no body fallback yet)",
+      noNav.q("#cp-entry") === null);
+    const header = makeEl("header", { class: "desktop-navbar" });
+    const rightNav = makeEl("div", { class: "right-nav" });
+    const avatar = makeEl("div", { class: "avatar" });
+    rightNav.appendChild(avatar);
+    header.appendChild(rightNav);
+    noNav.document.body.appendChild(header);
+    await tick(300);
+    let entry = noNav.q("#cp-entry");
+    check("Desk launcher lands in the v16 navbar before the avatar/bell flex",
+      entry !== null && entry.parent === rightNav &&
+      rightNav.children.indexOf(entry) < rightNav.children.indexOf(avatar) &&
+      !entry.classList.contains("cp-naventry-fallback"));
+    // Route change: a navbar re-render detaches the launcher; the
+    // observer re-inserts it in the same slot.
+    rightNav.children = rightNav.children.filter((c) => c !== entry);
+    entry.parent = null;
+    noNav.flushMutations();
+    await tick(30);
+    entry = noNav.q("#cp-entry");
+    check("Desk launcher is re-added after a navbar re-render",
+      entry !== null && entry.parent === rightNav &&
+      rightNav.children.indexOf(entry) < rightNav.children.indexOf(avatar));
+  }
+  {
     let resolveStream;
     const streaming = createFixture(false, (url, opts) => {
       const body = opts && opts.body ? JSON.parse(opts.body) : {};
@@ -723,6 +815,16 @@ async function testDesk() {
 
   // 2. empty state with suggestion chips
   check("empty state chips present", qa(".cp-suggestion").length === 4);
+
+  // 2b. history date formatting (raw server ISO is never shown)
+  {
+    const fhd = preview.context.cardRenderers.formatHistoryDate;
+    const sample = fhd("2026-11-28T17:51:49.327090");
+    check("history dates render human-readable, never raw ISO",
+      typeof fhd === "function" && !!sample &&
+      sample !== "2026-11-28T17:51:49.327090" && !sample.includes("T17") &&
+      fhd("") === "" && fhd("not-a-date") === "not-a-date");
+  }
 
   // 3. orchestrate answer render: checkmark row below pills, mono paths
   fetchImpl = (url, opts) => {

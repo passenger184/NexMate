@@ -290,6 +290,39 @@ the trigger is the server-constructed `Accept: application/x-ndjson`
 header on `/orchestrate` (never browser input), and without realtime the
 complete buffered answer still arrives through the normal response.
 
+## Running the UI against the test Bench (operator runbook)
+
+The owner-verified way to run the UI live (dated evidence per change lives
+in its verification notes):
+
+- Start the stack with the host app directory mounted:
+  `NEXMATE_APP_DIR=~/nexmate-chat-ui/frappe_app docker compose -f pwd.yml up -d`
+  (site `frontend` at `http://localhost:8081`).
+- `bench build` needs node/yarn, which the frappe/erpnext image does not
+  ship: use a Node-enabled build image or install them in the container.
+  Serving the raw assets from the mounted app directory is a **test
+  workaround, not the product build**; the product path stays `bench build`
+  (`R06`/`frappe-app-packaging`).
+- The FastAPI inference service (WSL side) needs `PROJECT_ROOT` pointing at
+  the index, `NEXMATE_FRAPPE_SITE` set to the site, the site_config
+  `nexmate_service_key`, and the site configured with
+  `copilot_api_base=http://host.docker.internal:8000` (the Bench container
+  reaches the WSL service via `host.docker.internal`; verified 200 on
+  `/health` from inside the `frontend` container).
+- On `http://localhost:8081` the frontend `/socket.io` needs Host/Origin
+  aligned (or use the frontend hostname), otherwise realtime falls back to
+  the buffered delivery path.
+- The test site needs a `NexMate Developer Role Rule`
+  (target_role = System Manager): `NexMate Settings` saves with
+  `metadata_access_mode=all` and **no role rows**, and the default derives
+  `employee` for everyone — including Administrator (no implicit
+  elevation).
+- Generation reachability: Ollama must be reachable from the WSL-side
+  inference process at its configured `OLLAMA_BASE_URL` (currently
+  `http://172.30.224.1:11434`). When it is unreachable, streaming answers
+  are blocked (recorded per change, never claimed) while the drawer,
+  history and theme surface remain verifiable.
+
 ## Index generations and egress grants (operator runbook)
 
 Retrieval serves one active index generation (`data/generations/`, pointer
