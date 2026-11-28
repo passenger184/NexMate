@@ -2,6 +2,12 @@
 // Boots the REAL bundle against a minimal DOM stub (no browser needed)
 // and asserts rendered output. Run: node frappe_app/public/js/<this file>
 // Exit code is nonzero on any failure.
+//
+// x-style-desk-chat-ui: the Desk surface is the full drawer (navbar entry,
+// history, streaming deltas over Frappe realtime, send/stop, theme) and the
+// preview fixture stays the stateless buffered test harness. The stub DOM
+// cannot exercise computed styles — CSS scoping is asserted statically on
+// the stylesheet source; live stacking/leakage is task 9.2 (gated).
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -57,11 +63,13 @@ function makeEl(tag, attrs) {
     classList: null, textContent: "",
     addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); },
     removeEventListener() {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { const v = this.attrs[k]; return v === undefined ? null : String(v); },
     dispatch(ev) { (this._listeners[ev.type] || []).forEach((f) => f(ev)); },
     appendChild(c) { c.parent = this; this.children.push(c); return c; },
     focus() {},
     scrollIntoView() {},
-    click() { this.dispatch({ type: "click", preventDefault() {} }); },
+    click() { this.dispatch({ type: "click", preventDefault() {}, stopPropagation() {} }); },
     querySelector(s) { return walk(this, s, [])[0] || null; },
     querySelectorAll(s) { return walk(this, s, []); },
   };
@@ -107,7 +115,7 @@ function attrsOut(c) {
   let s = "";
   if (c._cls.size) s += ` class="${[...c._cls].join(" ")}"`;
   for (const [k, v] of Object.entries(c.attrs || {}))
-    if (k !== "class") s += ` ${k}="${v}"`;
+    if (k !== "class") s += ` ${k}="${escHtml(v)}"`;
   return s;
 }
 function matchSel(node, sel) {
@@ -139,7 +147,8 @@ function walk(node, sel, acc) {
   }
   return acc;
 }
-function createFixture(preview, fetcher, seed) {
+function createFixture(preview, fetcher, seed, opts) {
+  opts = opts || {};
   const documentStub = {
     readyState: "complete",
     body: makeEl("body", {}),
@@ -154,11 +163,26 @@ function createFixture(preview, fetcher, seed) {
   if (seed) Object.assign(store, seed);
   const calls = [];
   let respond = fetcher || (() => { throw new Error("Unexpected fixture request"); });
-  const context = vm.createContext({
-    window: {
-      COPILOT_API_BASE: "http://127.0.0.1:8000",
-      location: { pathname: preview ? "/ui/preview.html" : "/app" },
+  const realtimeHandlers = {};
+  const frappeStub = preview ? undefined : {
+    csrf_token: "synthetic-csrf-token",
+    boot: { copilot_settings: { api_base: "http://inference.invalid:8000" } },
+    realtime: opts.noRealtime ? undefined : {
+      on(t, h) { (realtimeHandlers[t] = realtimeHandlers[t] || []).push(h); },
+      off(t, h) {
+        const a = realtimeHandlers[t] || [];
+        const i = a.indexOf(h);
+        if (i >= 0) a.splice(i, 1);
+      },
     },
+  };
+  const windowStub = {
+    COPILOT_API_BASE: "http://127.0.0.1:8000",
+    location: { pathname: preview ? "/ui/preview.html" : "/app" },
+    confirm: () => true,
+  };
+  const context = vm.createContext({
+    window: windowStub,
     document: documentStub,
     navigator: {},
     localStorage: {
@@ -168,10 +192,12 @@ function createFixture(preview, fetcher, seed) {
     },
     fetch: (...args) => { calls.push(args); return respond(...args); },
     setTimeout,
-    frappe: preview ? undefined : {
-      csrf_token: "synthetic-csrf-token",
-      boot: { copilot_settings: { api_base: "http://inference.invalid:8000" } },
+    // Minimal abort primitive so the send/stop lifecycle is testable.
+    AbortController: class {
+      constructor() { this.signal = { aborted: false, addEventListener() {} }; }
+      abort() { this.signal.aborted = true; }
     },
+    frappe: frappeStub,
   });
   const source = fs.readFileSync(BUNDLE, "utf8");
   const ending = source.lastIndexOf("})();");
@@ -180,7 +206,9 @@ function createFixture(preview, fetcher, seed) {
     "globalThis.cardRenderers = { renderEditCard, renderWriteCard };\n" +
     source.slice(ending), context, { filename: BUNDLE });
   return {
-    document: documentStub, store, calls, context,
+    document: documentStub, store, calls, context, window: windowStub,
+    realtimeHandlers,
+    emit(type, data) { (realtimeHandlers[type] || []).forEach((h) => h(data)); },
     setFetch(fn) { respond = fn; },
     q: (s) => documentStub.body.querySelector(s),
     qa: (s) => documentStub.body.querySelectorAll(s),
@@ -224,6 +252,8 @@ function deskRouter() {
     }
     if (url === "/api/method/erpnext_ai_copilot.api.get_conversation")
       return jsonResp({ message: { conversation_id: body.conversation_id, turns: [] } });
+    if (url === "/api/method/erpnext_ai_copilot.api.list_conversations")
+      return jsonResp({ message: { conversations: [] } });
     if (url === "/api/method/erpnext_ai_copilot.api.reset_conversation")
       return jsonResp({ message: { reset: true } });
     if (url === "/api/method/erpnext_ai_copilot.api.ask")
@@ -240,7 +270,25 @@ async function testDesk() {
     desk.store["copilot.conversation"] === "NM-00001" &&
     desk.calls.some(([url]) => url === "/api/method/erpnext_ai_copilot.api.start_conversation"));
   const initialId = desk.store["copilot.conversation"];
-  check("Desk mode selector is disabled", desk.q("#cp-mode").disabled);
+  check("Desk opens from the navbar-style entry with the floating toggle absent",
+    desk.q("#cp-entry") !== null && desk.q("#cp-toggle") === null &&
+    desk.q("#cp-entry").attrs["aria-label"] === "Open NexMate assistant");
+  desk.q("#cp-entry").click();
+  check("Desk entry opens the drawer", desk.q("#cp-panel").classList.contains("cp-open"));
+  check("Desk header has history, expand, new chat, theme and close actions",
+    ["#cp-history-btn", "#cp-expand", "#cp-fresh", "#cp-theme", "#cp-close"]
+      .every((s) => desk.q(s) !== null));
+  check("Desk capability pill is server-derived and non-interactive",
+    desk.q("#cp-mode-pill") !== null &&
+    ["button", "select", "input"].indexOf(desk.q("#cp-mode-pill").tag) === -1);
+  {
+    const beforeTheme = desk.store["copilot.theme"] || "light";
+    desk.q("#cp-theme").click();
+    const after = beforeTheme === "dark" ? "light" : "dark";
+    check("Desk theme toggle switches NexMate theme only and persists",
+      desk.store["copilot.theme"] === after &&
+      desk.q("#cp-panel").parent.dataset.nxTheme === after);
+  }
   for (const mode of ["employee", "developer"]) {
     desk.setFetch((url, opts) => deskResponse(JSON.parse(opts.body).conversation_id, mode));
     desk.send("help");
@@ -256,16 +304,11 @@ async function testDesk() {
       Object.keys(body).sort().join(",") === "conversation_id,question" &&
       body.question === "help" && body.conversation_id === initialId &&
       !("X-NexMate-Key" in opts.headers));
-    check("Desk synchronizes server-derived " + mode + " mode",
-      desk.q("#cp-mode").value === mode && desk.q("#cp-mode").disabled &&
+    check("Desk synchronizes server-derived " + mode + " capability",
+      desk.q("#cp-mode-pill").textContent.toLowerCase() === mode &&
       desk.store["copilot.mode"] === mode &&
       desk.q("#cp-messages").innerHTML.includes("Desk answer"));
   }
-  const beforeMode = desk.calls.length;
-  desk.q("#cp-mode").value = "employee";
-  desk.q("#cp-mode").dispatch({ type: "change" });
-  check("Desk ignores synthetic selector changes without requests",
-    desk.calls.length === beforeMode && desk.store["copilot.mode"] === "developer");
 
   for (const command of ["/read", "/search", "/explain", "/edit", "/newdoc", "/editdoc"]) {
     for (const suffix of ["", " synthetic arguments"]) {
@@ -301,12 +344,12 @@ async function testDesk() {
   desk.q("#cp-fresh").click();
   await tick(30);
   const freshUrls = desk.calls.slice(beforeFresh).map(([url]) => url);
-  check("Desk start-fresh resets the owned thread server-side then starts a new one",
-    freshUrls[0] === "/api/method/erpnext_ai_copilot.api.reset_conversation" &&
-    JSON.parse(desk.calls[beforeFresh][1].body).conversation_id === initialId &&
-    freshUrls[1] === "/api/method/erpnext_ai_copilot.api.start_conversation" &&
+  check("Desk new chat starts a new owned thread and never resets the old one",
+    freshUrls.length === 1 &&
+    freshUrls[0] === "/api/method/erpnext_ai_copilot.api.start_conversation" &&
     desk.store["copilot.conversation"] !== initialId &&
-    desk.qa(".cp-msg").length === 0 && desk.qa(".cp-empty").length === 1);
+    desk.qa(".cp-msg").length === 0 && desk.qa(".cp-empty").length === 1 &&
+    !desk.calls.some(([url]) => url === "/api/method/erpnext_ai_copilot.api.reset_conversation"));
 
   const marker = "synthetic-private-upstream-detail";
   for (const [name, response] of [
@@ -334,22 +377,20 @@ async function testDesk() {
         starts += 1;
         return jsonResp({ message: { conversation_id: "NM-0000" + (starts + 1) } });
       }
-      if (url === "/api/method/erpnext_ai_copilot.api.reset_conversation")
-        return jsonResp({ message: { reset: true } });
       return new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject; });
     });
     await tick(30);
     const oldId = delayed.store["copilot.conversation"];
-    const oldMode = delayed.store["copilot.mode"];
     delayed.send("old question");
     const oldShell = delayed.q("#cp-messages").lastElementChild;
     const oldHtml = oldShell.innerHTML;
     delayed.q("#cp-fresh").click();
     await tick(30);
     const freshId = delayed.store["copilot.conversation"];
-    check("Desk reset while " + outcome + " is pending permits a fresh chat locally",
+    check("Desk new chat while " + outcome + " is pending starts a fresh thread without reset",
       freshId !== oldId && !delayed.q("#cp-send").disabled &&
-      delayed.qa(".cp-empty").length === 1);
+      delayed.qa(".cp-empty").length === 1 &&
+      !delayed.calls.some(([url]) => url === "/api/method/erpnext_ai_copilot.api.reset_conversation"));
     delayed.setFetch(() => new Promise((resolve) => { resolveFresh = resolve; }));
     delayed.send("fresh question");
     check("Desk next chat uses fresh ID before old " + outcome + " settles",
@@ -359,19 +400,23 @@ async function testDesk() {
     else rejectOld(new Error(marker));
     await tick();
     check("Desk ignores stale " + outcome + " including state, UI and busy cleanup",
-      delayed.store["copilot.conversation"] === freshId && delayed.store["copilot.mode"] === oldMode &&
-      delayed.q("#cp-mode").value === "" && delayed.q("#cp-send").disabled &&
+      delayed.store["copilot.conversation"] === freshId &&
       delayed.q("#cp-messages").innerHTML === freshHtml && oldShell.innerHTML === oldHtml);
     const beforeDuplicate = delayed.calls.length;
-    delayed.send("duplicate while waiting");
+    // Enter-key submission is the busy guard; a click during generation is
+    // the stop control by design and is covered by the stop checks below.
+    delayed.document.getElementById("cp-input").value = "duplicate while waiting";
+    delayed.document.getElementById("cp-input").dispatch(
+      { type: "keydown", key: "Enter", preventDefault() {}, shiftKey: false });
     check("Desk stale " + outcome + " cannot unblock a pending fresh request",
-      delayed.calls.length === beforeDuplicate);
+      delayed.calls.length === beforeDuplicate &&
+      delayed.q("#cp-send").classList.contains("cp-stop"));
     resolveFresh(await deskResponse(freshId, "employee", "fresh answer"));
     await tick();
     check("Desk fresh response remains usable after stale " + outcome,
       delayed.store["copilot.conversation"] === freshId && !delayed.q("#cp-send").disabled &&
       delayed.q("#cp-messages").innerHTML.includes("fresh answer") &&
-      delayed.q("#cp-mode").value === "employee");
+      delayed.q("#cp-mode-pill").textContent.toLowerCase() === "employee");
   }
   {
     const restoring = createFixture(false, (url, opts) => {
@@ -407,6 +452,262 @@ async function testDesk() {
       denied.store["copilot.conversation"] === "NM-00003" &&
       denied.qa(".cp-empty").length === 1);
   }
+  {
+    let resets = 0;
+    const hist = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00B01" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.list_conversations")
+        return jsonResp({ message: { conversations: [
+          { id: "NM-00B01", created: "2026-11-28 10:00", snippet: "alpha question" },
+          { id: "NM-00B02", created: "2026-11-27 09:00", snippet: "beta question" },
+        ] } });
+      if (url === "/api/method/erpnext_ai_copilot.api.get_conversation")
+        return jsonResp({ message: { conversation_id: body.conversation_id, turns: [
+          { role: "user", content: body.conversation_id === "NM-00B02" ? "beta question" : "alpha question" },
+          { role: "assistant", content: "answer" },
+        ] } });
+      if (url === "/api/method/erpnext_ai_copilot.api.reset_conversation") {
+        resets += 1;
+        return jsonResp({ message: { reset: true } });
+      }
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    hist.q("#cp-history-btn").click();
+    await tick(30);
+    check("History lists only the fetched conversations with snippets",
+      hist.qa(".cp-history-item").length === 2 &&
+      hist.q("#cp-history-list").innerHTML.includes("alpha question") &&
+      hist.q("#cp-history-list").innerHTML.includes("beta question"));
+    hist.qa(".cp-history-item")[0].dispatch({ type: "keydown", key: "Enter", preventDefault() {} });
+    await tick(20);
+    check("History entries are keyboard-selectable (focusable, Enter/Space)",
+      hist.store["copilot.conversation"] === "NM-00B01" &&
+      hist.qa(".cp-history-item")[0].attrs.tabindex === "0" &&
+      hist.qa(".cp-history-item")[0].attrs.role === "button" &&
+      (hist.qa(".cp-history-item")[0].attrs["aria-label"] || "").includes("alpha question"));
+    const beforeSearch = hist.calls.length;
+    hist.document.getElementById("cp-history-search").value = "beta";
+    hist.document.getElementById("cp-history-search").dispatch({ type: "input" });
+    await tick(5);
+    check("History search filters locally without a request",
+      hist.calls.length === beforeSearch &&
+      hist.qa(".cp-history-item").length === 1 &&
+      hist.q("#cp-history-list").innerHTML.includes("beta question"));
+    hist.document.getElementById("cp-history-search").value = "";
+    hist.document.getElementById("cp-history-search").dispatch({ type: "input" });
+    hist.qa(".cp-history-item")[1].click();
+    await tick(30);
+    check("Selecting a conversation restores its transcript and becomes active",
+      hist.store["copilot.conversation"] === "NM-00B02" &&
+      hist.q("#cp-messages").innerHTML.includes("beta question") &&
+      hist.q("#cp-messages").innerHTML.includes("answer") &&
+      hist.q("#cp-history").classList.contains("cp-show") === false);
+    hist.window.confirm = () => false;
+    const beforeDecline = hist.calls.length;
+    hist.q(".cp-history-delete").click();
+    await tick(10);
+    check("Delete without confirmation issues no request",
+      hist.calls.length === beforeDecline && resets === 0);
+    hist.window.confirm = () => true;
+    const beforeDelete = hist.calls.length;
+    hist.q(".cp-history-delete").click();
+    await tick(20);
+    check("Confirmed delete calls reset once and removes the entry",
+      resets === 1 && hist.calls.length === beforeDelete + 1 &&
+      hist.qa(".cp-history-item").length === 1);
+    hist.q(".cp-history-delete").click();
+    await tick(20);
+    check("Deleting the active conversation clears the view and ensures the next thread",
+      resets === 2 && hist.qa(".cp-history-item").length === 0 &&
+      hist.qa(".cp-empty").length === 1 &&
+      hist.calls[hist.calls.length - 1][0] ===
+        "/api/method/erpnext_ai_copilot.api.start_conversation");
+  }
+  {
+    // New-chat race: a send made while the new conversation's start is
+    // pending must be deferred and land on the NEW thread, never the old.
+    let resolveStart, askBodies = [], starts = 0;
+    const race = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation") {
+        starts += 1;
+        if (starts === 1)
+          return jsonResp({ message: { conversation_id: "NM-00R01" } });
+        return new Promise((resolve) => {
+          resolveStart = () => resolve(jsonResp({ message: { conversation_id: "NM-00R02" } }));
+        });
+      }
+      if (url === "/api/method/erpnext_ai_copilot.api.ask") {
+        askBodies.push(body);
+        return deskResponse(body.conversation_id, "employee", "race answer");
+      }
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    const oldId = race.store["copilot.conversation"];
+    check("race fixture boots with the first owned thread", oldId === "NM-00R01");
+    race.q("#cp-fresh").click();
+    race.send("sent before the start resolves");
+    await tick(5);
+    check("Desk send during pending new chat is deferred until the start resolves",
+      askBodies.length === 0 && !("copilot.conversation" in race.store));
+    resolveStart();
+    await tick(30);
+    check("Desk send during new chat targets the new thread, never the old one",
+      askBodies.length === 1 && askBodies[0].conversation_id === "NM-00R02" &&
+      askBodies.every((b) => b.conversation_id !== oldId) &&
+      race.store["copilot.conversation"] === "NM-00R02");
+  }
+  {
+    let resolveStream;
+    const streaming = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00S01" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return new Promise((resolve) => { resolveStream = resolve; });
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    const cid = streaming.store["copilot.conversation"];
+    streaming.send("stream me");
+    await tick(5);
+    streaming.emit("nexmate_chat_delta", { conversation_id: cid, kind: "delta", text: "partial " });
+    streaming.emit("nexmate_chat_delta", { conversation_id: cid, kind: "delta", text: "text " });
+    await tick(5);
+    const duringHtml = streaming.q("#cp-messages").innerHTML;
+    check("Desk renders streamed deltas as display-only text",
+      duringHtml.includes("partial text") && !duringHtml.includes("final answer"));
+    streaming.emit("nexmate_chat_delta", { conversation_id: cid, kind: "replace", text: "revised answer" });
+    await tick(5);
+    check("Desk replace event swaps the rendered stream once",
+      streaming.q("#cp-messages").innerHTML.includes("revised answer") &&
+      !streaming.q("#cp-messages").innerHTML.includes("partial"));
+    streaming.emit("nexmate_chat_delta", { conversation_id: cid, kind: "reconcile" });
+    await tick(5);
+    check("Desk reconcile discards rendered deltas",
+      !streaming.q("#cp-messages").innerHTML.includes("revised answer"));
+    streaming.emit("nexmate_chat_delta", { conversation_id: "NM-OTHER", kind: "delta", text: "foreign" });
+    await tick(5);
+    check("Desk ignores realtime events for other conversations",
+      !streaming.q("#cp-messages").innerHTML.includes("foreign"));
+    resolveStream(await deskResponse(cid, "employee", "final answer text"));
+    await tick(30);
+    check("Desk final response reconciles the stream",
+      streaming.q("#cp-messages").innerHTML.includes("final answer text") &&
+      streaming.q("#cp-send").disabled === false);
+  }
+  {
+    let resolveAsk;
+    const stopFixture = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00S09" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return new Promise((resolve) => { resolveAsk = resolve; });
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    const cid2 = stopFixture.store["copilot.conversation"];
+    stopFixture.send("stop me");
+    await tick(5);
+    stopFixture.emit("nexmate_chat_delta", { conversation_id: cid2, kind: "delta", text: "generating..." });
+    await tick(5);
+    check("Desk stop control replaces send during generation",
+      stopFixture.q("#cp-send").classList.contains("cp-stop") &&
+      stopFixture.q("#cp-send").disabled === false);
+    stopFixture.q("#cp-send").click();
+    await tick(5);
+    check("Desk stop discards the in-flight view",
+      !stopFixture.q("#cp-messages").innerHTML.includes("generating") &&
+      stopFixture.q("#cp-send").classList.contains("cp-stop") === false);
+    resolveAsk(await deskResponse(cid2, "employee", "late answer"));
+    await tick(20);
+    check("Desk late response after stop is not rendered",
+      !stopFixture.q("#cp-messages").innerHTML.includes("late answer"));
+  }
+  {
+    const buffered = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00S10" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return deskResponse("NM-00S10", "employee", "buffered answer");
+      throw new Error("Unexpected Desk request: " + url);
+    }, null, { noRealtime: true });
+    await tick(30);
+    buffered.send("no realtime here");
+    await tick(20);
+    check("Desk without realtime falls back to the buffered answer",
+      buffered.q("#cp-messages").innerHTML.includes("buffered answer") &&
+      buffered.realtimeHandlers &&
+      Object.keys(buffered.realtimeHandlers).length === 0);
+  }
+  {
+    const hostile = createFixture(false, (url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00H01" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.list_conversations")
+        return jsonResp({ message: { conversations: [
+          { id: "NM-00H02", created: "2026-11-28",
+            snippet: '<img src=x onerror=alert(1)>evil snippet' },
+        ] } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return jsonResp({ message: {
+          answer: "ok", conversation_id: body.conversation_id, mode: "employee",
+          confidence: "high", route: "rag", sources: [],
+          version_info: { status: "unavailable" } } });
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    const cid3 = hostile.store["copilot.conversation"];
+    hostile.q("#cp-history-btn").click();
+    await tick(30);
+    const histHtml = hostile.q("#cp-history-list").innerHTML;
+    check("History snippets render hostile markup inert",
+      histHtml.includes("evil snippet") && histHtml.includes("&lt;img") &&
+      !histHtml.includes("<img"));
+    hostile.q("#cp-history-close").click();
+    let resolveHostile;
+    hostile.setFetch((url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return new Promise((resolve) => { resolveHostile = resolve; });
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    hostile.send("hostile delta please");
+    await tick(5);
+    hostile.emit("nexmate_chat_delta", { conversation_id: cid3, kind: "delta",
+      text: "<script>window.pwned=1</script><img src=x onerror=alert(2)>bad delta text" });
+    await tick(5);
+    const msgHtml = hostile.q("#cp-messages").innerHTML;
+    check("Streamed deltas render hostile markup inert",
+      msgHtml.includes("bad delta text") && msgHtml.includes("&lt;script&gt;") &&
+      !msgHtml.includes("<script") && !msgHtml.includes("<img") &&
+      hostile.context.window.pwned === undefined);
+    resolveHostile(await jsonResp({ message: {
+      answer: "ok", conversation_id: cid3, mode: "employee",
+      confidence: "high", route: "rag", sources: [],
+      version_info: { status: "unavailable" } } }));
+    await tick(20);
+  }
+  {
+    const hostileRestore = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.get_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00H07", turns: [
+          { role: "user", content: "q" },
+          { role: "assistant", content: "<img src=x onerror=alert(3)>hostile answer text" },
+        ] } });
+      throw new Error("Unexpected Desk request: " + url);
+    }, { "copilot.conversation": "NM-00H07" });
+    await tick(30);
+    const rHtml = hostileRestore.q("#cp-messages").innerHTML;
+    check("Restored turns render hostile markup inert",
+      rHtml.includes("hostile answer text") && rHtml.includes("&lt;img") &&
+      !rHtml.includes("<img"));
+  }
   check("Desk fixture never contacts FastAPI",
     desk.calls.every(([url]) => url.startsWith("/api/method/erpnext_ai_copilot.api.")));
 }
@@ -415,7 +716,7 @@ async function testDesk() {
   const q = (s) => documentStub.body.querySelector(s);
   const qa = (s) => documentStub.body.querySelectorAll(s);
 
-  // 1. panel builds closed, toggle opens it
+  // 1. panel builds closed, toggle opens it (preview fixture)
   check("panel starts closed", q("#cp-panel").classList.contains("cp-closed"));
   q("#cp-toggle").click();
   check("toggle opens panel", q("#cp-panel").classList.contains("cp-open"));
@@ -462,6 +763,9 @@ async function testDesk() {
   check("pills precede confidence row in DOM order",
     html.indexOf("cp-pills") !== -1 &&
     html.indexOf("cp-pills") < html.indexOf("cp-conf"));
+  check("answer actions row offers copy and regenerate",
+    html.includes("cp-actionrow") && html.includes("Regenerate") &&
+    html.includes("Copy"));
 
   // 4. /edit approval card: gutters, sweep on approve
   fetchImpl = (url, opts) => {
@@ -569,7 +873,7 @@ async function testDesk() {
       htmlNested.replace(/<ul>[\s\S]*?<\/ul>/g, "")));
 
   // 10. short messages reach the router (no client-side length gate:
-  // conversational validity is the router's job, not a char count's)
+  //     conversational validity is the router's job, not a char count's)
   let fetchedBody = null;
   fetchImpl = (url, opts) => {
     fetchedBody = JSON.parse(opts.body);
@@ -585,6 +889,30 @@ async function testDesk() {
     fetchedBody && fetchedBody.question === "hi");
   check("no length-validation note appears",
     qa(".cp-systemnote").length === notesBefore);
+
+  // 11. static CSS-source scoping assertions (the stub DOM cannot exercise
+  //     computed styles; live stacking/leakage is task 9.2, gated)
+  {
+    const css = require("fs").readFileSync(CSS, "utf8");
+    const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    check("CSS defines no global element or :root selectors",
+      !/(^|[;{}])\s*(body|html|:root)\s*[,{]/m.test(stripped) &&
+      !/:root\s*\{/.test(stripped));
+    check("Core drawer rules are scoped under the NexMate root",
+      /#cp-root\s+#cp-panel\s*[,{]/.test(stripped) &&
+      /#cp-root\s+#cp-messages\s*[,{]/.test(stripped) &&
+      /#cp-root\s+#cp-input\s*[,{]/.test(stripped));
+    check("No unscoped #cp-* rule blocks outside the root",
+      !/(^|[;{}])\s*#cp-(panel|messages|input|header|composer|history)\s*[,{]/.test(stripped));
+    check("Dark theme is the NexMate attribute, never the Desk theme",
+      /#cp-root\[data-nx-theme="dark"\]/.test(stripped) &&
+      !stripped.includes("[data-theme") && !stripped.includes("data-theme="));
+    check("Reduced motion is honored",
+      /prefers-reduced-motion/.test(stripped));
+    const toggleRule = (stripped.match(/#cp-toggle\s*\{[\s\S]*?\}/) || [""])[0];
+    check("Preview launcher exception uses explicit literals (it sits outside the root)",
+      toggleRule.includes("#1C2033") && !toggleRule.includes("var(--nx-"));
+  }
 
   await testDesk();
 

@@ -38,6 +38,16 @@ AUTHORIZED_CONTEXT_FIELD = "authorized_context"
 # numeric bound constants here — a second copy would drift from the single
 # source of truth.
 
+# --- Incremental answer delivery (x-style-desk-chat-ui) ---------------------
+# `/orchestrate` remains the only upstream route. Conversation turns carry a
+# server-constructed `Accept: application/x-ndjson` header — transport
+# metadata built here, never browser input (the form-field allowlist is
+# unchanged) — and an NDJSON response is relayed as display-only realtime
+# events while the validated final response stays the source of truth.
+NDJSON_ACCEPT = "application/x-ndjson"
+STREAM_EVENT = "nexmate_chat_delta"
+MAX_STREAM_DELTAS = 512
+
 
 def _valid_identity(value: object) -> bool:
     return (isinstance(value, str) and 0 < len(value) <= 255
@@ -178,7 +188,52 @@ def _authz_scope(user: str, site: str, mode: str, roles: list[str] | None = None
             "roles": list(actual or []), "derived_by": SCOPE_DERIVED_BY_MARKER}
 
 
+def _validate_final(data: dict, key: str, envelope: dict) -> dict | str:
+    """Validate a final upstream payload against the response contract."""
+    if not set(RESPONSE_FIELDS) <= data.keys():
+        return "gateway_upstream_protocol_error"
+    result = {field: data[field] for field in RESPONSE_FIELDS}
+    expected_id = (envelope.get("conversation") or {}).get("id")
+    if (not isinstance(result["answer"], str)
+            or not isinstance(result["sources"], list)
+            or not all(isinstance(source, dict) for source in result["sources"])
+            or result["confidence"] not in ("high", "low", "no_match")
+            or result["route"] not in ("erpnext", "code", "rag", "smalltalk",
+                                       "capability", "clarify", "out_of_scope")
+            or result["mode"] != envelope["mode"]
+            or result["conversation_id"] != expected_id
+            or not isinstance(result["version_info"], dict)):
+        return "gateway_upstream_protocol_error"
+    serialized = json.dumps(result).lower()
+    if key.lower() in serialized or "x-nexmate-key" in serialized:
+        return "gateway_upstream_protocol_error"
+    return result
+
+
+def _parse_turn_json(response, key: str, envelope: dict) -> dict | str:
+    """Buffered parse of one complete JSON turn (size-bounded)."""
+    raw = bytearray()
+    for chunk in response.iter_content(chunk_size=8192):
+        raw.extend(chunk)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            return "gateway_upstream_response_too_large"
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        return "gateway_upstream_protocol_error"
+    # A peer may answer a turn with a read REQUEST instead of a final
+    # answer. That is a protocol branch, not a response: it is recognised
+    # here and handed back for Frappe-side execution. The requested read is
+    # untrusted input and is validated by the adapter, not here.
+    if READ_REQUEST_FIELD in data and not set(RESPONSE_FIELDS) <= data.keys():
+        requested = data[READ_REQUEST_FIELD]
+        if not isinstance(requested, dict):
+            return "gateway_upstream_protocol_error"
+        return {"_read_request": requested}
+    return _validate_final(data, key, envelope)
+
+
 def _forward(url: str, key: str, envelope: dict, read_timeout: float) -> dict | str:
+    """One buffered upstream turn; behavior is unchanged by this refactor."""
     try:
         with requests.Session() as client:
             client.trust_env = False
@@ -187,41 +242,7 @@ def _forward(url: str, key: str, envelope: dict, read_timeout: float) -> dict | 
                              allow_redirects=False, stream=True) as response:
                 if response.status_code != 200:
                     return "gateway_upstream_http_error"
-                raw = bytearray()
-                for chunk in response.iter_content(chunk_size=8192):
-                    raw.extend(chunk)
-                    if len(raw) > MAX_RESPONSE_BYTES:
-                        return "gateway_upstream_response_too_large"
-                data = json.loads(raw)
-        if not isinstance(data, dict):
-            return "gateway_upstream_protocol_error"
-        # A peer may answer a turn with a read REQUEST instead of a final
-        # answer. That is a protocol branch, not a response: it is recognised
-        # here and handed back for Frappe-side execution. The requested read is
-        # untrusted input and is validated by the adapter, not here.
-        if READ_REQUEST_FIELD in data and not set(RESPONSE_FIELDS) <= data.keys():
-            requested = data[READ_REQUEST_FIELD]
-            if not isinstance(requested, dict):
-                return "gateway_upstream_protocol_error"
-            return {"_read_request": requested}
-        if not set(RESPONSE_FIELDS) <= data.keys():
-            return "gateway_upstream_protocol_error"
-        result = {field: data[field] for field in RESPONSE_FIELDS}
-        expected_id = (envelope.get("conversation") or {}).get("id")
-        if (not isinstance(result["answer"], str)
-                or not isinstance(result["sources"], list)
-                or not all(isinstance(source, dict) for source in result["sources"])
-                or result["confidence"] not in ("high", "low", "no_match")
-                or result["route"] not in ("erpnext", "code", "rag", "smalltalk",
-                                           "capability", "clarify", "out_of_scope")
-                or result["mode"] != envelope["mode"]
-                or result["conversation_id"] != expected_id
-                or not isinstance(result["version_info"], dict)):
-            return "gateway_upstream_protocol_error"
-        serialized = json.dumps(result).lower()
-        if key.lower() in serialized or "x-nexmate-key" in serialized:
-            return "gateway_upstream_protocol_error"
-        return result
+                return _parse_turn_json(response, key, envelope)
     except requests.Timeout:
         return "gateway_upstream_timeout"
     except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError,
@@ -229,6 +250,194 @@ def _forward(url: str, key: str, envelope: dict, read_timeout: float) -> dict | 
         return "gateway_upstream_protocol_error"
     except requests.RequestException:
         return "gateway_upstream_transport_error"
+
+
+def _response_is_ndjson(response: object) -> bool:
+    """True only when the peer actually answered with an NDJSON stream."""
+    try:
+        headers = getattr(response, "headers", None)
+        value = headers.get("content-type") if hasattr(headers, "get") else None
+    except Exception:
+        return False
+    return isinstance(value, str) and "application/x-ndjson" in value.lower()
+
+
+def _publish_stream_event(user: str, payload: dict) -> None:
+    """Relay one display-only event to the session user's realtime room.
+
+    ``publish_realtime(user=...)`` targets the ``user:{user}`` room, which is
+    namespaced per site, so events cannot cross users or sites. A publish
+    failure is display-only degradation — the final response still carries
+    the authoritative answer — so it is logged, never fatal.
+    """
+    try:
+        frappe.publish_realtime(STREAM_EVENT, payload, user=user)
+    except Exception:
+        logger.warning("gateway_stream_publish_failed")
+
+
+def _consume_stream(response, user: str, conversation_id: str,
+                    key: str, envelope: dict) -> tuple[str, dict]:
+    """Read one NDJSON turn, relaying display deltas over Frappe realtime.
+
+    Returns ``(status, payload)`` where status is ``"ok"`` (the validated
+    final payload), ``"retry"`` (transport, truncation, bound or peer
+    failure — the caller re-requests the turn buffered; the payload carries
+    the number of already-published deltas), ``"read_request"``, or
+    ``"error"`` (a final-payload contract violation after deltas were
+    published: an error event is emitted and nothing is persisted).
+    """
+    stats = {"deltas": 0}
+    published = False
+    buffer = bytearray()
+    text_parts: list[str] = []
+
+    def _publish(kind: str, text: str | None = None) -> None:
+        nonlocal published
+        published = True
+        event: dict = {"conversation_id": conversation_id, "kind": kind}
+        if text is not None:
+            event["text"] = text
+        _publish_stream_event(user, event)
+
+    def _finish_final(event: dict) -> tuple[str, dict]:
+        data = {k: v for k, v in event.items() if k != "kind"}
+        result = _validate_final(data, key, envelope)
+        if isinstance(result, str):
+            # Contract violation after display content was already relayed:
+            # emit an error event, fail closed, persist nothing.
+            if published:
+                _publish("error")
+            logger.warning(result)
+            return ("error", result)
+        # No terminal event here: ask() emits `done` only after the turn is
+        # durably persisted, so the marker never precedes the transcript.
+        return ("ok", result)
+
+    try:
+        for chunk in response.iter_content(chunk_size=8192):
+            buffer.extend(chunk)
+            if len(buffer) > MAX_RESPONSE_BYTES:
+                logger.warning("gateway_stream_bound_exceeded")
+                return ("retry", stats)
+            while b"\n" in buffer:
+                line, _, rest = buffer.partition(b"\n")
+                buffer.clear()
+                buffer.extend(rest)
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    event = json.loads(stripped)
+                except ValueError:
+                    logger.warning("gateway_stream_protocol_error")
+                    return ("retry", stats)
+                if not isinstance(event, dict):
+                    logger.warning("gateway_stream_protocol_error")
+                    return ("retry", stats)
+                kind = event.get("kind")
+                if kind == "delta":
+                    piece = event.get("text")
+                    if (not isinstance(piece, str)
+                            or stats["deltas"] + 1 > MAX_STREAM_DELTAS
+                            or len("".join(text_parts)) + len(piece) > MAX_RESPONSE_BYTES):
+                        logger.warning("gateway_stream_bound_exceeded")
+                        return ("retry", stats)
+                    stats["deltas"] += 1
+                    text_parts.append(piece)
+                    _publish("delta", piece)
+                elif kind == "replace":
+                    piece = event.get("text")
+                    if not isinstance(piece, str) or len(piece) > MAX_RESPONSE_BYTES:
+                        logger.warning("gateway_stream_bound_exceeded")
+                        return ("retry", stats)
+                    text_parts = [piece]
+                    _publish("replace", piece)
+                elif kind == "error":
+                    logger.warning("gateway_stream_peer_error")
+                    return ("retry", stats)
+                elif kind == "read_request":
+                    requested = event.get("read_request")
+                    if not isinstance(requested, dict):
+                        logger.warning("gateway_stream_protocol_error")
+                        return ("retry", stats)
+                    return ("read_request", requested)
+                elif kind == "final":
+                    return _finish_final(event)
+                else:
+                    logger.warning("gateway_stream_protocol_error")
+                    return ("retry", stats)
+        # The stream ended. Drain one final unterminated line (a peer that
+        # omits the trailing newline must still deliver its final event);
+        # anything else is a truncated stream.
+        tail = bytes(buffer).strip()
+        if tail:
+            try:
+                event = json.loads(tail)
+            except ValueError:
+                event = None
+            if isinstance(event, dict) and event.get("kind") == "final":
+                return _finish_final(event)
+        logger.warning("gateway_stream_truncated")
+        return ("retry", stats)
+    except requests.Timeout:
+        return ("retry", stats)
+    except (requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError, ValueError,
+            UnicodeError, RecursionError):
+        return ("retry", stats)
+    except requests.RequestException:
+        return ("retry", stats)
+
+
+def _forward_stream_turn(url: str, key: str, envelope: dict,
+                         read_timeout: float, user: str,
+                         conversation_id: str) -> tuple[str, dict]:
+    """One conversation turn carrying the server-set streaming Accept header.
+
+    The header is constructed here and is never browser input. An NDJSON
+    response is consumed and relayed as realtime events; any other response
+    falls through to the buffered parse. Connection-setup failures return
+    ``"retry"`` so the caller can re-request the turn buffered; buffered
+    fallthrough failures map to ``"error"`` exactly as the buffered path
+    would.
+    """
+    stats = {"deltas": 0}
+    try:
+        with requests.Session() as client:
+            client.trust_env = False
+            with client.post(url, json=envelope,
+                             headers={"X-NexMate-Key": key, "Accept": NDJSON_ACCEPT},
+                             timeout=(CONNECT_TIMEOUT_SECONDS, read_timeout),
+                             allow_redirects=False, stream=True) as response:
+                if response.status_code != 200:
+                    return ("error", "gateway_upstream_http_error")
+                if not _response_is_ndjson(response):
+                    try:
+                        result = _parse_turn_json(response, key, envelope)
+                    except requests.Timeout:
+                        return ("error", "gateway_upstream_timeout")
+                    except (requests.exceptions.ChunkedEncodingError,
+                            requests.exceptions.ContentDecodingError,
+                            ValueError, UnicodeError, RecursionError):
+                        return ("error", "gateway_upstream_protocol_error")
+                    except requests.RequestException:
+                        return ("error", "gateway_upstream_transport_error")
+                    if isinstance(result, str):
+                        return ("error", result)
+                    # The peer answered JSON (no protocol events were
+                    # relayed): no terminal event is published for it.
+                    return ("buffered_ok", result)
+                return _consume_stream(response, user, conversation_id,
+                                       key, envelope)
+    except requests.Timeout:
+        return ("retry", stats)
+    except (requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError, ValueError,
+            UnicodeError, RecursionError):
+        return ("retry", stats)
+    except requests.RequestException:
+        return ("retry", stats)
 
 
 def _authenticated_user() -> str:
@@ -413,6 +622,19 @@ def get_conversation(conversation_id: str) -> dict:
 
 
 @frappe.whitelist()
+def list_conversations() -> dict:
+    """Owner-bounded listing of the caller's conversations (history UI).
+
+    Deletion stays available through the explicit owner-checked
+    ``reset_conversation``; this method only reads the caller's own rows.
+    """
+    _refuse_extra_fields(CONVERSATION_FORM_FIELDS)
+    user, site, _key, _url, _timeout = _gateway_context()
+    entries = _owned(conversations.list_for_user, user, site)
+    return {"conversations": entries}
+
+
+@frappe.whitelist()
 def reset_conversation(conversation_id: str) -> dict:
     """Owner-checked server-side deletion of the thread."""
     _refuse_extra_fields(CONVERSATION_FORM_FIELDS)
@@ -458,14 +680,44 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
             "id": name, "owner": user, "site": site, "turns": forward,
         }
     result = None
+    streamed_final = False
     # The round budget resolves per ask from administrator settings within
     # its immutable ceiling; the default preserves current behavior.
     max_rounds = policy_limits.effective_rounds()
     for _round in range(max_rounds):
-        result = _forward(url, key, envelope, read_timeout)
-        if isinstance(result, str):
-            logger.warning(result)
-            frappe.throw(result)
+        if conversation_id is not None:
+            status, payload = _forward_stream_turn(
+                url, key, envelope, read_timeout, user, name)
+            if status == "ok":
+                result = payload
+                streamed_final = True
+            elif status == "buffered_ok":
+                # Peer answered JSON: no protocol events, no terminal event.
+                result = payload
+            elif status == "read_request":
+                result = {"_read_request": payload}
+            elif status == "error":
+                logger.warning(payload)
+                frappe.throw(payload)
+            else:
+                # The stream failed (transport, truncation, bound or peer
+                # error). Re-request the turn over the buffered path; that
+                # response is authoritative and deltas already relayed are
+                # superseded by a reconcile event.
+                logger.warning("gateway_stream_retry_buffered")
+                if isinstance(payload, dict) and payload.get("deltas"):
+                    _publish_stream_event(
+                        user, {"conversation_id": name, "kind": "reconcile"})
+                result = _forward(url, key, envelope, read_timeout)
+                if isinstance(result, str):
+                    logger.warning(result)
+                    frappe.throw(result)
+        else:
+            # Stateless turns (no conversation id) use buffered delivery.
+            result = _forward(url, key, envelope, read_timeout)
+            if isinstance(result, str):
+                logger.warning(result)
+                frappe.throw(result)
         if "_read_request" in result:
             requested = result["_read_request"]
             # Dispatch on kind. A metadata request is authorized by the
@@ -495,6 +747,10 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
         frappe.throw("gateway_upstream_protocol_error")
     if conversation_id is not None:
         _owned(conversations.append_turn, name, "assistant", result["answer"])
+        if streamed_final:
+            # Terminal event only after the turn is durably persisted, so
+            # the marker never precedes the transcript.
+            _publish_stream_event(user, {"conversation_id": name, "kind": "done"})
     return result
 
 

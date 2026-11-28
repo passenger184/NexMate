@@ -166,8 +166,17 @@ needs its own separately approved OpenSpec change and a controlled environment.
 - **Page-hint validation and minimal authorized field reads — MISSING.** The
   SI-00042-style untrusted-hint validation contract is target behavior with no
   implementation or test claim.
-- **Transcript restore, streaming and realtime in real Desk — MISSING.**
-  Stub-DOM and standalone-preview evidence only.
+- **Transcript restore, streaming and realtime in real Desk — DELIVERED
+  OFFLINE (2026-11-28), live verification still open.** `x-style-desk-chat-ui`
+  implements the drawer with owner-bounded history, new-chat-preserves-
+  history, Frappe-realtime delta delivery with a buffered fallback, and
+  stop semantics (761 Python tests OK / 1 skipped; Node harness green,
+  including hostile-input and static CSS-scoping cases). What still
+  requires real-browser Bench evidence: the drawer over a live session,
+  theme isolation and stacking against Frappe dialogs, second-user
+  realtime negatives, buffered fallback with the websocket container
+  stopped, and the standing Task 16.3 Desk hop — the change's gated task
+  9 records these as unchecked.
 - **Provider conformance matrix — MISSING.** One LiteLLM path exercised; no
   per-provider request/output/error/timeout/locality evidence.
 - **M5 live concurrency stress, second actor and uncertain-outcome

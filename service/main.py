@@ -11,7 +11,10 @@ the UI renders it as visibly distinct from a real answer. Run locally bound
 to localhost only (SECURITY.md).
 """
 
+import json
 import os
+import queue
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -21,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 import logging
 
@@ -599,8 +602,182 @@ def _erpnext_http_error(exc: Exception) -> HTTPException:
 RETIRED_ERPNEXT_READ_ROUTES = ("/tools/erpnext/schema", "/tools/erpnext/document", "/tools/erpnext/list")
 
 
+# --- Incremental answer delivery (x-style-desk-chat-ui) ---------------------
+# `/orchestrate` remains the only upstream route. When the request carries
+# the server-constructed `Accept: application/x-ndjson` header, the answer
+# leg streams as newline-delimited JSON events (delta / one optional
+# replace / final); without the header — and for read-request and error
+# branches regardless of the header — callers receive today's JSON
+# byte-compatibly. The header is transport metadata constructed by the
+# Frappe gateway; it is never browser input and the request model is
+# unchanged.
+
+STREAM_MEDIA_TYPE = "application/x-ndjson"
+MAX_STREAM_DELTAS = 512
+MAX_STREAM_CHARS = 1024 * 1024
+
+
+class StreamBoundExceeded(Exception):
+    """Raised by the sink when a streamed answer breaches its bounds."""
+
+
+class _StreamSink:
+    """Feeds streamed generation deltas onto a queue for one turn."""
+
+    def __init__(self) -> None:
+        self.events: "queue.Queue[tuple[str, Any]]" = queue.Queue()
+        self.deltas = 0
+        self.chars = 0
+        self.replaced = False
+
+    def on_delta(self, piece: str) -> None:
+        self.deltas += 1
+        self.chars += len(piece)
+        if self.deltas > MAX_STREAM_DELTAS or self.chars > MAX_STREAM_CHARS:
+            raise StreamBoundExceeded()
+        self.events.put(("delta", {"kind": "delta", "text": piece}))
+
+    def mark_replaced(self) -> None:
+        self.replaced = True
+
+
+def _ndjson_line(payload: dict) -> bytes:
+    return (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _wants_stream(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    return "application/x-ndjson" in accept.lower()
+
+
+def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
+                   is_attributed: bool, history: list[dict[str, str]],
+                   conversation_id: str | None, search_question: str,
+                   condensed: str | None):
+    """Yield one streamed orchestrate turn as NDJSON event lines.
+
+    The blocking pipeline runs in a worker thread so delta events reach the
+    client while generation is still running. The `final` event carries the
+    exact OrchestrateResponse payload the buffered path would have returned;
+    a corrective rewrite after deltas were delivered is emitted as one
+    `replace` event. Read-request turns and pipeline failures emit a single
+    control event instead of a stream of deltas.
+    """
+    sink = _StreamSink()
+
+    def _worker() -> None:
+        try:
+            token = generator._STREAM_SINK.set(sink)
+            try:
+                result = orchestrator.handle_question(
+                    search_question, conversation_id, history, mode=req.mode,
+                    gateway_attributed=is_attributed, scope=req.scope,
+                    authorized_context=req.authorized_context)
+            finally:
+                generator._STREAM_SINK.reset(token)
+        except Exception:
+            # Generation/routing failure: emit a control event with no
+            # detail and no message text; the caller retries buffered.
+            sink.events.put(("control", {"kind": "error"}))
+            return
+        if "_read_request" in result:
+            logger.info(json.dumps({
+                "request_id": request_id,
+                "conversation_id": conversation_id or "-",
+                "route": "erpnext",
+                "route_how": result.get("route_how"),
+                "outcome": "read-requested",
+            }))
+            sink.events.put(("control", {"kind": "read_request",
+                                         "read_request": result["_read_request"]}))
+            return
+        sink.events.put(("done", result))
+
+    threading.Thread(target=_worker, daemon=True).start()
+    while True:
+        kind, payload = sink.events.get()
+        if kind == "delta":
+            yield _ndjson_line(payload)
+            continue
+        if kind == "control":
+            yield _ndjson_line(payload)
+            break
+        result = payload
+        route = result["route"]
+        tools_used: list[str] = []
+        if route == "erpnext" and result.get("confidence") == "high":
+            op = (result.get("route_meta") or {}).get("op", "unknown")
+            tools_used = [f"erpnext.{op}"]
+        elif route == "code" and result.get("confidence") == "high":
+            tools_used = (["code.listing"] if "+listing" in
+                          str(result.get("route_how", "")) else ["code.explain"])
+        turn_count: int | None = None
+        if conversation_id is not None:
+            turn_count = len(history) // 2 + 1
+        sources = []
+        for s in result.get("sources", []):
+            s = dict(s)
+            sources.append(OrchestrateSource(**{
+                "title": s.get("title", ""),
+                "section": str(s.get("section", "")),
+                "url_or_path": s.get("url_or_path", ""),
+                "source_type": s.get("source_type"),
+                "line_start": s.get("line_start"),
+                "line_end": s.get("line_end"),
+                "site": s.get("site") or None,
+                "visibility": s.get("visibility") or None,
+                "generation": s.get("generation") or None,
+            }))
+        logger.info(json.dumps({
+            "request_id": request_id,
+            "conversation_id": conversation_id or "-",
+            "route": route,
+            "route_how": result.get("route_how"),
+            "detected_intent": result.get("nlu_kind"),
+            "intent_confidence": result.get("nlu_confidence"),
+            "intent_topic": result.get("nlu_topic"),
+            "refined_question": result.get("refined_question"),
+            "confidence": result.get("confidence"),
+            "mode": req.mode,
+            "context_used": bool(history) and condensed is not None,
+            "retrieval_used": route == "rag",
+            "tools_used": tools_used,
+            "fallback": result.get("fallback"),
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+            "error_type": None,
+        }))
+        response = OrchestrateResponse(
+            answer=result["answer"],
+            sources=sources,
+            confidence=result["confidence"],
+            route=result["route"],
+            route_how=result["route_how"],
+            mode=req.mode,
+            version_info=(orchestrator.unavailable_versions() if is_attributed
+                          else orchestrator.get_instance_versions()),
+            conversation_id=conversation_id,
+            turn_count=turn_count,
+            condensed_question=condensed,
+        )
+        if sink.replaced:
+            yield _ndjson_line({"kind": "replace", "text": response.answer})
+        yield _ndjson_line({"kind": "final", **response.model_dump()})
+        break
+
+
+def _streaming_turn(req: OrchestrateRequest, request_id: str, t0: float, *,
+                    is_attributed: bool, history: list[dict[str, str]],
+                    conversation_id: str | None, search_question: str,
+                    condensed: str | None) -> StreamingResponse:
+    return StreamingResponse(
+        _stream_events(req, request_id, t0, is_attributed=is_attributed,
+                       history=history, conversation_id=conversation_id,
+                       search_question=search_question, condensed=condensed),
+        media_type=STREAM_MEDIA_TYPE)
+
+
 @app.post("/orchestrate", response_model=OrchestrateResponse)
-def orchestrate(req: OrchestrateRequest, request: Request) -> OrchestrateResponse:
+def orchestrate(req: OrchestrateRequest, request: Request):
     """Phase 6: single entry point routing between RAG, code agent, and
     the live ERPNext tool; injects live instance versions into prompts.
 
@@ -630,6 +807,11 @@ def orchestrate(req: OrchestrateRequest, request: Request) -> OrchestrateRespons
         if candidate:
             condensed = candidate
             search_question = candidate
+
+    if _wants_stream(request):
+        return _streaming_turn(req, request_id, t0, is_attributed=is_attributed,
+                               history=history, conversation_id=conversation_id,
+                               search_question=search_question, condensed=condensed)
 
     result = orchestrator.handle_question(
         search_question, conversation_id, history, mode=req.mode,

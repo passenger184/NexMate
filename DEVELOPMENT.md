@@ -134,13 +134,16 @@ ERPNext version lookups are suppressed; versions report unavailable.
 Existing conversational/cited cached RAG continues, not live file tools.
 Retrieval is authorization-scoped (site/visibility/roles pre-filtered
 before fusion), not full ERPNext permission parity. There are no gateway
-tool/proposal/approval/reset operations. The disabled Desk mode selector
-cannot override server persona.
+tool/proposal/approval/reset operations. The Desk capability pill shows the
+server-derived persona (developer/employee) and is not a selectable control;
+a browser-supplied mode is refused as an unsupported field.
 
 Desk slash commands and stale approval/rejection cards are unavailable.
-Desk start-fresh resets the owned server-side thread (local clear only when
-there is none) and starts a fresh owned conversation; the transcript
-restores from the owner's thread on reload. Old responses are ignored
+New chat starts a new owned conversation and never deletes or modifies the
+previous thread — history lists, restores and (only via the explicit,
+confirmed reset action) deletes the caller's own threads; the transcript
+restores from the owner's thread on reload within the gateway's bounded
+window. Old responses are ignored
 locally, not cancelled remotely. Caller-owned `session_id` continuity is
 retired: legacy identifiers are refused explicitly, and the JSON session
 store is removed (leftover files are never read; preview is stateless).
@@ -275,6 +278,17 @@ The existing Node harness and bundle syntax check are:
 node frappe_app/public/js/copilot.bundle.test.js
 node --check frappe_app/public/js/copilot.bundle.js
 ```
+
+The harness boots the real bundle against a stub DOM for two fixtures —
+the Desk drawer (navbar entry, history, realtime deltas, send/stop,
+hostile-input inertness, static CSS-scoping assertions on the stylesheet
+source) and the stateless preview. The stub DOM cannot exercise computed
+styles: live stacking/leakage and theme checks are the change's gated
+live-verification section, not harness claims. Streaming prerequisites:
+the socket.io/websocket service must run on the Bench for delta delivery;
+the trigger is the server-constructed `Accept: application/x-ndjson`
+header on `/orchestrate` (never browser input), and without realtime the
+complete buffered answer still arrives through the normal response.
 
 ## Index generations and egress grants (operator runbook)
 

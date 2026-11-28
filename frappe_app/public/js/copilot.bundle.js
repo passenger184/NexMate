@@ -1,23 +1,30 @@
-/* ERPNext AI Copilot — sidebar assistant (docs/UI_SPEC.md).
+/* NexMate — ERPNext sidebar assistant (x-style-desk-chat-ui).
  *
  * Self-contained, dependency-free. Runs in two environments:
- *   - Frappe Desk: injected via app_include_js; API base from
- *     frappe.boot.copilot_settings.api_base (boot.py)
- *   - Standalone preview (/ui/preview.html): window.COPILOT_API_BASE
+ *   - Frappe Desk: injected via app_include_js; the product surface is a
+ *     full-height right-side drawer opened from the Desk navbar entry
+ *     (no floating test toggle in Desk). Chat goes through authenticated
+ *     Frappe methods only; streamed deltas arrive over Frappe realtime
+ *     (nexmate_chat_delta) and are display-only until the validated
+ *     response of the ask() call reconciles them.
+ *   - Standalone preview (/ui/preview.html): window.COPILOT_API_BASE,
+ *     stateless, buffered delivery, floating toggle as the test fixture.
+ *
+ * Visual identity: Midnight Signal (docs/UI_VISUAL_SPEC_updated.md —
+ * the canonical tracked token tables; light + dark, scoped to #cp-root).
  *
  * Capabilities surfaced:
- *   - natural Q&A via POST /orchestrate (route badge, version chips,
- *     citations, confidence styling, session continuity)
- *   - slash commands for every tool, incl. approval cards:
- *       /read <path>
- *       /search <pattern>
- *       /explain <description>
- *       /edit <path> :: <find> :: <replace> :: <reason>
- *       /newdoc <Doctype> <json-payload> :: <reason>
- *       /editdoc <Doctype> <name> <json-payload> :: <reason>
- *     /edit renders a unified-diff card with Approve & Commit / Reject;
- *     /newdoc//editdoc render exact-request preview cards with the same
- *     two-button confirm flow (Tier-2 discipline, SECURITY.md).
+ *   - natural Q&A via ask() (route badge, version chips, citations,
+ *     confidence styling, Frappe-owned conversation continuity)
+ *   - conversation history: owner-bounded listing, switching, and an
+ *     explicit confirmed per-conversation delete (reset_conversation);
+ *     NEW CHAT NEVER DELETES — it always starts a new owned thread
+ *   - send ↔ stop composer control (stop discards the in-flight view;
+ *     the server-side turn may still complete and persist)
+ *   - per-answer actions: copy + regenerate (re-issues the stored
+ *     question through the normal gateway path)
+ *   - slash commands for every tool, incl. approval cards (preview only;
+ *     Desk refuses them locally as unavailable)
  */
 (function () {
   "use strict";
@@ -25,6 +32,7 @@
   // ---------- environment ----------
   var isPreview = !!(window.location && window.location.pathname === "/ui/preview.html");
   var deskUnavailable = "This action is unavailable in Desk. Chat is available.";
+  var STREAM_EVENT = "nexmate_chat_delta";
 
   function apiBase() {
     if (window.COPILOT_API_BASE) return String(window.COPILOT_API_BASE);
@@ -42,8 +50,21 @@
   var S = {
     conversationId: null,
     conversationToken: 0,
+    activeStreamToken: null,
     mode: "developer",
+    theme: "light",
     busy: false,
+    streaming: false,
+    streamShell: null,
+    streamText: "",
+    abortController: null,
+    pendingStart: null,
+    turns: [],
+    history: [],
+    historyOpen: false,
+    expanded: false,
+    entryPoint: null,
+    lastFocus: null,
     els: {},
   };
 
@@ -51,6 +72,13 @@
     try {
       S.conversationId = localStorage.getItem("copilot.conversation") || null;
       S.mode = localStorage.getItem("copilot.mode") || "developer";
+      S.theme = localStorage.getItem("copilot.theme") || "light";
+      if (!localStorage.getItem("copilot.theme")) {
+        // First use: respect the system preference (NexMate scope only).
+        if (window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches)
+          S.theme = "dark";
+      }
     } catch (e) { /* private mode */ }
   }
   function persist() {
@@ -58,18 +86,35 @@
       if (S.conversationId) localStorage.setItem("copilot.conversation", S.conversationId);
       else localStorage.removeItem("copilot.conversation");
       localStorage.setItem("copilot.mode", S.mode);
+      localStorage.setItem("copilot.theme", S.theme);
     } catch (e) { /* ignore */ }
   }
   function newSession(rerender) {
+    // Preview-only local reset; Desk uses startNewChat (never deletes).
     S.conversationToken++;
     S.busy = false;
     if (S.els.sendBtn) S.els.sendBtn.disabled = false;
     S.conversationId = null;
     persist();
     if (rerender !== false) {
+      S.turns = [];
       S.els.messages.innerHTML = "";
       emptyState();
     }
+  }
+
+  // ---------- theme (NexMate scope only — never the Desk theme) ----------
+  function applyTheme(theme) {
+    S.theme = theme === "dark" ? "dark" : "light";
+    if (S.els.root) S.els.root.dataset.nxTheme = S.theme;
+    if (S.els.themeBtn) {
+      S.els.themeBtn.title = S.theme === "dark"
+        ? "Switch to light mode" : "Switch to dark mode";
+    }
+  }
+  function toggleTheme() {
+    applyTheme(S.theme === "dark" ? "light" : "dark");
+    try { localStorage.setItem("copilot.theme", S.theme); } catch (e) { /* ignore */ }
   }
 
   // ---------- tiny helpers ----------
@@ -256,21 +301,51 @@
   }
 
   // ---------- message plumbing ----------
+  function lastUserQuestion() {
+    for (var i = S.turns.length - 1; i >= 0; i--)
+      if (S.turns[i].role === "user") return S.turns[i].content;
+    return null;
+  }
+  function actionRow(text, question) {
+    // Every rendered control is real: copy writes the clipboard;
+    // regenerate re-issues the stored question through the normal path.
+    var row = el("div", "cp-actionrow");
+    if (question) {
+      var regen = el("button", "cp-act", "Regenerate");
+      regen.type = "button";
+      regen.title = "Ask this again";
+      regen.addEventListener("click", function () {
+        if (S.busy || S.streaming) return;
+        S.els.input.value = question;
+        autoGrow();
+        submit();
+      });
+      row.appendChild(regen);
+    }
+    var copy = el("button", "cp-act", "Copy");
+    copy.type = "button";
+    copy.title = "Copy answer";
+    copy.addEventListener("click", function () { copyText(text, copy); });
+    row.appendChild(copy);
+    return row;
+  }
   function addUser(text) {
+    S.turns.push({ role: "user", content: text });
     var m = el("div", "cp-msg cp-msg-user");
     m.appendChild(el("div", "cp-bubble", esc(text)));
     S.els.messages.appendChild(m);
     scrollBottom();
   }
   function addAssistantShell() {
-    var m = el("div", "cp-msg cp-msg-a");
+    var m = el("div", "cp-msg cp-msg-a cp-streaming");
     m.innerHTML = '<div class="cp-typing"><span></span><span></span><span></span></div>';
     S.els.messages.appendChild(m);
     scrollBottom();
     return m;
   }
-  function fillAssistant(m, html, meta) {
+  function fillAssistant(m, html, meta, rawText) {
     meta = meta || {};
+    m.classList.remove("cp-streaming");
     m.innerHTML = "";
     var body = el("div", "cp-answer", html);
     m.appendChild(body);
@@ -279,12 +354,18 @@
     var pills = el("div", "cp-pills");
     m.appendChild(pills);
     renderPills(pills, meta.sources);
-    m.appendChild(confidenceRow(meta.confidence, meta.route, meta.route_how));
+    if (meta.confidence || meta.route || meta.route_how) {
+      m.appendChild(confidenceRow(meta.confidence, meta.route, meta.route_how));
+    }
 
     if (meta.versions && meta.versions.status === "live") {
       m.appendChild(el("div", "cp-versionline",
         "live: Frappe " + esc(meta.versions.frappe) + ", ERPNext " +
         esc(meta.versions.erpnext)));
+    }
+    if (typeof rawText === "string") {
+      S.turns.push({ role: "assistant", content: rawText });
+      m.appendChild(actionRow(rawText, lastUserQuestion()));
     }
     scrollBottom();
   }
@@ -366,19 +447,32 @@
     var headers = { "Content-Type": "application/json" };
     if (typeof frappe !== "undefined" && frappe.csrf_token)
       headers["X-Frappe-CSRF-Token"] = frappe.csrf_token;
-    return fetch("/api/method/erpnext_ai_copilot.api.ask", {
-      method: "POST",
-      credentials: "same-origin",
-      redirect: "error",
-      headers: headers,
-      body: JSON.stringify({ question: question, conversation_id: S.conversationId }),
-    }).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (j) {
-        if (!r.ok || !j || !j.message || typeof j.message.answer !== "string")
-          throw serverError(r.status, { detail: "NexMate assistant is unavailable. Please try again later." });
-        return j.message;
+    var dispatch = function () {
+      // conversation_id is read at dispatch time: a send made while a new
+      // chat's start is pending waits for it and uses the NEW thread id,
+      // never the previous thread.
+      var opts = {
+        method: "POST",
+        credentials: "same-origin",
+        redirect: "error",
+        headers: headers,
+        body: JSON.stringify({ question: question, conversation_id: S.conversationId }),
+      };
+      if (S.abortController) opts.signal = S.abortController.signal;
+      return fetch("/api/method/erpnext_ai_copilot.api.ask", opts).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          if (!r.ok || !j || !j.message || typeof j.message.answer !== "string")
+            throw serverError(r.status, { detail: "NexMate assistant is unavailable. Please try again later." });
+          return j.message;
+        });
       });
-    }).catch(function (err) {
+    };
+    if (S.pendingStart)
+      return S.pendingStart.then(dispatch, dispatch).catch(function (err) {
+        if (err && err.isServerError) throw err;
+        throw new Error("NexMate assistant is unavailable. Please try again later.");
+      });
+    return dispatch().catch(function (err) {
       if (err && err.isServerError) throw err;
       throw new Error("NexMate assistant is unavailable. Please try again later.");
     });
@@ -412,19 +506,21 @@
   }
   function renderRestored(content) {
     var m = el("div", "cp-msg cp-msg-a");
-    m.appendChild(el("div", "cp-answer", md(content)));
     S.els.messages.appendChild(m);
+    fillAssistant(m, md(content), {}, content);
   }
   function showEmptyIfBlank() {
     if (!S.els.messages.children.length) emptyState();
   }
   function restoreDeskConversation() {
-    // Owner-bounded transcript restore; a foreign, deleted, or missing id
-    // simply starts a fresh owned thread instead of failing loudly.
+    // Owner-bounded transcript restore (the gateway's bounded window —
+    // the UI never claims full history); a foreign, deleted, or missing
+    // id simply starts a fresh owned thread instead of failing loudly.
     if (!S.conversationId) return startDeskConversation().then(showEmptyIfBlank);
     return frappeCall("get_conversation", { conversation_id: S.conversationId }).then(function (m) {
       var turns = m.turns || [];
       if (turns.length) S.els.messages.innerHTML = "";
+      S.turns = [];
       turns.forEach(function (t) {
         if (!t || typeof t.content !== "string") return;
         if (t.role === "user") addUser(t.content);
@@ -437,26 +533,264 @@
       return startDeskConversation().then(showEmptyIfBlank);
     });
   }
-  function freshDeskConversation() {
-    var id = S.conversationId;
-    var reset = id
-      ? frappeCall("reset_conversation", { conversation_id: id })
-      : Promise.resolve(null);
-    newSession();
-    reset.catch(function () {}).then(function () {
-      return startDeskConversation();
-    }).then(null, function () { /* stay local; next send retries */ });
+  function ensureNewConversation() {
+    // Clear the id synchronously so no send can target the previous
+    // thread; chatRequest awaits this pending start, so the next ask
+    // lands on the NEW owned conversation (never the old one).
+    S.conversationId = null;
+    persist();
+    S.pendingStart = startDeskConversation()
+      .catch(function () { /* stay local; a next send is stateless */ })
+      .then(function () { S.pendingStart = null; });
+  }
+  function startNewChat() {
+    // X-style: a new chat starts a NEW owned conversation and never
+    // deletes the previous thread (deletion is the explicit, confirmed
+    // history action only).
+    S.conversationToken++;
+    S.busy = false;
+    setStreamingUI(false);
+    if (S.els.sendBtn) S.els.sendBtn.disabled = false;
+    S.streamShell = null;
+    S.streamText = "";
+    S.turns = [];
+    S.els.messages.innerHTML = "";
+    emptyState();
+    if (S.historyOpen) closeHistory();
+    if (!isPreview) ensureNewConversation();
+    else { S.conversationId = null; persist(); }
+  }
+
+  // ---------- conversation history (owner-bounded, Frappe only) ----------
+  function openHistory() {
+    S.historyOpen = true;
+    S.els.history.classList.add("cp-show");
+    S.els.historySearch.value = "";
+    renderHistoryStatus("Loading history…");
+    frappeCall("list_conversations", {}).then(function (m) {
+      S.history = [];
+      var rows = m && Array.isArray(m.conversations) ? m.conversations : [];
+      rows.forEach(function (row) {
+        if (row && typeof row.id === "string")
+          S.history.push({
+            id: row.id,
+            created: String(row.created || ""),
+            snippet: typeof row.snippet === "string" ? row.snippet : "",
+          });
+      });
+      renderHistoryList();
+    }).catch(function () {
+      renderHistoryStatus("History is unavailable right now.",
+        "cp-history-status cp-history-error");
+    });
+  }
+  function closeHistory() {
+    S.historyOpen = false;
+    if (S.els.history) S.els.history.classList.remove("cp-show");
+  }
+  function renderHistoryStatus(text, cls) {
+    var list = S.els.historyList;
+    list.innerHTML = "";
+    list.appendChild(el("div", cls || "cp-history-status", esc(text)));
+  }
+  function renderHistoryList() {
+    // Search filters the already-fetched bounded list client-side; no
+    // server-side search is implied.
+    var list = S.els.historyList;
+    var query = S.els.historySearch.value.trim().toLowerCase();
+    list.innerHTML = "";
+    if (!S.history.length) { renderHistoryStatus("No conversations yet."); return; }
+    var shown = 0;
+    S.history.forEach(function (entry) {
+      if (query &&
+          (entry.snippet + " " + entry.created).toLowerCase().indexOf(query) === -1)
+        return;
+      shown++;
+      var item = el("div", "cp-history-item");
+      // Keyboard-selectable: focusable, Enter/Space opens the thread.
+      item.setAttribute("tabindex", "0");
+      item.setAttribute("role", "button");
+      item.setAttribute("aria-label",
+        "Open conversation: " + (entry.snippet || entry.created || entry.id));
+      item.addEventListener("keydown", function (ev) {
+        if (ev && (ev.key === "Enter" || ev.key === " ")) {
+          if (ev.preventDefault) ev.preventDefault();
+          selectConversation(entry.id);
+        }
+      });
+      item.appendChild(el("div", "cp-history-meta",
+        esc(entry.created || "—")));
+      item.appendChild(el("div", "cp-history-snippet",
+        esc(entry.snippet || "(empty conversation)")));
+      var del = el("button", "cp-history-delete", "Delete");
+      del.type = "button";
+      del.title = "Delete conversation";
+      del.addEventListener("click", function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        deleteConversation(entry.id);
+      });
+      item.appendChild(del);
+      item.addEventListener("click", function () { selectConversation(entry.id); });
+      list.appendChild(item);
+    });
+    if (!shown) renderHistoryStatus("No conversations match.");
+  }
+  function selectConversation(id) {
+    if (S.busy || S.streaming) return;
+    closeHistory();
+    S.conversationId = id;
+    persist();
+    S.turns = [];
+    S.els.messages.innerHTML = "";
+    frappeCall("get_conversation", { conversation_id: id }).then(function (m) {
+      if (S.conversationId !== id) return;
+      var turns = m && Array.isArray(m.turns) ? m.turns : [];
+      turns.forEach(function (t) {
+        if (!t || typeof t.content !== "string") return;
+        if (t.role === "user") addUser(t.content);
+        else if (t.role === "assistant") renderRestored(t.content);
+      });
+      scrollBottom();
+      showEmptyIfBlank();
+    }).catch(function () {
+      appendError("Could not load that conversation.", { kind: "server", status: 0 });
+    });
+  }
+  function deleteConversation(id) {
+    // The only path to reset_conversation: explicit, confirmed.
+    if (typeof window.confirm === "function" &&
+        !window.confirm("Delete this conversation? This cannot be undone."))
+      return;
+    frappeCall("reset_conversation", { conversation_id: id }).then(function () {
+      S.history = S.history.filter(function (e) { return e.id !== id; });
+      renderHistoryList();
+      if (S.conversationId === id) {
+        S.turns = [];
+        S.els.messages.innerHTML = "";
+        showEmptyIfBlank();
+        // Keep the next send owned: ensure a fresh conversation instead of
+        // letting the drawer fall back to a stateless turn.
+        ensureNewConversation();
+      }
+    }).catch(function () {
+      renderHistoryStatus("Could not delete that conversation.",
+        "cp-history-status cp-history-error");
+    });
+  }
+
+  // ---------- streamed deltas (display-only; Frappe realtime) ----------
+  var streamUnsubscribe = null;
+  function subscribeStream() {
+    if (isPreview || streamUnsubscribe) return;
+    try {
+      if (typeof frappe === "undefined" || !frappe.realtime ||
+          typeof frappe.realtime.on !== "function") return;
+      var handler = function (data) { onStreamEvent(data); };
+      frappe.realtime.on(STREAM_EVENT, handler);
+      streamUnsubscribe = function () {
+        try {
+          if (frappe.realtime.off) frappe.realtime.off(STREAM_EVENT, handler);
+        } catch (e) { /* already gone */ }
+      };
+    } catch (e) { streamUnsubscribe = null; }
+  }
+  function onStreamEvent(data) {
+    if (!data || typeof data !== "object") return;
+    // Events for other conversations never render.
+    if (data.conversation_id !== S.conversationId) return;
+    if (!S.streamShell || S.conversationToken !== S.activeStreamToken) return;
+    if (data.kind === "delta" && typeof data.text === "string") {
+      S.streamText += data.text;
+      renderStream();
+    } else if (data.kind === "replace" && typeof data.text === "string") {
+      // A corrective rewrite replaces the streamed text once, as a whole.
+      S.streamText = data.text;
+      renderStream();
+    } else if (data.kind === "reconcile") {
+      // The gateway re-requested buffered: discard the partial view; the
+      // authoritative answer arrives with the ask() response.
+      S.streamText = "";
+      S.streamShell.innerHTML =
+        '<div class="cp-typing"><span></span><span></span><span></span></div>';
+    } else if (data.kind === "error") {
+      S.streamShell.classList.remove("cp-streaming");
+      S.streamShell.innerHTML =
+        '<div class="cp-error-banner">The assistant stopped mid-answer. Please try again.</div>';
+      S.streamShell = null;
+    } else if (data.kind === "done") {
+      // Terminal marker; the validated response reconciles on arrival.
+      S.streamDone = true;
+    }
+  }
+  function renderStream() {
+    var shell = S.streamShell;
+    if (!shell) return;
+    if (S.streamText) {
+      shell.innerHTML = "";
+      var body = el("div", "cp-answer", md(S.streamText));
+      shell.appendChild(body);
+      bindCopyButtons(body);
+    }
+    scrollBottom();
+  }
+
+  // ---------- composer: send ↔ stop ----------
+  var SEND_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 3l-7.5 18-2.3-7.2z" fill="currentColor"/></svg>';
+  var STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>';
+  function setStreamingUI(on) {
+    S.streaming = on;
+    if (!S.els.sendBtn) return;
+    S.els.sendBtn.classList.toggle("cp-stop", on);
+    S.els.sendBtn.title = on ? "Stop generating" : "Send";
+    S.els.sendBtn.innerHTML = on ? STOP_SVG : SEND_SVG;
+    if (on) S.els.sendBtn.disabled = false;
+  }
+  function stopStreaming() {
+    if (!S.streaming) return;
+    if (S.abortController) {
+      try { S.abortController.abort(); } catch (e) { /* already gone */ }
+    }
+    // Honest stop semantics: the in-flight view is discarded now; the
+    // server-side turn may still complete and persist, so a reload shows
+    // whatever was actually persisted.
+    S.conversationToken++;
+    setStreamingUI(false);
+    if (S.streamShell) {
+      S.streamShell.classList.remove("cp-streaming");
+      S.streamShell.innerHTML = "";
+      S.streamShell.appendChild(el("div", "cp-systemnote", "Generation stopped."));
+    }
+    S.streamShell = null;
+    S.streamText = "";
+    S.abortController = null;
+    S.busy = false;
+    if (S.els.sendBtn) S.els.sendBtn.disabled = false;
+    S.els.input.focus();
+  }
+
+  // ---------- capability pill (server-derived, non-interactive) ----------
+  function updateModePill() {
+    if (!S.els.modePill) return;
+    var label = S.mode === "developer" ? "Developer" : "Employee";
+    S.els.modePill.textContent = label;
   }
 
   function askOrchestrate(question) {
     var conversationToken = S.conversationToken;
     var m = addAssistantShell();
+    S.activeStreamToken = conversationToken;
+    S.streamShell = m;
+    S.streamText = "";
+    S.abortController = (typeof AbortController === "function")
+      ? new AbortController() : null;
+    setStreamingUI(true);
     return chatRequest(question).then(function (r) {
       if (conversationToken !== S.conversationToken) return;
+      S.streamShell = null;
       if (r.conversation_id) S.conversationId = r.conversation_id;
       if (!isPreview && (r.mode === "employee" || r.mode === "developer")) {
         S.mode = r.mode;
-        S.els.mode.value = S.mode;
+        updateModePill();
       }
       persist();
       fillAssistant(m, md(r.answer), {
@@ -465,7 +799,12 @@
         route_how: r.route_how,
         sources: r.sources,
         versions: r.version_info,
-      });
+      }, r.answer);
+    }).finally(function () {
+      if (conversationToken !== S.conversationToken) return;
+      setStreamingUI(false);
+      S.streamShell = null;
+      S.abortController = null;
     });
   }
 
@@ -590,6 +929,7 @@
       maybeIndexMemoryNote(card, r);
     });
     m.innerHTML = "";
+    m.classList.remove("cp-streaming");
     m.appendChild(el("div", "cp-meta-row",
       '<span class="cp-route">edit proposal, one-shot, expires in ' +
       proposal.expires_minutes + ' min</span>'));
@@ -619,6 +959,7 @@
       body: { proposal_id: proposal.proposal_id, confirmed: true },
     });
     m.innerHTML = "";
+    m.classList.remove("cp-streaming");
     m.appendChild(el("div", "cp-meta-row",
       '<span class="cp-route">erpnext write, one-shot, expires in ' +
       proposal.expires_minutes + ' min</span>'));
@@ -690,7 +1031,8 @@
   // ---------- empty state ----------
   function emptyState() {
     var box = el("div", "cp-empty");
-    box.appendChild(el("div", "cp-empty-title", "Ask anything ERPNext"));
+    box.appendChild(el("div", "cp-empty-title",
+      "Your ERP workspace, with an AI companion."));
     var sugg = isPreview ? [
       "How do I create a Sales Invoice?",
       "What fields does Customer have?",
@@ -699,6 +1041,7 @@
     ] : ["How do I create a Sales Invoice?", "What is a DocType?"];
     sugg.forEach(function (s) {
       var chip = el("button", "cp-suggestion", esc(s));
+      chip.type = "button";
       chip.addEventListener("click", function () {
         S.els.input.value = s;
         autoGrow(); submit();
@@ -706,70 +1049,138 @@
       box.appendChild(chip);
     });
     box.appendChild(el("div", "cp-empty-hint",
-      isPreview ? "Tools: /read /search /explain /edit /newdoc /editdoc" : "Chat only. Live tools are unavailable in Desk."));
+      isPreview ? "Tools: /read /search /explain /edit /newdoc /editdoc"
+                : "Ask about ERPNext — answers cite their sources."));
     S.els.messages.appendChild(box);
   }
 
   // ---------- panel build ----------
+  var DESK_ENTRY_SELECTORS = [".navbar-right", "#navbar", ".navbar", "header.navbar"];
+  function addDeskEntry() {
+    // The Desk entry point replaces the floating test toggle in Desk.
+    var host = null, used = "";
+    for (var i = 0; i < DESK_ENTRY_SELECTORS.length; i++) {
+      try { host = document.querySelector(DESK_ENTRY_SELECTORS[i]); }
+      catch (e) { host = null; }
+      if (host) { used = DESK_ENTRY_SELECTORS[i]; break; }
+    }
+    var holder = el("div");
+    holder.innerHTML =
+      '<button id="cp-entry" class="cp-naventry" type="button" title="NexMate" aria-label="Open NexMate assistant">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>';
+    var btn = holder.querySelector("#cp-entry");
+    if (host) host.appendChild(btn);
+    else {
+      // Recorded fallback: no Desk navbar container matched in this
+      // environment, so the launcher anchors to the page chrome instead —
+      // an accessible entry point always exists.
+      document.body.appendChild(btn);
+      btn.classList.add("cp-naventry-fallback");
+      used = "body-fallback";
+    }
+    S.entryPoint = used;
+    btn.addEventListener("click", function () { togglePanel(btn); });
+  }
+
   function buildPanel() {
     loadState();
     var wrap = el("div"); wrap.id = "cp-root";
     wrap.innerHTML =
-      '<button id="cp-toggle" title="NexMate">AI</button>' +
-      '<div id="cp-panel" class="cp-closed" role="dialog" aria-label="AI assistant">' +
+      '<div id="cp-panel" class="cp-closed" role="dialog" aria-label="NexMate assistant">' +
       '  <div id="cp-header">' +
-      '    <span class="cp-logo">AI</span>' +
+      '    <span class="cp-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="5.5" cy="6.5" r="2" fill="currentColor"/><circle cx="18.5" cy="6.5" r="2" fill="currentColor"/><circle cx="5.5" cy="17.5" r="2" fill="currentColor"/><circle cx="18.5" cy="17.5" r="2" fill="currentColor"/><path d="M6.8 7.8 10.5 10.5M17.2 7.8 13.5 10.5M6.8 16.2 10.5 13.5M17.2 16.2 13.5 13.5" stroke="currentColor" stroke-width="1.1" fill="none"/></svg></span>' +
       '    <span class="cp-title">NexMate</span>' +
-      '    <select id="cp-mode" title="Mode">' +
-      '      <option value="developer">developer</option>' +
-      '      <option value="employee">employee</option>' +
-      "    </select>" +
-      '    <button id="cp-fresh" title="Start fresh">⟲</button>' +
-      '    <button id="cp-close" title="Close">×</button>' +
+      '    <button id="cp-history-btn" type="button" title="History" aria-label="Conversation history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
+      '    <button id="cp-expand" type="button" title="Expand drawer" aria-label="Expand drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
+      '    <button id="cp-fresh" type="button" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
+      '    <button id="cp-theme" type="button" title="Switch theme" aria-label="Switch theme"><svg class="cp-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor"/></svg><svg class="cp-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>' +
+      '    <button id="cp-close" type="button" title="Close" aria-label="Close assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
+      "  </div>" +
+      '  <div id="cp-history" role="region" aria-label="Conversation history">' +
+      '    <div class="cp-history-head">' +
+      '      <input id="cp-history-search" type="text" placeholder="Search your conversations" aria-label="Search conversations">' +
+      '      <button id="cp-history-close" type="button" title="Back to chat" aria-label="Back to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
+      "    </div>" +
+      '    <div id="cp-history-list"></div>' +
       "  </div>" +
       '  <div id="cp-resize"></div>' +
       '  <div id="cp-messages"></div>' +
-      '  <div id="cp-inputrow">' +
-      '    <textarea id="cp-input" rows="1" placeholder="Ask, or / for tools…"></textarea>' +
-      '    <button id="cp-send" title="Send" aria-label="Send">' +
-      '      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 3l-7.5 18-2.3-7.2z" fill="currentColor"/></svg>' +
-      "    </button>" +
+      '  <div id="cp-composer">' +
+      '    <textarea id="cp-input" rows="1" placeholder="Ask anything about ERPNext..." aria-label="Message NexMate"></textarea>' +
+      '    <div class="cp-composer-row">' +
+      '      <span id="cp-mode-pill" class="cp-modepill" title="Assigned by your Frappe roles."></span>' +
+      (isPreview
+        ? '      <select id="cp-mode" title="Mode"><option value="developer">developer</option><option value="employee">employee</option></select>'
+        : "") +
+      '      <button id="cp-send" type="button" title="Send" aria-label="Send">' +
+      '        ' + SEND_SVG +
+      "      </button>" +
+      "    </div>" +
       "  </div>" +
       "</div>";
     document.body.appendChild(wrap);
+    if (isPreview) {
+      var th = el("div");
+      th.innerHTML =
+        '<button id="cp-toggle" class="cp-toggle-float" type="button" title="NexMate" aria-label="Open NexMate assistant">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>';
+      document.body.appendChild(th.querySelector("#cp-toggle"));
+    } else {
+      addDeskEntry();
+    }
 
     S.els = {
+      root: wrap,
       messages: wrap.querySelector("#cp-messages"),
       input: wrap.querySelector("#cp-input"),
       sendBtn: wrap.querySelector("#cp-send"),
       panel: wrap.querySelector("#cp-panel"),
       mode: wrap.querySelector("#cp-mode"),
+      modePill: wrap.querySelector("#cp-mode-pill"),
+      themeBtn: wrap.querySelector("#cp-theme"),
+      expandBtn: wrap.querySelector("#cp-expand"),
+      history: wrap.querySelector("#cp-history"),
+      historyBtn: wrap.querySelector("#cp-history-btn"),
+      historyClose: wrap.querySelector("#cp-history-close"),
+      historyList: wrap.querySelector("#cp-history-list"),
+      historySearch: wrap.querySelector("#cp-history-search"),
     };
-    S.els.mode.value = isPreview ? S.mode : "";
-    if (!isPreview) {
-      S.els.mode.disabled = true;
-      S.els.mode.title = "Mode is assigned by your Frappe roles.";
-      S.els.input.placeholder = "Ask about ERPNext…";
+    applyTheme(S.theme);
+    if (S.els.mode) {
+      S.els.mode.value = S.mode;
+      S.els.mode.addEventListener("change", function () {
+        if (!isPreview) return;
+        S.mode = S.els.mode.value; persist(); updateModePill();
+        systemNote("Switched to " + S.mode + " mode.");
+      });
     }
 
-    wrap.querySelector("#cp-toggle").addEventListener("click", togglePanel);
-    wrap.querySelector("#cp-close").addEventListener("click", togglePanel);
-    S.els.sendBtn.addEventListener("click", submit);
+    var toggleEl = document.getElementById("cp-toggle");
+    if (toggleEl) toggleEl.addEventListener("click", function () { togglePanel(toggleEl); });
+    wrap.querySelector("#cp-close").addEventListener("click", function () { togglePanel(S.lastFocus); });
+    S.els.historyBtn.addEventListener("click", openHistory);
+    S.els.historyClose.addEventListener("click", closeHistory);
+    S.els.historySearch.addEventListener("input", renderHistoryList);
+    S.els.themeBtn.addEventListener("click", toggleTheme);
+    S.els.expandBtn.addEventListener("click", function () {
+      S.expanded = !S.expanded;
+      S.els.panel.classList.toggle("cp-expanded", S.expanded);
+      S.els.expandBtn.title = S.expanded ? "Restore width" : "Expand drawer";
+    });
+    S.els.sendBtn.addEventListener("click", function () {
+      if (S.streaming) { stopStreaming(); return; }
+      submit();
+    });
     S.els.input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
     });
     S.els.input.addEventListener("input", autoGrow);
-    S.els.mode.addEventListener("change", function () {
-      if (!isPreview) return;
-      S.mode = S.els.mode.value; persist();
-      systemNote("Switched to " + S.mode + " mode.");
-    });
     wrap.querySelector("#cp-fresh").addEventListener("click", function () {
-      if (!isPreview) { freshDeskConversation(); return; }
+      if (!isPreview) { startNewChat(); return; }
       newSession();
     });
 
-    // simple drag-to-resize (UI_SPEC: resizable width)
+    // simple drag-to-resize (bounded width)
     var handle = wrap.querySelector("#cp-resize");
     handle.addEventListener("pointerdown", function (e) {
       e.preventDefault();
@@ -786,7 +1197,20 @@
       document.addEventListener("pointerup", up);
     });
 
+    // Escape closes the history overlay first, then the drawer — never
+    // when a nested Frappe dialog is dismissing.
+    document.addEventListener("keydown", function (ev) {
+      if (!ev || ev.key !== "Escape") return;
+      try {
+        if (document.querySelector(".modal-backdrop.in, .modal.show, .modal-dialog"))
+          return;
+      } catch (e) { /* selector unsupported: assume no nested dialog */ }
+      if (S.historyOpen) { closeHistory(); return; }
+      if (S.els.panel.classList.contains("cp-open")) togglePanel(S.lastFocus);
+    });
+
     if (!S.els.messages.children.length) emptyState();
+    subscribeStream();
     // Desk restores the owner's thread (or starts an owned one); preview
     // stays stateless and keeps the local empty state. A synchronous
     // transport failure must never break the panel build itself.
@@ -814,12 +1238,19 @@
     scrollBottom();
   }
 
-  function togglePanel() {
+  function togglePanel(opener) {
     var p = S.els.panel;
     var opening = p.classList.contains("cp-closed");
+    if (opening) {
+      try { S.lastFocus = opener || document.activeElement || null; } catch (e) { /* stub */ }
+    }
     p.classList.toggle("cp-closed", !opening);
     p.classList.toggle("cp-open", opening);
     if (opening) S.els.input.focus();
+    else if (S.lastFocus && typeof S.lastFocus.focus === "function") {
+      try { S.lastFocus.focus(); } catch (e) { /* gone */ }
+      closeHistory();
+    }
   }
 
   if (document.readyState === "loading")

@@ -104,7 +104,7 @@ class NoSwitchingGuardTest(unittest.TestCase):
             for i, line in enumerate(text.splitlines(), 1):
                 if re.search(r"(^|[^_.a-zA-Z])completion\s*\(", line):
                     hits.append(f"{path.name}:{i}")
-        self.assertEqual(hits, ["generator.py:224"],
+        self.assertEqual(hits, ["generator.py:239"],
                          f"new direct provider call sites: {hits}")
 
     def test_judge_construction_is_local_only(self) -> None:

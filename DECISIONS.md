@@ -617,3 +617,69 @@ resolved in the package before implementation. Implementation approved by the
 project owner; migration approved subject to the backup gate, executed
 2026-09-29 after a verified backup with checksums. No production-readiness,
 release, production-write or cloud/provider consent granted or implied.
+
+## [2026-11-28] X-style Desk chat drawer, Frappe-realtime streaming, new-chat-preserves-history
+
+**Decision:** The Desk chat surface is rebuilt as the full-height right-side
+drawer (x-style-desk-chat-ui), opened from an accessible Desk navbar/chrome
+entry; the floating test toggle remains only in the preview fixture. The
+drawer adds an owner-bounded conversation history surface
+(`api.list_conversations`, bounded to the most recent 50, snippet from the
+first user turn, no new DocType field), conversation switching, and an
+explicit confirmed per-conversation delete. Answers stream incrementally:
+inference streams the answer leg through a single `completion(stream=...)`
+call site, `/orchestrate` emits newline-delimited JSON events when the
+request carries the server-constructed `Accept: application/x-ndjson`
+header, and the Frappe gateway relays deltas over Frappe realtime
+(`nexmate_chat_delta`) to the session user's private room. The final
+validated response stays the source of truth, is persisted as before, and
+reconciles the rendered stream; transport/protocol/bound failures re-request
+the turn buffered (that response is authoritative; a reconcile event
+supersedes already-rendered deltas). New chat starts a new owned
+conversation and never deletes the previous thread — superseding the
+start-fresh-resets wording in the gateway spec — with deletion moving to
+the explicit owner-checked reset behind UI confirmation. Visual identity is
+the Midnight Signal direction with its canonical token tables tracked in
+`docs/UI_VISUAL_SPEC_updated.md` (superseding the blue direction recorded
+there), scoped under the NexMate root so nothing leaks into Desk.
+
+**Why this shape:** the owner asked for the X/Grok interaction model and the
+HLD target already names "persistent history restoration, streaming and
+Frappe realtime delivery scoped to the authorized user/conversation" (R10).
+A dedicated `/orchestrate/stream` route was rejected: it would require a
+second MODIFIED requirement on "Authenticated constructed chat request",
+which the unarchived `retire-chat-only-developer-capability-model` delta
+already owns — a merge-order hazard. A server-set Accept header provides
+the same negotiation with no envelope change, no new endpoint and no spec
+collision. Simulated (pacing) streaming was rejected as dishonest; the
+corrective-retry gates stay buffered and surface as one `replace` event
+because small models skip citations and silently rewriting a live stream
+twice would be incoherent.
+
+**Consequences and limits.** Deliberately deferred, not mocked: voice,
+attachments, public share links, like/dislike voting, model/mode switching
+(the composer shows the real server-derived capability), editing past user
+messages, full-transcript pagination (restore stays at the gateway's
+bounded window), reconnect/duplicate-event robustness beyond the minimal
+display-only rules, server-side cancellation (stop is client-side; the
+turn may still complete and persist), and post-permission-change revocation
+of delivered events — R10's remaining open items plus R11 page context.
+Deliberately absent controls: share, attachment, voice and voting buttons
+are not rendered at all (no fake controls). Streaming covers the RAG answer
+leg; ERPNext-payload and conversational turns arrive as complete responses
+within the same NDJSON protocol (zero deltas, then final). Real-browser
+Desk verification (drawer behavior, themes, stacking, second-user realtime
+negatives) is the change's gated task 9 section — offline suites and the
+Node harness passed (761 Python tests OK / 1 skipped; harness exit 0);
+no Bench was running and no browser exists in this environment. Nothing
+here grants production-readiness, release, production-write or
+cloud/provider consent; M7 remains closed and authoritative.
+
+**Provenance:** OpenSpec change `x-style-desk-chat-ui` (proposal, design
+D1–D12, spec deltas `nexmate-chat-ui` ADDED + `frappe-api-gateway`
+MODIFIED, tasks), reviewed through two owner-directed artifact correction
+rounds; implementation approved by the project owner ("Apply the change").
+No DocType schema change, no migration, no new dependency; `erpnext_read.py`,
+`audit.py` and `doctype_meta.py` unmodified; the pre-existing uncommitted
+`AGENTS.md`/`.agents/`/`skills-lock.json` worktree edits were excluded from
+this change.

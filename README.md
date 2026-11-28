@@ -1,14 +1,19 @@
 # NexMate — Your ERPNext AI Companion
 
-A tool-using AI assistant for Frappe v16 / ERPNext v16, with a Desk sidebar
-implementation and standalone browser preview. The current single-project
-system includes cited public/company retrieval and legacy code/ERPNext tools.
+A tool-using AI assistant for Frappe v16 / ERPNext v16, with a full-height
+Desk chat drawer (opened from the Desk navbar entry; X-style conversation
+history, streamed answers, light/dark "Midnight Signal" theme) and a
+standalone browser preview used as the offline test fixture. The current
+single-project system includes cited public/company retrieval and legacy
+code/ERPNext tools.
 The implemented `authenticated-frappe-control-plane` boundary makes Desk
 operational through authenticated Frappe with a generic authenticated scope
 that grants nothing by itself; each operation keeps its own backend
 enforcement point. Legacy tools remain separate behind
-the inference authentication gate. Conversations still use transitional
-caller-selected JSON sessions, not authenticated ownership. Historical
+the inference authentication gate. Conversations are Frappe-owned records
+bound to the authenticated user and site; the drawer lists, restores and —
+only through an explicit confirmed action — deletes the caller's own
+threads. Historical
 Phases 1–8 acceptance is not production readiness; final boundary reviews
 and real Bench/Desk integration remain pending.
 
@@ -250,6 +255,35 @@ version calls are suppressed. Retrieval
 is authorization-scoped per the paragraph above; the gateway envelope also
 carries the Frappe-derived scope, validated before history or routing.
 
+## Desk chat surface (drawer)
+
+In Desk, NexMate opens as a full-height right-side drawer from the navbar
+entry (no floating test toggle in Desk). The header carries history,
+expand/restore, new chat, a NexMate-only theme toggle and close.
+
+- **History** lists only the caller's own conversations on the current site
+  (owner-bounded, most recent 50, snippet from the first user turn) via the
+  whitelisted `erpnext_ai_copilot.api.list_conversations`. Selecting an
+  entry restores that thread's bounded transcript; **new chat starts a new
+  owned conversation and never deletes the previous thread** — deletion is
+  the explicit, confirmed per-conversation reset only.
+- **Streaming**: retrieval-grounded (RAG) answers are delivered
+  incrementally while they generate; other routes (ERPNext payload answers,
+  code, conversational replies) deliver the complete response through the
+  same protocol. The trigger is a server-constructed `Accept: application/x-ndjson` header
+  on the existing `/orchestrate` route (never browser input); the Frappe
+  gateway relays deltas over Frappe realtime (`nexmate_chat_delta`) to the
+  authenticated user's private room. The final validated response stays the
+  source of truth and reconciles the rendered stream. Buffered fallback:
+  without a socket.io connection (or on any stream failure, where the
+  gateway re-requests the turn buffered) the complete answer still arrives
+  through the normal response. True server-side cancellation is not
+  implemented — stop discards the in-flight view, and a reload shows
+  whatever the server persisted.
+- Visual identity: the Midnight Signal tokens in
+  `docs/UI_VISUAL_SPEC_updated.md`, scoped to the NexMate root; the theme
+  toggle changes NexMate only, never the Desk theme.
+
 ## Standalone preview (explicit local development only)
 
 The preview talks directly to the legacy inference API, unlike Desk. After
@@ -316,11 +350,14 @@ The implemented Desk bundle sends chat only to
 `/api/method/erpnext_ai_copilot.api.ask`, with same-origin session credentials
 and Frappe's CSRF token. The non-guest gateway constructs the envelope;
 API/transport failures are sanitized and never trigger direct inference
-fallback. The mode selector is disabled. File/business tools, slash commands,
+fallback. The composer's capability pill shows the server-derived persona
+and is not selectable. File/business tools, slash commands,
 proposals and approval/rejection actions are unavailable, including stale
-cards. Desk start-fresh resets the owned server-side thread (or clears
-locally when there is none) and starts a fresh owned conversation; the
-transcript restores from the owner's thread on reload. Pending old responses
+cards. New chat starts a new owned conversation and never deletes or
+modifies the previous thread; the history surface lists, restores and —
+only through the explicit, confirmed reset action — deletes the caller's
+own threads, and the transcript restores from the owner's thread on reload
+within the gateway's bounded window. Pending old responses
 cannot restore the cleared UI; this does not cancel server work.
 
 Boot still exposes the legacy address, but no credential; Desk no longer

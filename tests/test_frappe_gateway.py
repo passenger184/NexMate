@@ -86,6 +86,7 @@ class FrappeGatewayTest(unittest.TestCase):
         self.frappe.new_doc = mock.Mock(side_effect=lambda *a, **k: FakeDoc())
         self.frappe.get_doc = mock.Mock(side_effect=GatewayNotFound("no doc"))
         self.frappe.delete_doc = mock.Mock()
+        self.frappe.publish_realtime = mock.Mock()
         self.frappe.db = mock.Mock()
         # Model genuine Settings absence: tabSingles proves the record was
         # never saved, so role resolution falls back to site_config. (A bare
@@ -161,8 +162,10 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertIsNone(caught.exception.__context__)
 
     def test_whitelist_is_non_guest_and_guest_refused(self) -> None:
-        # M5 adds 7 durable/audit/Debug methods (11 total: 4 chat + 7 M5)
-        self.assertEqual(self.frappe.whitelist.call_count, 11)
+        # M5 adds 7 durable/audit/Debug methods (12 total: 5 chat/history
+        # methods — list_conversations joins with x-style-desk-chat-ui —
+        # plus 7 M5)
+        self.assertEqual(self.frappe.whitelist.call_count, 12)
         for call in self.frappe.whitelist.call_args_list:
             self.assertEqual(call, mock.call())
         self.frappe.session.user = "Guest"
@@ -575,17 +578,295 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertEqual(bundle.count('post("/orchestrate"'), 1)
         self.assertIn('if (!isPreview) return fillAssistant(m, deskUnavailable);', bundle)
         self.assertIn('function approveBar(card, applySpec, onApplied) {\n    if (!isPreview)', bundle)
-        self.assertIn('if (!isPreview) { freshDeskConversation(); return; }', bundle)
-        self.assertIn('frappeCall("reset_conversation"', bundle)
-        self.assertIn('frappeCall("start_conversation"', bundle)
+        self.assertIn('if (!isPreview) { startNewChat(); return; }', bundle)
+        # Deletion exists only in the explicit history action; new chat and
+        # restore both ensure a conversation without ever resetting one.
+        self.assertEqual(bundle.count('frappeCall("reset_conversation"'), 1)
+        # Restore and new chat share the single startDeskConversation helper.
+        self.assertEqual(bundle.count('frappeCall("start_conversation"'), 1)
+        self.assertIn('frappeCall("list_conversations"', bundle)
         self.assertIn('frappeCall("get_conversation"', bundle)
+        self.assertIn('window.confirm(', bundle)
+        self.assertIn('STREAM_EVENT = "nexmate_chat_delta"', bundle)
+        self.assertIn('new AbortController()', bundle)
+        self.assertNotIn("freshDeskConversation", bundle)
+        self.assertNotIn("S.els.mode.disabled", bundle)
+        # The markdown renderer stays escape-first: untrusted snippets,
+        # restored turns and streamed deltas all pass through it.
+        self.assertIn('var out = esc(src', bundle)
         self.assertNotIn("/tools/session/reset", bundle)
         self.assertNotIn("copilot.session", bundle)
         self.assertIn('localStorage.removeItem("copilot.conversation")', bundle)
-        self.assertIn('S.els.mode.disabled = true;', bundle)
         self.assertNotIn("nexmate_service_key", bundle)
         self.assertNotIn("X-NexMate-Key", bundle)
         self.assertNotIn(KEY, bundle)
+
+
+class ConversationHistoryTest(FrappeGatewayTest):
+    """x-style-desk-chat-ui: owner-bounded conversation listing."""
+
+    def test_list_returns_only_owned_entries_with_snippets(self):
+        rows = [
+            {"name": "NM-00001", "creation": "2026-11-28 10:00:00.000000"},
+            {"name": "NM-00002", "creation": "2026-11-27 09:00:00.000000"},
+        ]
+        self.frappe.get_all = mock.Mock(return_value=rows)
+        docs = {
+            "NM-00001": FakeDoc(name="NM-00001", turns=[
+                ("user", "What is a Sales Invoice?"), ("assistant", "a")]),
+            "NM-00002": FakeDoc(name="NM-00002", turns=[("assistant", "no question")]),
+        }
+        self.frappe.get_doc = mock.Mock(
+            side_effect=lambda dt, nm, **kw: docs[nm])
+        out = self.api.list_conversations()
+        self.assertEqual(self.frappe.get_all.call_args.kwargs["filters"],
+                         {"owner_user": "synthetic-user", "site": "synthetic-site"})
+        self.assertLessEqual(
+            self.frappe.get_all.call_args.kwargs["limit_page_length"],
+            self.conversations.HISTORY_LIST_LIMIT)
+        self.assertEqual(out, {"conversations": [
+            {"id": "NM-00001", "created": "2026-11-28 10:00:00.000000",
+             "snippet": "What is a Sales Invoice?"},
+            {"id": "NM-00002", "created": "2026-11-27 09:00:00.000000",
+             "snippet": ""}]})
+
+    def test_list_drops_rows_the_owner_check_refuses(self):
+        self.frappe.get_all = mock.Mock(
+            return_value=[{"name": "NM-00001", "creation": "x"}])
+        self.frappe.get_doc = mock.Mock(return_value=FakeDoc(owner="other-user"))
+        self.assertEqual(self.api.list_conversations(), {"conversations": []})
+
+    def test_list_unavailable_is_sanitized(self):
+        self.frappe.get_all = mock.Mock(side_effect=RuntimeError("db down"))
+        with self.assertRaisesRegex(GatewayError, "history is unavailable"):
+            self.api.list_conversations()
+
+    def test_list_guest_and_extra_fields_refused(self):
+        self.frappe.session.user = "Guest"
+        with self.assertRaises(GatewayPermissionError):
+            self.api.list_conversations()
+        self.frappe.session.user = "synthetic-user"
+        self.frappe.form_dict = {
+            "cmd": "erpnext_ai_copilot.api.list_conversations", "user": "x"}
+        with self.assertRaisesRegex(GatewayError, "^unsupported_gateway_fields$"):
+            self.api.list_conversations()
+
+    def test_snippet_bounds_first_user_turn_only(self):
+        snip = self.conversations.conversation_snippet
+        self.assertEqual(snip("nope"), "")
+        self.assertEqual(snip([{"role": "user", "content": "   "}]), "")
+        turns = [{"role": "assistant", "content": "x"},
+                 {"role": "user",
+                  "content": "<script>alert(1)</script>" + "y" * 200}]
+        out = snip(turns)
+        # Raw and bounded here; the client's escape-first renderer is the
+        # DOM boundary (asserted in the Node harness hostile-input cases).
+        self.assertTrue(out.startswith("<script>"))
+        self.assertLessEqual(len(out), self.conversations.HISTORY_SNIPPET_CHARS)
+
+
+class StreamRelayTest(FrappeGatewayTest):
+    """x-style-desk-chat-ui: conversation turns relay NDJSON streams over
+    Frappe realtime; the validated final response stays the source of truth.
+
+    The fake upstream answers NDJSON only when a test scripts it; the
+    default MagicMock ``headers`` attribute is deliberately not a string, so
+    every legacy conversation test above exercises the buffered fallthrough.
+    """
+
+    def _owned_doc(self):
+        doc = FakeDoc(turns=[])
+        self.frappe.get_doc = mock.Mock(return_value=doc)
+        return doc
+
+    def _stream_body(self):
+        body = dict(self.body)
+        body["conversation_id"] = "NM-00001"
+        return body
+
+    def _events(self):
+        return list(self.frappe.publish_realtime.call_args_list)
+
+    def _script_ndjson(self, events):
+        lines = [json.dumps(event).encode("utf-8") + b"\n" for event in events]
+        self.response.headers = {"content-type": "application/x-ndjson"}
+        self.response.iter_content.side_effect = lambda **kwargs: iter(lines)
+
+    def _script_retry(self, first_setup):
+        """First upstream call scripted via first_setup(); second buffered."""
+        attempts = {"n": 0}
+
+        def _post(url, **kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                first_setup()
+            else:
+                self.response.headers = {}
+                self.response.iter_content.side_effect = lambda **kw: iter(
+                    [json.dumps(self.body).encode("utf-8")])
+            return self.response
+
+        self.client.post.side_effect = _post
+        return attempts
+
+    def test_streamed_turn_relays_deltas_and_validates_final(self):
+        doc = self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+        self._script_ndjson([
+            {"kind": "delta", "text": "Hel"},
+            {"kind": "delta", "text": "lo [1]."},
+            {"kind": "final", **self._stream_body()},
+        ])
+        result = self.api.ask("help", "NM-00001")
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        calls = self._events()
+        self.assertEqual([c.args[1]["kind"] for c in calls],
+                         ["delta", "delta", "done"])
+        for c in calls:
+            self.assertEqual(c.args[0], self.api.STREAM_EVENT)
+            self.assertEqual(c.kwargs.get("user"), "synthetic-user")
+            self.assertEqual(c.args[1].get("conversation_id"), "NM-00001")
+            self.assertNotIn(KEY, json.dumps(c.args[1]))
+        # the validated final payload — not the deltas — is what persists
+        self.assertEqual([(r.role, r.content) for r in doc.turns],
+                         [("user", "help"),
+                          ("assistant", "Synthetic answer [1].")])
+        # the streaming trigger is a server-constructed header
+        headers = self.client.post.call_args.kwargs["headers"]
+        self.assertEqual(headers["Accept"], self.api.NDJSON_ACCEPT)
+        self.assertEqual(headers["X-NexMate-Key"], KEY)
+
+    def test_non_ndjson_answer_falls_through_to_buffered_parse(self):
+        doc = self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+        result = self.api.ask("help", "NM-00001")
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.frappe.publish_realtime.assert_not_called()
+        self.assertEqual([(r.role, r.content) for r in doc.turns],
+                         [("user", "help"),
+                          ("assistant", "Synthetic answer [1].")])
+
+    def test_mid_stream_failure_retries_buffered_and_reconciles(self):
+        doc = self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+
+        def first():
+            self.response.headers = {"content-type": "application/x-ndjson"}
+
+            def _gen(**kw):
+                yield json.dumps({"kind": "delta", "text": "partial"}).encode("utf-8") + b"\n"
+                raise requests.ReadTimeout(KEY)
+
+            self.response.iter_content.side_effect = _gen
+
+        attempts = self._script_retry(first)
+        result = self.api.ask("help", "NM-00001")
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.assertEqual(attempts["n"], 2)
+        first_headers = self.client.post.call_args_list[0].kwargs["headers"]
+        second_headers = self.client.post.call_args_list[1].kwargs["headers"]
+        self.assertIn("Accept", first_headers)
+        self.assertNotIn("Accept", second_headers)
+        self.assertEqual([c.args[1]["kind"] for c in self._events()],
+                         ["delta", "reconcile"])
+        self.warnings.assert_any_call("gateway_stream_retry_buffered")
+        self.assertEqual([(r.role, r.content) for r in doc.turns],
+                         [("user", "help"),
+                          ("assistant", "Synthetic answer [1].")])
+
+    def test_truncated_stream_retries_buffered(self):
+        self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+
+        def first():
+            self.response.headers = {"content-type": "application/x-ndjson"}
+            self.response.iter_content.side_effect = lambda **kw: iter(
+                [json.dumps({"kind": "delta", "text": "no end"}).encode("utf-8") + b"\n"])
+
+        attempts = self._script_retry(first)
+        result = self.api.ask("help", "NM-00001")
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.assertEqual(attempts["n"], 2)
+        self.assertEqual([c.args[1]["kind"] for c in self._events()],
+                         ["delta", "reconcile"])
+
+    def test_final_contract_violation_after_deltas_fails_closed(self):
+        doc = self._owned_doc()
+        bad = self._stream_body()
+        bad.pop("confidence")
+        self._script_ndjson([
+            {"kind": "delta", "text": "partial "},
+            {"kind": "final", **bad},
+        ])
+        with self.assertRaises(GatewayError) as caught:
+            self.api.ask("help", "NM-00001")
+        self.assertEqual(str(caught.exception), "gateway_upstream_protocol_error")
+        self.assertEqual([c.args[1]["kind"] for c in self._events()],
+                         ["delta", "error"])
+        # the assistant turn is NOT appended; the user turn stands alone
+        self.assertEqual([(r.role, r.content) for r in doc.turns],
+                         [("user", "help")])
+
+    def test_read_request_event_enters_the_authorized_round(self):
+        self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+        read_request = {"operation": "list", "doctype": "Customer",
+                        "fields": ["name"], "limit": 10}
+        attempts = {"n": 0}
+
+        def _post(url, **kwargs):
+            attempts["n"] += 1
+            self.response.headers = {"content-type": "application/x-ndjson"}
+            if attempts["n"] == 1:
+                self.response.iter_content.side_effect = lambda **kw: iter(
+                    [json.dumps({"kind": "read_request",
+                                 "read_request": read_request}).encode("utf-8") + b"\n"])
+            else:
+                self.response.iter_content.side_effect = lambda **kw: iter(
+                    [json.dumps({"kind": "final", **self.body}).encode("utf-8") + b"\n"])
+            return self.response
+
+        self.client.post.side_effect = _post
+        with mock.patch.object(
+                self.erpnext_read, "attempt_read",
+                return_value={"doctype": "Customer", "operation": "list",
+                              "fields_returned": ["name"], "row_count": 0,
+                              "data": []}) as attempt:
+            result = self.api.ask("how many customers?", "NM-00001")
+        attempt.assert_called_once()
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.assertEqual(attempts["n"], 2)
+
+    def test_publish_failure_does_not_break_the_turn(self):
+        self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+        self.frappe.publish_realtime = mock.Mock(
+            side_effect=RuntimeError("redis down"))
+        self._script_ndjson([
+            {"kind": "delta", "text": "Hel"},
+            {"kind": "final", **self._stream_body()},
+        ])
+        result = self.api.ask("help", "NM-00001")
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.warnings.assert_any_call("gateway_stream_publish_failed")
+
+    def test_stream_bound_breach_retries_buffered(self):
+        self._owned_doc()
+        self.body["conversation_id"] = "NM-00001"
+
+        def first():
+            self.response.headers = {"content-type": "application/x-ndjson"}
+            over = [{"kind": "delta", "text": "x" * 400}
+                    for _ in range(self.api.MAX_STREAM_DELTAS + 1)]
+            self.response.iter_content.side_effect = lambda **kw: iter(
+                [json.dumps(event).encode("utf-8") + b"\n" for event in over])
+
+        self._script_retry(first)
+        result = self.api.ask("help", "NM-00001")
+        # Breaching the bound degrades to a buffered re-request; the client
+        # never sees a truncated answer.
+        self.assertEqual(result["answer"], "Synthetic answer [1].")
+        self.warnings.assert_any_call("gateway_stream_bound_exceeded")
 
 
 class AuthorizedReadSeamTest(FrappeGatewayTest):

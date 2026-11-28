@@ -1192,3 +1192,52 @@ reload the edited module (module-lifetime behaviour of the dev deployment, not
 a code defect). No production-readiness, write or cloud-consent implication.
 The three pre-existing untracked exclusions (`.commandcode/commands/`,
 `.commandcode/skills/`, `docs/OPEN_SOURCE_LAUNCH_SPEC.md`) were left untouched.
+
+## 2026-11-28 — x-style-desk-chat-ui applied offline (owner-approved)
+
+OpenSpec change `x-style-desk-chat-ui` applied under the owner's explicit
+"Apply the change" instruction; two artifact-correction rounds preceded it
+(navbar entry task, new-chat-always-ensures-a-conversation, escape-first
+rendering requirement, canonical Midnight Signal home moved to the tracked
+UI_VISUAL_SPEC_updated, stub-DOM-honest CSS checks, R10 scope honesty,
+restore-bound recording, realtime room-behavior recording, and the
+header-trigger streaming decision replacing a dedicated route to avoid a
+merge-order hazard with the unarchived retire change).
+
+Backend: `conversations.list_for_user` + `conversation_snippet` (no schema
+change), `api.list_conversations` (whitelist 12), generator streaming (one
+ContextVar sink, answer-leg first pass only, one `completion(stream=...)`
+site — the egress NoSwitchingGuard still counts exactly one, test updated
+to `generator.py:239`), `/orchestrate` NDJSON branch (worker thread +
+queue, delta/replace/final + read_request/error control events, bounded),
+gateway relay (server-set Accept header on conversation turns only;
+buffered parse extracted byte-identically; deltas via
+`frappe.publish_realtime` to the session user's room; final payload
+validated against the unchanged allowlist and persisted once; `done` after
+validation; contract violation after deltas → `error` event, nothing
+persisted; buffered re-request + reconcile on any stream failure).
+
+Frontend: bundle rebuilt as the full-height drawer with navbar entry
+(recorded fallback when no Desk navbar container matches), history
+surface (list/search/switch/confirmed delete), new-chat-never-deletes,
+display-only delta rendering through the escape-first renderer, one
+`replace`, reconcile, send↔stop, capability pill, copy/regenerate rows,
+Midnight Signal CSS under `#cp-root`; preview stays the stateless buffered
+fixture. Docs: UI_VISUAL_SPEC_updated rewritten (Midnight Signal
+canonical), UI_SPEC updated, README/DEVELOPMENT updated, ADR appended.
+
+Offline evidence: 761 Python tests OK (1 skipped, 0 failures; baseline
+698, +63 additive), Node harness exit 0 (Desk + preview fixtures incl.
+hostile snippet/delta/restore channels and static CSS-scoping asserts),
+`node --check` clean. Two retired bundle assertions were consciously
+rewritten (start-fresh reset → new-chat-preserves-history; mode select →
+capability pill); none weakened silently.
+
+Task 2.1 realtime room behavior was recorded from the Frappe source/docs
+in the change's `verification-notes.md` (user= → `user:{user}` room,
+per-site socket.io namespace; `after_commit` mid-request behavior on the
+installed 16.31.0 remains a live-verification item). No Bench was started,
+no browser used, no migration run, no commit made; the pre-existing
+uncommitted `AGENTS.md`/`.agents/`/`skills-lock.json` worktree edits were
+left untouched. No production-readiness, write or cloud-consent
+implication; M7 remains closed and authoritative.

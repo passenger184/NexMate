@@ -1,0 +1,128 @@
+# Verification notes — x-style-desk-chat-ui
+
+**Status:** offline implementation complete (tasks 1–8), including the
+owner's six-point correction round below; live verification (task 9) gated
+and unchecked — the test Bench compose stack is stopped and no browser
+exists in this environment. Nothing committed; nothing pushed.
+
+## Owner correction round (2026-11-28, post-first-verification)
+
+Six fixes applied after the owner's review of the first offline run; full
+re-run green afterwards (761 Python tests OK / 1 skipped; Node harness
+exit 0 with 99 PASS checks; `node --check` clean; openspec strict valid,
+changes 3/3, specs 14/14; `git diff --check` clean).
+
+1. **New-chat race (blocker).** `startNewChat` now clears
+   `S.conversationId` synchronously via a shared `ensureNewConversation()`
+   helper, and `chatRequest` awaits the pending start before dispatching,
+   reading `conversation_id` at dispatch time — a send made while the new
+   start is pending lands on the NEW thread, never the old one. Harness
+   race case: send before `start_conversation` resolves → no ask fires;
+   after it resolves → exactly one ask carrying the new id, and no ask
+   ever targeted the old thread.
+2. **Stale docs (blocker).** `DEVELOPMENT.md` and `README.md`
+   start-fresh-resets and disabled-mode-selector wording replaced with
+   new-chat-preserves-history, the explicit confirmed delete, and the
+   capability pill.
+3. **Streaming scope (blocker/decision).** Amended to match the code (the
+   owner's amend option): the spec's delivery requirement now says
+   retrieval-grounded (RAG) answers stream and every other route
+   (ERPNext payload, code/explain, conversational) delivers the complete
+   response through the same protocol (zero deltas, then final), with a
+   matching scenario; README, UI_SPEC and design D2 say the same. The ADR
+   already recorded this split.
+4. **History keyboard.** History entries are focusable (`tabindex=0`,
+   `role=button`, `aria-label` from the snippet) and Enter/Space selects;
+   harness case added. The DOM stub gained `setAttribute`/`getAttribute`
+   and now escapes attribute values on serialization, matching real DOM
+   serialization (this is what keeps the hostile-markup checks honest with
+   the aria-label present).
+5. **Preview toggle CSS.** `#cp-toggle` (outside the NexMate root) now uses
+   explicit Midnight literals instead of undefined `--nx-` variables; a
+   static check asserts the rule carries literals and no `var(--nx-`.
+6. **Minor.** The terminal `done` event is now published only after the
+   assistant turn is durably persisted (moved from `_consume_stream`'s
+   final handler to `ask()`), and only for turns that actually used the
+   NDJSON protocol (`buffered_ok` fallthrough publishes nothing).
+   Deleting the active conversation now ensures a fresh owned conversation
+   (same `ensureNewConversation` path), so the next send is never
+   stateless; the harness asserts the trailing start request.
+
+No production code was adjusted to make a test pass in this round; the two
+test-side corrections were harness-fidelity fixes (store-key deletion
+semantics and DOM attribute serialization), not weakened assertions.
+
+
+## Task 2.1 — realtime room behavior (verified from source/docs, 2026-11-28)
+
+Recorded findings used by the gateway relay:
+
+- `frappe.publish_realtime(event, message, user=U)` publishes to the
+  **`user:{U}` room** — the authenticated user's private room, allowed
+  without extra permission checks (`docs.frappe.io/framework/user/en/api/realtime`;
+  room table lists `user:{username}` as the per-user room). The relay in
+  `api.py:_publish_stream_event` therefore passes `user=<session user>`
+  only, so events cannot cross users.
+- The socket.io connection is **namespaced per site**: Frappe runs a Node
+  socketio process beside the web workers, and Python publishes over a
+  Redis pub-sub channel that the realtime server republishes to connected
+  clients of that site. Deltas therefore cannot cross sites.
+- The client subscribes with `frappe.realtime.on(STREAM_EVENT, handler)`
+  and unsubscribes symmetrically; the bundle additionally filters events
+  by active conversation id (display-only until the ask response).
+- **Residual, live-only:** the `after_commit` timing for events published
+  mid-request on the installed Frappe 16.31.0 was NOT verifiable offline
+  (the pinned source is inside the stopped test-Bench containers). The
+  relay does not depend on it for correctness — the final validated
+  response is authoritative and deltas are display-only — but task 9.3
+  verifies observed delivery timing live. If mid-request publishing proves
+  impossible there, the recorded degraded design (buffered delivery with
+  the stream plumbing retained) applies.
+
+## Offline evidence (2026-11-28)
+
+| Check | Result |
+|---|---|
+| Full Python suite (`unittest discover -s tests`) | **761 tests OK (1 skipped, 0 failures)** — baseline 698, +63 additive |
+| `tests/test_streaming.py` (new) | 13 tests OK: sink scoping (answer leg only), buffered-retry marking, egress-before-call, NDJSON event shapes, read-request/error control events, bound breach → error, header-only trigger |
+| Gateway listing tests | owner-only rows, cross-user/cross-site drops, sanitized unavailability, guest + extra-field refusal, snippet bounds |
+| Gateway relay tests | delta relay to the session user only, no secret in events, final validation/persist-once, mid-stream failure → buffered re-request + reconcile, truncated stream retry, contract violation after deltas → error + no assistant turn, read_request event → authorized round, publish-failure tolerance, bound breach → buffered |
+| Retired assertions (consciously rewritten, none weakened) | whitelist count 11→12; `start-fresh resets` → new-chat-preserves-history (Python bundle-guard + Node Desk checks); `S.els.mode.disabled` → capability pill; start_conversation count reflects the shared helper |
+| Node harness | **exit 0** — Desk + preview fixtures incl. history (list/search/switch/confirmed delete), streaming display-only/replace/reconcile/foreign/stop/buffered-fallback, hostile snippet/delta/restore channels inert, static CSS-scoping assertions (no `:root`/`body` globals, core rules under `#cp-root`, dark via `data-nx-theme`, reduced motion) |
+| `node --check frappe_app/public/js/copilot.bundle.js` | clean |
+| Egress NoSwitchingGuard | still exactly one `completion(` site (`generator.py:239`; test line updated) |
+| Blast radius | `erpnext_read.py`, `audit.py`, `doctype_meta.py` unmodified; no DocType change, no migration, no new dependency; envelope fields from the browser unchanged (`question`, `conversation_id`); response allowlist unchanged |
+
+## Deliberately deferred (recorded, not implemented)
+
+Voice input, file attachments, public share links, like/dislike voting,
+model/mode switching (the composer shows the real server-derived
+capability), editing past user messages, full-transcript history
+pagination (restore stays at the gateway's bounded window — last 6 turns /
+6000 chars today), reconnect/duplicate-event robustness beyond the minimal
+display-only rules, server-side cancellation (stop is client-side; the
+turn may still complete and persist), post-permission-change revocation
+of delivered events, and R11 page hints / document context. Streaming
+covers the RAG answer leg; ERPNext-payload and conversational turns arrive
+as complete responses within the same NDJSON protocol (zero deltas, then
+final).
+
+## Environment observations (not product changes)
+
+- Tests run from the worktree against the main checkout's `.venv`
+  (`~/ERPNext-AI/.venv`); no second venv was created.
+- Two transient test-authoring defects (newline-terminated NDJSON fixtures;
+  sink-bound expectations) were fixed in tests only; production code was
+  not adjusted to make tests pass.
+- The Desk navbar entry falls back to a chrome-anchored launcher when no
+  known navbar container matches (`body-fallback`, recorded at runtime via
+  the launcher's class); the actual Desk injection point is confirmed in
+  task 9.2.
+
+## Live verification (gated — unchecked)
+
+Tasks 9.1–9.5 require the owner to start the
+`frappe_docker_copilot_test-*` stack with the socketio/websocket services
+and approve running the updated app on the test site, plus a browser.
+Nothing here claims live behavior. No production-readiness, write or
+cloud-consent implication; M7 remains closed and authoritative.

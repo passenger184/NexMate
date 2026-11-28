@@ -159,3 +159,71 @@ def reset_conversation(name: str) -> bool:
     doc = locked_doc(name)
     frappe.delete_doc(CONVERSATION_DOCTYPE, doc.name, ignore_permissions=True)
     return True
+
+
+# --- History listing (x-style-desk-chat-ui) ---------------------------------
+
+HISTORY_LIST_LIMIT = 50
+HISTORY_SNIPPET_CHARS = 80
+
+
+def conversation_snippet(turns: object) -> str:
+    """Leading content of the first user turn, bounded (pure, no Frappe).
+
+    Powers the history list. The snippet is display data: the client renders
+    it through its escape-first renderer, so raw markup semantics never
+    reach the DOM. No snippet is invented for threads without a user turn.
+    """
+    if not isinstance(turns, list):
+        return ""
+    for turn in turns:
+        if not isinstance(turn, dict) or turn.get("role") != "user":
+            continue
+        content = turn.get("content")
+        if isinstance(content, str) and content:
+            return content.strip()[:HISTORY_SNIPPET_CHARS]
+    return ""
+
+
+def list_for_user(user: str, site: str,
+                  limit: int = HISTORY_LIST_LIMIT) -> list[dict[str, str]]:
+    """Owner+site bounded conversation listing, most recent activity first.
+
+    Every row is re-checked through :func:`get_owned_doc` before it is
+    returned, so a mis-scoped query row can never leak another user's
+    thread. The snippet derives from the conversation's first user turn;
+    a thread with none shows an empty snippet. No new DocType field, no
+    migration: everything is computed from the existing records.
+    """
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        limit = HISTORY_LIST_LIMIT
+    limit = min(limit, HISTORY_LIST_LIMIT)
+    try:
+        rows = frappe.get_all(
+            CONVERSATION_DOCTYPE,
+            filters={"owner_user": user, "site": site},
+            fields=["name", "creation"],
+            order_by="modified desc",
+            limit_page_length=limit,
+        )
+    except Exception as exc:
+        raise ConversationError(
+            "Conversation history is unavailable.") from exc
+    entries: list[dict[str, str]] = []
+    for row in rows or []:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not valid_conversation_id(name):
+            continue
+        try:
+            turns = read_turns(name)
+        except ConversationError:
+            # Never surface a row the owner check refuses.
+            continue
+        created = row.get("creation")
+        entries.append({
+            "id": name,
+            "created": (created.isoformat()
+                        if hasattr(created, "isoformat") else str(created or "")),
+            "snippet": conversation_snippet(turns),
+        })
+    return entries

@@ -1,118 +1,154 @@
-# docs/UI_VISUAL_SPEC_updated.md — NexMate Canonical Blue Visual Spec
+# docs/UI_VISUAL_SPEC_updated.md — NexMate Canonical Visual Spec (Midnight Signal)
 
-**This supersedes `docs/UI_VISUAL_SPEC.md` (historical amber direction)
-and earlier conflicting visual instructions in `docs/UI_SPEC.md`.**
-`docs/UI_SPEC.md` retains interaction/structure ownership;
-`ARCHITECTURE.md` is the sole canonical HLD. This is a visual requirement,
-not evidence of real Bench installation or visual acceptance.
+**This supersedes the earlier blue direction recorded here and the
+historical amber `docs/UI_VISUAL_SPEC.md`.** `docs/UI_SPEC.md` retains
+interaction/structure ownership; `ARCHITECTURE.md` is the sole canonical
+HLD. This is a visual requirement, not evidence of real Bench installation
+or visual acceptance.
 
-The original mismatch report (flat panel, unstyled citations/diffs, blue
-dropdown and orange button) motivated this revision; it is historical,
-not a fresh observation of today's build. This doc gives literal values,
-not concepts to reinterpret. If something is ambiguous, ask.
+Delivered by the `x-style-desk-chat-ui` change. The direction is
+**Midnight Signal**: deep midnight-indigo surfaces, an electric-blue
+accent, restrained violet undertones. The worktree's `nexmate-theme` skill
+is the working reference this spec was authored from; this tracked document
+is the canonical home of the tokens. Values below are literal, not concepts
+to reinterpret.
 
-## Non-negotiable: one accent color only
+## Non-negotiables
 
-`#2E6FF2` (a clean mid-blue) is the ONLY accent color in the entire UI —
-used for the user's own message bubble and the send action. Nothing else
-gets a competing bright color. No orange, no second blue, no gradient. If
-you find an orange, teal, or any other accent already in the CSS, remove
-it and replace it with `#2E6FF2` or a neutral.
+- **One brand accent.** NexMate Blue / Signal Blue are the only accent
+  colors. No orange, no teal, no second blue, no gradients. Status colors
+  (success/warning/danger) are semantic, not decorative.
+- **Scoped styling.** Every rule lives under the NexMate root (`#cp-root`)
+  using `--nx-` variables. NexMate never redefines global `body`/`html`/
+  `:root` selectors, Frappe component classes, or the user's Desk theme.
+  The only documented exceptions are the two NexMate-owned launcher ids:
+  `#cp-entry` (Desk navbar/chrome entry) and `#cp-toggle` (preview fixture).
+- **NexMate theme toggle switches NexMate only**, via the
+  `data-nx-theme` attribute on the NexMate root — never the Desk theme.
+- Flat premium feel: composition, spacing, typography and short ease-out
+  motion — not glow, glass, or decoration. Reduced motion is honored.
 
-## Color tokens
+## Brand color tokens
 
-| Token | Hex | Role |
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| NexMate Blue | `#4263EB` | — | Primary buttons, links, selected states |
+| Signal Blue | `#6D83FF` | `#8B9BFF` (accent) | Dark-theme interactive accent |
+| Midnight | `#151827` | `#151827` (canvas) | Dark theme primary background |
+| Deep Indigo | `#1C2033` | `#1C2033` (surface) | Dark elevated surfaces |
+| Violet Signal | `#8B7CFF` | — | Restrained secondary accent |
+| White | `#FFFFFF` | — | High-contrast content |
+
+## Semantic token tables (canonical)
+
+### Light theme
+
+| Token | Value | Usage |
 |---|---|---|
-| `--panel-bg` | `#15171C` | Whole panel background |
-| `--surface-card` | `#1C1E25` | Diff card, code blocks — one shade lighter than panel bg |
-| `--border` | `#2A2D36` | Hairline borders on cards, citation pills, input field |
-| `--text-primary` | `#F2F3F5` | Body text, headings |
-| `--text-muted` | `#9BA0AC` | Timestamps, placeholder text, citation label text |
-| `--accent` | `#2E6FF2` | User message bubble, send arrow, focus rings — ONLY these |
-| `--success` | `#3DBD73` | Confidence checkmark + "high confidence" text, diff added lines |
-| `--danger` | `#E5484D` | Diff removed lines, low-confidence/error states |
+| `--nx-canvas` | `#F7F8FC` | Main chat background |
+| `--nx-surface` | `#FFFFFF` | Drawer surface, cards, composer |
+| `--nx-surface-raised` | `#FFFFFF` | Popovers and floating elements |
+| `--nx-surface-subtle` | `#F0F2FA` | Hover and secondary surfaces |
+| `--nx-text` | `#20243A` | Main text |
+| `--nx-text-muted` | `#697089` | Supporting text |
+| `--nx-border` | `#E3E6F0` | Dividers and component borders |
+| `--nx-accent` | `#4263EB` | Primary actions |
+| `--nx-accent-hover` | `#3453D1` | Hovered primary actions |
+| `--nx-accent-soft` | `#EEF1FF` | Selected and highlighted surfaces |
+| `--nx-focus` | `#4263EB` | Keyboard focus indicator |
+| `--nx-success` | `#16845B` | Success states |
+| `--nx-warning` | `#A96508` | Warnings |
+| `--nx-danger` | `#C43D4B` | Errors and destructive actions |
+
+### Dark theme (`#cp-root[data-nx-theme="dark"]`)
+
+| Token | Value | Usage |
+|---|---|---|
+| `--nx-canvas` | `#151827` | Main chat background |
+| `--nx-surface` | `#1C2033` | Drawer surface, cards, composer |
+| `--nx-surface-raised` | `#242940` | Popovers and elevated elements |
+| `--nx-surface-subtle` | `#292E46` | Hover and secondary surfaces |
+| `--nx-text` | `#F1F3FC` | Main text |
+| `--nx-text-muted` | `#A2AAC3` | Supporting text |
+| `--nx-border` | `#343A55` | Dividers and component borders |
+| `--nx-accent` | `#8B9BFF` | Primary interactive accent |
+| `--nx-accent-hover` | `#A0ADFF` | Hovered interactive accent |
+| `--nx-accent-soft` | `#292F50` | Selected and highlighted surfaces |
+| `--nx-focus` | `#A0ADFF` | Keyboard focus indicator |
+| `--nx-success` | `#65D6A3` | Success states |
+| `--nx-warning` | `#F1BD69` | Warnings |
+| `--nx-danger` | `#FF8290` | Errors and destructive actions |
+
+Monospace (`--nx-font-mono`): system monospace stack for code, diffs and
+paths. Radii: `--nx-radius-lg` 16px (composer, floating containers),
+`--nx-radius-md` 10px (cards, list items), `--nx-radius-sm` 6px (buttons,
+pills). Light mode is soft, not stark; dark mode uses layered midnight
+surfaces, never pure black.
 
 ## Component-by-component
 
-**Header**: panel background, no visible border unless a 1px `--border`
-line is needed for separation. Left: small circular icon + "NexMate"
-in `--text-primary`, medium weight. Right: refresh icon and close
-icon in `--text-muted`, no background/button chrome around them — icons
-alone, hover state only.
+**Drawer**: full-height right-side panel, default width 440px
+(viewport-constrained), expandable to `min(80vw, 1024px)`, opened from the
+Desk navbar/chrome entry (`#cp-entry`), `--nx-canvas` background, 1px left
+`--nx-border`, soft directional shadow (`--nx-shadow`), short ease-out
+slide. Narrow viewports go full-width. The floating preview toggle exists
+only outside Desk.
 
-**User message**: right-aligned bubble, `--accent` background, white text,
-fully rounded corners (not a sharp rectangle), max-width ~80% of panel,
-padding ~10px 14px.
+**Header**: compact `--nx-surface` bar with bottom hairline. Left: signal
+mark + "NexMate" wordmark in `--nx-text`. Right: history, expand/restore,
+new chat, theme toggle (moon in light mode, sun in dark mode), close —
+quiet icon buttons (`--nx-text-muted` → `--nx-text` on hover), every one
+with an accessible name.
 
-**Assistant message**: NO bubble — plain `--text-primary` text directly on
-`--panel-bg`, left-aligned, comfortable line-height (1.6). This is
-intentional: a bubble around every long technical answer makes it feel
-cramped.
+**History overlay**: full-drawer region in `--nx-canvas`. Search field
+(`--nx-surface-subtle` fill) + back button on top; entries as rounded rows
+(`--nx-surface-subtle` on hover) showing creation date in `--nx-text-muted`
+and a one-line snippet in `--nx-text`; a quiet Delete button that turns
+`--nx-danger` on hover and always confirms first.
 
-**Citation pill**: small rounded-rectangle, `--surface-card` background,
-1px `--border`, `--text-muted` text, small font size (~11px), format
-`[1] path/to/file.py`. Sits directly below the assistant message it
-supports, wraps to multiple pills if there are several sources.
+**User message**: right-aligned bubble, `--nx-accent-soft` background,
+`--nx-text` text, fully rounded corners, max-width ~80%.
 
-**Confidence indicator**: small inline row directly below the citation
-pills — a checkmark icon + "high confidence" in `--success`, OR (for low/
-no-match) a warning-style icon + label in `--danger`. Text size ~11px.
-Never a large banner; always this small, quiet, inline treatment.
+**Assistant message**: NO bubble — plain `--nx-text` text on the canvas,
+left-aligned, line-height 1.6. A quiet action row (Regenerate, Copy) sits
+under each answer; buttons are outlined `--nx-text-muted` until hovered.
 
-**Diff / proposed-fix card** (Phase 2 edit approval): `--surface-card`
-background, 1px `--border`, rounded corners (~8px), padding ~12px.
-- Header row inside the card: `Proposed fix — <filename>` in
-  `--text-muted`, small.
-- Below it, a monospace code block: removed lines get a `--danger`-tinted
-  background (roughly 12% opacity) with a `-` prefix in `--danger`; added
-  lines get a `--success`-tinted background (12% opacity) with a `+`
-  prefix in `--success`. Use an actual monospace font (`JetBrains Mono`,
-  `IBM Plex Mono`, or system monospace fallback) — not the UI's regular
-  font.
-- Two buttons below the code block, equal width, side by side, ~8px gap:
-  - **Reject**: outlined/ghost style — 1px `--border`, transparent
-    background, `--text-primary` text. No fill.
-  - **Approve and commit**: solid fill — light/white background
-    (`#F2F3F5`), dark text (`#15171C`) for maximum contrast as the clear
-    primary action. This is the one high-contrast element in the card;
-    everything else stays low-contrast/quiet by comparison.
+**Citation pill**: small rounded rectangle, `--nx-surface` fill, 1px
+`--nx-border`, `--nx-text-muted` text, ~11px, `[1] path` with the path in
+monospace. Hover shifts text to `--nx-text` and border to the accent.
 
-**Input bar**: pinned to the bottom of the panel, `--panel-bg` background,
-1px `--border` separating it from the message area above. A single
-rounded input field (`--surface-card` fill, `--border` outline, placeholder
-in `--text-muted`) taking most of the width, with a small send arrow icon
-in `--accent` at the right edge — icon only, not a filled button (this
-avoids introducing a second button style competing with the diff card's
-Approve button).
+**Confidence indicator**: small inline row under the pills — checkmark +
+"high confidence" in `--nx-success`, or the warning/danger treatment for
+low/no-match. ~11px. Never a banner.
 
-**Quick-question suggestion chips** (shown on empty/first open): same
-pill treatment as citations — `--surface-card` fill, 1px `--border`,
-`--text-primary` text, rounded corners, stacked or wrapped, not styled as
-bright/filled buttons.
+**Diff / approval cards**: `--nx-surface` fill, 1px `--nx-border`, 10px
+radius. Removed lines: `--nx-danger` 12% tint with `+/-` gutter marks;
+added lines: `--nx-success` 12% tint. Primary approve button: solid
+`--nx-accent` with white text (the one high-contrast element); Reject:
+ghost outline.
 
-**Mode dropdown** (developer/employee): plain — `--surface-card` fill,
-`--border` outline, `--text-primary` text, small chevron icon. NOT filled
-with `--accent` or any other bright color — it's a neutral control, not a
-call to action.
+**Composer**: the visual anchor — a floating rounded container
+(`--nx-radius-lg`), `--nx-surface` fill, 1px `--nx-border` that turns
+`--nx-accent` on focus-within, soft shadow, anchored 12px from the drawer
+edges. Inside: borderless auto-growing textarea (placeholder "Ask anything
+about ERPNext..." in `--nx-text-muted`); below it a capability pill
+("Developer"/"Employee", `--nx-text-muted` on `--nx-surface-subtle`,
+non-interactive — assigned by Frappe roles) and a circular icon-only
+send/send→stop button: accent arrow normally, `--nx-danger` square while
+generating.
 
-## Historical mismatch checklist — apply only where still present
+**Empty state**: centered "Your ERP workspace, with an AI companion." plus
+quiet suggestion rows in the citation-pill treatment.
 
-- The orange "Send" button — replace with the icon-only accent-colored
-  arrow described above.
-- Whatever gave the mode dropdown its current blue fill — make it neutral
-  per the spec above.
-- Any drop shadows on cards/bubbles — flat surfaces with hairline borders
-  only, no shadow.
+**Errors**: `--nx-danger`-tinted banner (10–12% tint, 40–45% border);
+system notes centered and muted. Icons: inline SVG only, never emoji.
 
-## Future visual acceptance procedure (not verification evidence)
+## Visual acceptance procedure (not verification evidence)
 
-Preview checks do not establish real Desk asset loading or Bench behavior;
-those require separate acceptance under `EVALUATION.md`. Any edit proposal
-used below must retain `SECURITY.md`'s confirmation and Git safeguards.
-
-Reload `GET /ui/preview.html`, hard-refresh, and visually compare against
-this spec component by component — header, message bubbles, citation
-pills, confidence indicator, diff card (trigger a real `/edit` to see it),
-input bar, quick-question chips, mode dropdown. Screenshot the result and
-describe in `progress/JOURNAL.md` any place a real technical constraint
-prevented exactly matching this spec, and why.
+Preview checks and the Node harness do not establish real Desk asset
+loading or Bench behavior; that is the change's gated live-verification
+section (task 9.2) under `EVALUATION.md`. In a real browser: verify both
+themes with no Desk leakage, Frappe dialogs stacking above the drawer, AA
+contrast in both themes, and reduced-motion behavior. Record any real
+technical constraint that prevented exactly matching this spec in
+`progress/JOURNAL.md`, with why.

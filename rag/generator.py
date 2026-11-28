@@ -12,9 +12,20 @@ doesn't know rather than fill gaps from its own training knowledge.
 
 import os
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from litellm import completion
+
+# Incremental answer delivery (x-style-desk-chat-ui): when the service layer
+# wants the ANSWER generation streamed, it sets this ContextVar to an object
+# with ``on_delta(piece)`` and ``mark_replaced()`` for the duration of one
+# ``handle_question`` call. Only call sites flagged ``_streamable=True``
+# consult the sink — the RAG answer leg's first pass — so NLU, condensation,
+# classification, corrective retries and the ERPNext payload branch stay
+# buffered. Deltas are display-only; the final validated response remains
+# the source of truth.
+_STREAM_SINK: ContextVar = ContextVar("nexmate_generation_sink", default=None)
 
 # An inline citation marker like [1], [2][3]
 _CITATION_RE = re.compile(r"\[\d+\]")
@@ -214,13 +225,17 @@ def _model_string() -> str:
 def _complete(messages: list[dict[str, str]],
               timeout: float = 120, num_retries: int = 1, *,
               purpose: str = "answer",
-              data_classes: tuple = ("prompt",)) -> str:
+              data_classes: tuple = ("prompt",),
+              _streamable: bool = False) -> str:
     from rag import egress
     provider = os.environ["GENERATION_PROVIDER"]
     payload = "\n".join(m.get("content", "") for m in messages
                         if isinstance(m, dict))
     for data_class in data_classes:
         egress.check(data_class, provider, purpose, payload)
+    sink = _STREAM_SINK.get() if _streamable else None
+    # ONE provider call site (the NoSwitchingGuard counts them): the same
+    # completion call serves buffered (stream=False) and streamed turns.
     response = completion(
         model=_model_string(),
         messages=messages,
@@ -228,8 +243,22 @@ def _complete(messages: list[dict[str, str]],
         temperature=0.2,
         timeout=timeout,
         num_retries=num_retries,
+        stream=sink is not None,
     )
-    answer = response.choices[0].message.content
+    if sink is None:
+        answer = response.choices[0].message.content
+    else:
+        pieces: list[str] = []
+        for chunk in response:
+            choices = getattr(chunk, "choices", None)
+            delta = None
+            if choices:
+                delta = getattr(choices[0], "delta", None)
+                delta = getattr(delta, "content", None) if delta else None
+            if delta:
+                pieces.append(delta)
+                sink.on_delta(delta)
+        answer = "".join(pieces)
     if not answer or not answer.strip():
         raise RuntimeError(f"Generation returned empty content "
                            f"({_model_string()}); not fabricating an answer")
@@ -294,7 +323,17 @@ def generate_answer(
         "role": "user",
         "content": f"Question: {question}\n\nContext passages:\n{passages}",
     })
-    answer = _complete(messages, purpose="answer",
+    sink = _STREAM_SINK.get()
+
+    def _retry(current_messages: list[dict[str, str]]) -> str:
+        # Corrective passes are buffered: the streamed first pass is replaced
+        # as a whole, never continued.
+        if sink is not None and hasattr(sink, "mark_replaced"):
+            sink.mark_replaced()
+        return _complete(current_messages, purpose="retry",
+                         data_classes=("prompt", "history", "company_content"))
+
+    answer = _complete(messages, purpose="answer", _streamable=True,
                        data_classes=("prompt", "history", "company_content"))
 
     # Deterministic citation-compliance check: small local models skip the
@@ -317,8 +356,7 @@ def generate_answer(
             {"role": "assistant", "content": answer},
             {"role": "user", "content": escalation},
         ]
-        answer = _complete(messages, purpose="retry",
-                           data_classes=("prompt", "history", "company_content"))
+        answer = _retry(messages)
         decline = (
             answer == "I don't have a confident answer for this in the knowledge base."
         )
@@ -341,8 +379,7 @@ def generate_answer(
                     f"a bare [n] marker pointing at the right passage. "
                     f"Change nothing else.")},
             ]
-            answer = _complete(messages, purpose="retry",
-                               data_classes=("prompt", "history", "company_content"))
+            answer = _retry(messages)
         ungrounded = _ungrounded_identifiers(answer, chunks)
         if ungrounded:
             listing = "; ".join(ungrounded[:8])
@@ -359,6 +396,5 @@ def generate_answer(
                     f"structure and keep the [n] citation markers."
                 )},
             ]
-            answer = _complete(messages, purpose="retry",
-                               data_classes=("prompt", "history", "company_content"))
+            answer = _retry(messages)
     return answer
