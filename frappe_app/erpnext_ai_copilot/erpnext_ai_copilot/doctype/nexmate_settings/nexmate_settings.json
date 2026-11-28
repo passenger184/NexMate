@@ -19,7 +19,13 @@
   "max_read_rounds",
   "section_metadata_rules",
   "column_break_policy",
-  "metadata_doctype_rules"
+  "metadata_doctype_rules",
+  "section_user_models",
+  "allow_user_model_configs",
+  "ollama_base_url",
+  "lm_studio_base_url",
+  "litellm_proxy_base_url",
+  "custom_openai_base_url"
  ],
  "fields": [
   {
@@ -126,6 +132,47 @@
    "label": "Permitted DocTypes",
    "options": "NexMate Metadata DocType Rule",
    "reqd": 0
+  },
+  {
+   "description": "Allow each authenticated user to save their own model configurations and bring their own provider key. Default off: while off, model configuration methods refuse and chat uses the server default. System Manager only.",
+   "fieldname": "section_user_models",
+   "fieldtype": "Section Break",
+   "label": "User Model Configuration"
+  },
+  {
+   "default": "0",
+   "description": "Fail-closed switch for per-user model configurations. Default off.",
+   "fieldname": "allow_user_model_configs",
+   "fieldtype": "Check",
+   "label": "Allow User Model Configurations"
+  },
+  {
+   "description": "Base URL reachable from the NexMate inference service for the local Ollama provider (for example http://localhost:11434 or the Windows host address). Leave blank to use the inference service's OLLAMA_BASE_URL. Administrator only; users cannot set destinations.",
+   "fieldname": "ollama_base_url",
+   "fieldtype": "Data",
+   "label": "Ollama Base URL",
+   "length": 500
+  },
+  {
+   "description": "Base URL for the local LM Studio server as reachable from the NexMate inference service (for example http://localhost:1234). Required before an LM Studio connection can be used. Administrator only; users cannot set destinations.",
+   "fieldname": "lm_studio_base_url",
+   "fieldtype": "Data",
+   "label": "LM Studio Base URL",
+   "length": 500
+  },
+  {
+   "description": "Base URL for the local LiteLLM proxy as reachable from the NexMate inference service (for example http://localhost:4000). Required before a LiteLLM proxy configuration can be used. Administrator only; users cannot set destinations.",
+   "fieldname": "litellm_proxy_base_url",
+   "fieldtype": "Data",
+   "label": "LiteLLM Proxy Base URL",
+   "length": 500
+  },
+  {
+   "description": "Base URL for an administrator-approved OpenAI-compatible service as reachable from the NexMate inference service. Required before a Custom OpenAI-compatible connection can be used. Administrator only; users cannot set destinations.",
+   "fieldname": "custom_openai_base_url",
+   "fieldtype": "Data",
+   "label": "Custom OpenAI-compatible Base URL",
+   "length": 500
   }
  ],
  "index_web_pages_for_search": 0,

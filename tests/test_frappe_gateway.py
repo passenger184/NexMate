@@ -104,11 +104,13 @@ class FrappeGatewayTest(unittest.TestCase):
         # immutable ceilings. Loaded real (it is dependency-free offline) so
         # capability derivation and bound resolution behave as in production.
         self.policy_limits = self.load_module("policy_limits")
+        self.provider_config = self.load_module("provider_config")
         package = types.ModuleType("erpnext_ai_copilot")
         package.conversations = self.conversations
         package.erpnext_read = self.erpnext_read
         package.doctype_meta = self.doctype_meta
         package.policy_limits = self.policy_limits
+        package.provider_config = self.provider_config
         self.audit = self.load_module("audit")
         self.audit.record_audit = mock.Mock(return_value={"name": "NMAU-1"})
         self.modules_patch = mock.patch.dict(
@@ -118,10 +120,15 @@ class FrappeGatewayTest(unittest.TestCase):
                           "erpnext_ai_copilot.erpnext_read": self.erpnext_read,
                           "erpnext_ai_copilot.doctype_meta": self.doctype_meta,
                           "erpnext_ai_copilot.policy_limits": self.policy_limits,
+                          "erpnext_ai_copilot.provider_config": self.provider_config,
                           "frappe_app.erpnext_ai_copilot.audit": self.audit})
         self.modules_patch.start()
         self.addCleanup(self.modules_patch.stop)
         self.api = self.load_module("api")
+        # boot.py imports erpnext_ai_copilot.api lazily; expose the stubbed
+        # module under its full dotted name so the import resolves offline.
+        sys.modules.setdefault("erpnext_ai_copilot.api", self.api)
+        self.addCleanup(sys.modules.pop, "erpnext_ai_copilot.api", None)
         self.warnings = self.enterContext(mock.patch.object(self.api.logger, "warning"))
         self.frappe.form_dict = {}
         self.client = mock.MagicMock()
@@ -161,11 +168,31 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertNotIn("X-NexMate-Key", str(caught.exception))
         self.assertIsNone(caught.exception.__context__)
 
+    def test_provider_sync_relays_only_sanitized_results(self) -> None:
+        payload = {"provider": "openai", "base_url": None,
+                   "api_key": "sk-synthetic", "cloud_consent": True}
+        self.response.iter_content.side_effect = lambda **kwargs: iter([
+            json.dumps({"ok": True, "code": "connected", "detail": "",
+                        "models": ["gpt-4o-mini"]}).encode("utf-8")])
+        with mock.patch.object(self.provider_config, "connection_payload",
+                               return_value=payload), \
+                mock.patch.object(self.provider_config, "apply_models") as apply:
+            result = self.api.sync_provider_models("NMC-1")
+        self.assertEqual(result, {"ok": True, "code": "connected", "detail": "",
+                                  "models": ["gpt-4o-mini"]})
+        self.client.post.assert_called_once_with(
+            "http://inference.invalid:8000/provider/models", json=payload,
+            headers={"X-NexMate-Key": KEY}, timeout=(5, 300),
+            allow_redirects=False, stream=True)
+        apply.assert_called_once()
+        self.assertNotIn("sk-synthetic", json.dumps(result))
+
     def test_whitelist_is_non_guest_and_guest_refused(self) -> None:
-        # M5 adds 7 durable/audit/Debug methods (12 total: 5 chat/history
-        # methods — list_conversations joins with x-style-desk-chat-ui —
-        # plus 7 M5)
-        self.assertEqual(self.frappe.whitelist.call_count, 12)
+        # M5 adds 7 durable/audit/Debug methods. The chat/history/provider
+        # surface adds 13 (ask, start/get/list/reset conversation, and
+        # get config plus connection/model save/delete/activate/test/sync):
+        # 20 total.
+        self.assertEqual(self.frappe.whitelist.call_count, 20)
         for call in self.frappe.whitelist.call_args_list:
             self.assertEqual(call, mock.call())
         self.frappe.session.user = "Guest"
@@ -556,8 +583,18 @@ class FrappeGatewayTest(unittest.TestCase):
         bootinfo = types.SimpleNamespace()
         self.load_module("boot").boot_session(bootinfo)
         self.assertEqual(bootinfo.copilot_settings, {
-            "api_base": "http://inference.invalid:8000"})
+            "api_base": "http://inference.invalid:8000",
+            "capability": "employee"})
         self.assertNotIn(KEY, json.dumps(vars(bootinfo)))
+        # A configured developer role elevates the boot value truthfully;
+        # the role configuration itself never enters the payload.
+        self.frappe.conf["nexmate_developer_roles"] = ["System Manager"]
+        bootinfo2 = types.SimpleNamespace()
+        self.load_module("boot").boot_session(bootinfo2)
+        self.assertEqual(bootinfo2.copilot_settings["capability"], "developer")
+        bootJson = json.dumps(vars(bootinfo2))
+        self.assertNotIn(KEY, bootJson)
+        self.assertNotIn("System Manager", bootJson)
 
     def test_bundle_gateway_and_preview_guards(self) -> None:
         bundle = (ROOT / "frappe_app/public/js/copilot.bundle.js").read_text()
@@ -746,7 +783,7 @@ class StreamRelayTest(FrappeGatewayTest):
                          [("user", "help"),
                           ("assistant", "Synthetic answer [1].")])
 
-    def test_mid_stream_failure_retries_buffered_and_reconciles(self):
+    def test_mid_stream_failure_preserves_partial_and_interrupts(self):
         doc = self._owned_doc()
         self.body["conversation_id"] = "NM-00001"
 
@@ -768,7 +805,7 @@ class StreamRelayTest(FrappeGatewayTest):
         self.assertIn("Accept", first_headers)
         self.assertNotIn("Accept", second_headers)
         self.assertEqual([c.args[1]["kind"] for c in self._events()],
-                         ["delta", "reconcile"])
+                         ["delta", "interrupted"])
         self.warnings.assert_any_call("gateway_stream_retry_buffered")
         self.assertEqual([(r.role, r.content) for r in doc.turns],
                          [("user", "help"),
@@ -788,7 +825,7 @@ class StreamRelayTest(FrappeGatewayTest):
         self.assertEqual(result["answer"], "Synthetic answer [1].")
         self.assertEqual(attempts["n"], 2)
         self.assertEqual([c.args[1]["kind"] for c in self._events()],
-                         ["delta", "reconcile"])
+                         ["delta", "interrupted"])
 
     def test_final_contract_violation_after_deltas_fails_closed(self):
         doc = self._owned_doc()

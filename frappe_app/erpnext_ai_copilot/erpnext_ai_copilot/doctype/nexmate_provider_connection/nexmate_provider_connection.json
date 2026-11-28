@@ -1,0 +1,131 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "format:NMC-{#####}",
+ "creation": "2026-11-28 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "owner_user",
+  "site",
+  "label",
+  "provider",
+  "api_key",
+  "cloud_consent",
+  "consent_at",
+  "active_model",
+  "models",
+  "last_test_at",
+  "last_test_status",
+  "last_sync_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "owner_user",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Owner User",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "site",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Site",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Label",
+   "reqd": 1
+  },
+  {
+   "description": "Provider preset key from the fixed registry. Users cannot supply endpoints for cloud presets.",
+   "fieldname": "provider",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Provider",
+   "reqd": 1
+  },
+  {
+   "description": "Encrypted by Frappe. Write-only: never returned by any API or rendered in the UI.",
+   "fieldname": "api_key",
+   "fieldtype": "Password",
+   "label": "API Key"
+  },
+  {
+   "default": "0",
+   "fieldname": "cloud_consent",
+   "fieldtype": "Check",
+   "label": "Cloud Consent"
+  },
+  {
+   "fieldname": "consent_at",
+   "fieldtype": "Datetime",
+   "label": "Consent At",
+   "read_only": 1
+  },
+  {
+   "description": "Enabled model ID currently used for chats; blank means the server default.",
+   "fieldname": "active_model",
+   "fieldtype": "Data",
+   "label": "Active Model"
+  },
+  {
+   "fieldname": "models",
+   "fieldtype": "Table",
+   "label": "Models",
+   "options": "NexMate Provider Model"
+  },
+  {
+   "fieldname": "last_test_at",
+   "fieldtype": "Datetime",
+   "label": "Last Test At",
+   "read_only": 1
+  },
+  {
+   "description": "Sanitized probe result code, never a provider response body.",
+   "fieldname": "last_test_status",
+   "fieldtype": "Data",
+   "label": "Last Test Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_sync_at",
+   "fieldtype": "Datetime",
+   "label": "Last Sync At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 0,
+ "istable": 0,
+ "links": [],
+ "modified": "2026-11-28 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Erpnext AI Copilot",
+ "name": "NexMate Provider Connection",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

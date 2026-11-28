@@ -253,3 +253,16 @@ named fallback ("scraping the live site") and the site docs.erpnext.com
 itself points to — not a workaround guess. Logged as ADR in
 `DECISIONS.md`; flagged to user for veto.
 
+## 2026-11-28 — BYOK provider upgrade: migration and owner key test pending
+
+The provider-connection upgrade is implemented and offline-verified
+(789 Python tests OK / 1 skipped, Node 123 PASS) and the test Bench was
+backed up, migrated and redeployed (new DocTypes, old empty table removed,
+bundle/CSS/Desk 200, `/health` 200, live Ollama sync sanitized
+`unreachable`). The only blocking step is the owner's real-key test: enter
+local/cloud keys, run Test & Sync, activate a model and ask a grounded
+question. The LiteLLM base URL is `http://localhost:4000` on the test site
+and must be reachable from the FastAPI host; Ollama remains unreachable from
+WSL. No provider key was entered by the agent. The `nexmate-chat-ui` delta
+requires `x-style-desk-chat-ui` to be archived first. No production, release
+or system cloud-consent approval.

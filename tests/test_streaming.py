@@ -26,7 +26,7 @@ import unittest
 from contextlib import contextmanager
 from unittest import mock
 
-from rag import generator
+from rag import generator, providers
 from service import main as service_main
 
 ENV = {"GENERATION_PROVIDER": "ollama", "GENERATION_MODEL": "test-model",
@@ -75,7 +75,7 @@ class GeneratorStreamingTest(unittest.TestCase):
     def test_streamable_completion_streams_to_sink_and_assembles(self):
         sink = _Sink()
         with mock.patch.object(
-                generator, "completion",
+                providers, "completion",
                 return_value=iter([_chunk("Hel"), _chunk("lo"),
                                    _chunk(" there")])) as comp, \
                 mock.patch("rag.egress.check") as egress:
@@ -89,7 +89,7 @@ class GeneratorStreamingTest(unittest.TestCase):
         egress.assert_called()
 
     def test_no_sink_means_buffered_even_when_streamable(self):
-        with mock.patch.object(generator, "completion",
+        with mock.patch.object(providers, "completion",
                                return_value=_buffered("Answer [1].")) as comp, \
                 mock.patch("rag.egress.check"):
             answer = generator._complete(
@@ -101,7 +101,7 @@ class GeneratorStreamingTest(unittest.TestCase):
 
     def test_unflagged_calls_never_stream_even_with_sink(self):
         sink = _Sink()
-        with mock.patch.object(generator, "completion",
+        with mock.patch.object(providers, "completion",
                                return_value=_buffered("ok")) as comp, \
                 mock.patch("rag.egress.check"):
             with sink_ctx(sink):
@@ -132,7 +132,7 @@ class GenerateAnswerStreamTest(unittest.TestCase):
         def completion_side(*args, **kwargs):
             return next(responses)
 
-        with mock.patch.object(generator, "completion",
+        with mock.patch.object(providers, "completion",
                                side_effect=completion_side), \
                 mock.patch("rag.egress.check"), sink_ctx(sink):
             answer = generator.generate_answer("q", self._chunks())
@@ -143,7 +143,7 @@ class GenerateAnswerStreamTest(unittest.TestCase):
     def test_clean_first_pass_never_marks_replacement(self):
         sink = _Sink()
         with mock.patch.object(
-                generator, "completion",
+                providers, "completion",
                 return_value=iter([_chunk("Grounded [1].")])), \
                 mock.patch("rag.egress.check"), sink_ctx(sink):
             answer = generator.generate_answer("q", self._chunks())
@@ -153,7 +153,7 @@ class GenerateAnswerStreamTest(unittest.TestCase):
 
     def test_empty_retrieval_returns_decline_without_streaming(self):
         sink = _Sink()
-        with mock.patch.object(generator, "completion",
+        with mock.patch.object(providers, "completion",
                                side_effect=AssertionError("no call expected")), \
                 sink_ctx(sink):
             answer = generator.generate_answer("q", [])

@@ -284,6 +284,45 @@ expand/restore, new chat, a NexMate-only theme toggle and close.
   `docs/UI_VISUAL_SPEC_updated.md`, scoped to the NexMate root; the theme
   toggle changes NexMate only, never the Desk theme.
 
+## Model settings (BYOK)
+
+The drawer's gear action opens **Provider settings**, where an authenticated
+user can save provider connections and choose the active model. One
+connection stores one credential and any number of models; the composer's
+grouped model selector shows **Server default** or an enabled model from a
+saved connection.
+
+- **Providers:** Ollama, LM Studio, LiteLLM Proxy, OpenAI, Anthropic, Google
+  Gemini, OpenRouter, DeepSeek, Groq and Custom OpenAI-compatible.
+- **Routes:** Ollama/LM Studio/LiteLLM use their LiteLLM route
+  (`ollama_chat/`, `lm_studio/`, `litellm_proxy/`); hosted presets use their
+  native route (Groq is `groq/<model>`); Custom OpenAI-compatible uses
+  `openai/<model>` with the administrator base URL.
+- **Endpoints:** local/custom base URLs are administrator settings in
+  `NexMate Settings` (not per-user), so users cannot point NexMate at
+  arbitrary hosts. Hosted presets use fixed provider endpoints.
+- **Keys:** stored encrypted in Frappe, write-only in the UI, never returned
+  by a list or chat response. A blank key on edit keeps the saved key;
+  clearing it disables the connection. Local presets store no key.
+- **Cloud consent:** LiteLLM Proxy, Custom OpenAI-compatible and every hosted
+  preset require an explicit consent checkbox. The warning states that the
+  question, conversation history and retrieved company content will be sent
+  to that provider with the user's key. Consent is per connection and is
+  revoked by clearing the key, deleting the connection or switching to the
+  server default. Ollama and LM Studio are local and need no cloud consent.
+- **Administrator gate:** `NexMate Settings` → **Allow User Model
+  Configurations** (default off). While off, user connections are refused
+  and chat uses the server default.
+- **Test & Sync Models:** contacts only the provider's models endpoint
+  through the private inference service, sends no question or company
+  content, and returns a sanitized status plus model IDs. A manual model ID
+  is available when discovery is unsupported.
+
+The server default is still the inference `.env` (`GENERATION_PROVIDER` /
+`GENERATION_MODEL`); an active user model overrides it for that user's
+requests only. Keys entered by a user are not a project-wide cloud consent:
+the M7 system decision remains NO GRANT.
+
 ## Standalone preview (explicit local development only)
 
 The preview talks directly to the legacy inference API, unlike Desk. After
@@ -350,8 +389,11 @@ The implemented Desk bundle sends chat only to
 `/api/method/erpnext_ai_copilot.api.ask`, with same-origin session credentials
 and Frappe's CSRF token. The non-guest gateway constructs the envelope;
 API/transport failures are sanitized and never trigger direct inference
-fallback. The composer's capability pill shows the server-derived persona
-and is not selectable. File/business tools, slash commands,
+fallback. The header capability dropdown shows the server-derived
+persona (derived from your Frappe roles, delivered at boot and reconciled
+per response) and opens an explainer of what Developer and Employee each
+may do; it offers no client-side switch — an administrator changes
+capability by naming real Frappe roles in `NexMate Developer Role Rule`. File/business tools, slash commands,
 proposals and approval/rejection actions are unavailable, including stale
 cards. New chat starts a new owned conversation and never deletes or
 modifies the previous thread; the history surface lists, restores and —

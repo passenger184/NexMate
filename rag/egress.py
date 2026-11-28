@@ -101,25 +101,44 @@ def assert_no_secrets(text: str) -> None:
 
 
 def check(data_class: str, provider: str, purpose: str,
-          payload_text: str = "") -> None:
-    """Permit or refuse a provider transmission (raises EgressDenied)."""
+          payload_text: str = "", grant: dict | None = None) -> None:
+    """Permit or refuse a provider transmission (raises EgressDenied).
+
+    ``grant`` is the request-scoped BYOK consent supplied by Frappe for the
+    active user model configuration. It is an additional, explicit exception:
+    a local Ollama grant is local; a cloud grant requires cloud_consent and
+    covers the declared data classes. Without a grant the global
+    deny-by-default table is authoritative and unchanged.
+    """
     global _grants
-    if _grants is None:
-        _grants = default_generation_grants()
     if data_class not in config.EGRESS_DATA_CLASSES:
         raise EgressDenied(f"unknown data class {data_class!r}")
     if purpose not in config.EGRESS_PURPOSES:
         raise EgressDenied(f"unknown purpose {purpose!r}")
     assert_no_secrets(payload_text)
+    if grant is not None:
+        if not isinstance(grant, dict) or grant.get("provider") != provider:
+            raise EgressDenied("model grant does not match the provider")
+        if grant.get("local") is True:
+            return
+        if grant.get("cloud_consent") is not True:
+            raise EgressDenied("cloud consent required for this provider")
+        if data_class not in (grant.get("data_classes") or ()):
+            raise EgressDenied(
+                f"model grant does not cover data class {data_class!r}")
+        return
+    if _grants is None:
+        _grants = default_generation_grants()
     if (data_class, provider, purpose) not in _grants:
         raise EgressDenied(
             f"no grant for {data_class}/{provider}/{purpose}")
 
 
 def guarded_call(data_class: str, provider: str, purpose: str, fn: Callable,
-                 *args: Any, payload_text: str = "", **kwargs: Any) -> Any:
+                 *args: Any, payload_text: str = "", grant: dict | None = None,
+                 **kwargs: Any) -> Any:
     """Run fn only when the transmission is granted; otherwise refuse."""
-    check(data_class, provider, purpose, payload_text)
+    check(data_class, provider, purpose, payload_text, grant=grant)
     return fn(*args, **kwargs)
 
 

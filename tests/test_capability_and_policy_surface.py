@@ -70,6 +70,7 @@ class GatewayCapabilityTest(unittest.TestCase):
         self.erpnext_read = load("nm_cap.erpnext_read", APP / "erpnext_read.py")
         self.doctype_meta = load("nm_cap.doctype_meta", APP / "doctype_meta.py")
         self.policy_limits = load("nm_cap.policy_limits", APP / "policy_limits.py")
+        self.provider_config = load("nm_cap.provider_config", APP / "provider_config.py")
         self.audit = load("nm_cap.audit", APP / "audit.py")
         self.audit.record_audit = mock.Mock(return_value={"name": "NMAU-1"})
         self.audit._require_durable_store = mock.Mock(return_value=None)
@@ -82,6 +83,7 @@ class GatewayCapabilityTest(unittest.TestCase):
         package.audit = self.audit
         package.doctype_meta = self.doctype_meta
         package.policy_limits = self.policy_limits
+        package.provider_config = self.provider_config
         api_stub = types.ModuleType("erpnext_ai_copilot.api")
         api_stub.capability_for_user = mock.Mock(return_value="developer")
         package.api = api_stub
@@ -95,7 +97,8 @@ class GatewayCapabilityTest(unittest.TestCase):
             "erpnext_ai_copilot.erpnext_read": self.erpnext_read,
             "erpnext_ai_copilot.audit": self.audit,
             "erpnext_ai_copilot.doctype_meta": self.doctype_meta,
-            "erpnext_ai_copilot.policy_limits": self.policy_limits}):
+            "erpnext_ai_copilot.policy_limits": self.policy_limits,
+            "erpnext_ai_copilot.provider_config": self.provider_config}):
             self.api = load("erpnext_ai_copilot.api", APP / "api.py")
 
         self.warnings = self.enterContext(
@@ -417,10 +420,17 @@ class CapabilityRegistryTest(unittest.TestCase):
 
 class BootExposureTest(unittest.TestCase):
     def test_boot_does_not_expose_the_metadata_policy(self):
+        # The boot payload carries the user's derived capability (the same
+        # authoritative derivation the gateway uses per request) and never
+        # the metadata policy machinery: no mode, no rule rows, no settings
+        # read, no metadata module. The payload shape itself — api_base +
+        # capability and nothing else — is pinned behaviorally by the
+        # gateway boot test in test_frappe_gateway.py.
         source = (APP / "boot.py").read_text(encoding="utf-8")
         for leak in ("metadata_access_mode", "metadata_doctype_rules",
-                     "NexMate Settings", "capability_for_user"):
+                     "NexMate Settings", "doctype_meta", "frappe.get_meta"):
             self.assertNotIn(leak, source, leak)
+        self.assertIn("capability_for_user", source)
         self.assertIn("copilot_api_base", source)
 
     def test_hooks_expose_no_policy_to_the_browser(self):

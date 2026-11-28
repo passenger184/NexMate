@@ -12,6 +12,43 @@ The product surface is a full-height right-side drawer opened from the
 Desk navbar/chrome entry — not the standalone preview page, which remains
 the dual-opt-in offline test fixture only.
 
+## Model settings and selector
+
+The drawer header includes a settings (gear) action beside history, expand,
+new chat, theme and close. It opens an in-drawer **Provider settings**
+overlay (Escape closes it before history and before the drawer) with:
+
+- provider cards for Ollama, LM Studio, LiteLLM Proxy, OpenAI, Anthropic,
+  Google Gemini, OpenRouter, DeepSeek, Groq and Custom
+  OpenAI-compatible; an unconfigured administrator endpoint is shown as
+  unavailable, not as working;
+- **Server default** plus the user's saved connection cards, each showing
+  label, provider, key-saved, cloud-consent and test status
+  (`Connected`, `Invalid key`, `Unreachable`, `Rate limited`, `Endpoint not
+  configured`), with Test & Sync Models, Edit and Delete;
+- a searchable model list per connection with enable/disable, Use and
+  Remove, plus a manual model-ID fallback;
+- a connection form with label, a write-only masked API key
+  (replace/clear), a cloud-consent checkbox for external providers only,
+  and a read-only endpoint note.
+
+The composer carries a model selector grouped by provider connection
+(`optgroup`), listing **Server default** and only enabled models, plus a
+**Configure providers…** shortcut. Changing it calls the owner-checked
+activate method. The capability moved to the header as a dropdown labeled
+with the server-derived persona (boot-derived, reconciled per response):
+opening it explains what Employee and Developer each may do and how
+assignment works; it never switches capability in Desk — assignment is an
+administrator's role configuration (`NexMate Developer Role Rule`), and
+capability never widens ERPNext authorization.
+
+Keys are never rendered after save; the list only reports that a key is
+present. The panel shows a clear disabled state when the administrator has
+not enabled user model configurations. There are no fabricated provider
+tiers or model options. If a streamed answer fails mid-answer, the partial
+text stays visible with a clear reason and a Retry action; it is not wiped
+by a reconcile event.
+
 ## Principle: native to ERPNext, not bolted on
 
 All NexMate styles are scoped under the NexMate root with NexMate-owned

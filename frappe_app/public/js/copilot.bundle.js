@@ -60,10 +60,22 @@
     abortController: null,
     pendingStart: null,
     navObserver: null,
+    capOpen: false,
     turns: [],
     history: [],
     historyOpen: false,
     expanded: false,
+    connections: [],
+    modelInfo: null,
+    active: null,
+    settingsOpen: false,
+    modelLoaded: false,
+    editingConnection: null,
+    newProvider: null,
+    settingsMessage: null,
+    streamInterrupted: false,
+    streamErrorCode: null,
+    streamQuestion: null,
     entryPoint: null,
     lastFocus: null,
     els: {},
@@ -696,6 +708,468 @@
     });
   }
 
+  // ---------- provider settings (BYOK; Frappe-owned, write-only keys) ----------
+  function providerSpec(provider) {
+    return (S.modelInfo && S.modelInfo.providers && S.modelInfo.providers[provider]) || {};
+  }
+  function providerName(provider) {
+    var spec = providerSpec(provider);
+    return spec.label || provider || "Provider";
+  }
+  function activeLabel() {
+    if (!S.active) return "Server default";
+    for (var i = 0; i < S.connections.length; i++) {
+      var c = S.connections[i];
+      if (c.id !== S.active.connection) continue;
+      for (var j = 0; j < (c.models || []).length; j++) {
+        var m = c.models[j];
+        if (m.model_id === S.active.model)
+          return (m.label || m.model_id) + " · " + c.label;
+      }
+      return S.active.model + " · " + c.label;
+    }
+    return S.active.model || "Server default";
+  }
+  function updateActiveModelLabel() {
+    if (!S.els.modelSelect) return;
+    S.els.modelSelect.value = S.active
+      ? S.active.connection + "::" + S.active.model : "";
+    S.els.modelSelect.title = "Active model: " + activeLabel();
+  }
+  function refreshModelSelector() {
+    if (!S.els.modelSelect) return;
+    var sel = S.els.modelSelect;
+    sel.innerHTML = "";
+    var def = el("option");
+    def.value = "";
+    def.textContent = "Server default";
+    sel.appendChild(def);
+    var allow = S.modelInfo && S.modelInfo.allow_user_configs === true;
+    (allow ? S.connections : []).forEach(function (c) {
+      var enabled = (c.models || []).filter(function (m) { return m.enabled; });
+      if (!enabled.length) return;
+      var group = el("optgroup");
+      group.label = providerName(c.provider) + " — " + (c.label || c.id);
+      enabled.forEach(function (m) {
+        var o = el("option");
+        o.value = c.id + "::" + m.model_id;
+        o.textContent = m.label ? m.label + " · " + m.model_id : m.model_id;
+        if (S.active && S.active.connection === c.id &&
+            S.active.model === m.model_id) o.selected = true;
+        group.appendChild(o);
+      });
+      sel.appendChild(group);
+    });
+    var configure = el("option");
+    configure.value = "__configure__";
+    configure.textContent = "Configure providers…";
+    sel.appendChild(configure);
+    updateActiveModelLabel();
+  }
+  function openModelSettings() {
+    if (!S.els.settings) return;
+    closeHistory();
+    S.settingsOpen = true;
+    S.editingConnection = null;
+    S.newProvider = null;
+    S.settingsMessage = null;
+    S.els.settings.classList.add("cp-show");
+    loadModelSettings();
+  }
+  function closeModelSettings() {
+    S.settingsOpen = false;
+    if (S.els.settings) S.els.settings.classList.remove("cp-show");
+  }
+  function setSettingsStatus(text, cls) {
+    if (!S.els.settingsBody) return;
+    S.els.settingsBody.innerHTML = "";
+    S.els.settingsBody.appendChild(el("div", cls || "cp-settings-status", esc(text)));
+  }
+  function loadModelSettings(message) {
+    var body = S.els.settingsBody;
+    if (!body) return;
+    body.innerHTML = '<div class="cp-settings-status">Loading model settings…</div>';
+    Promise.resolve().then(function () {
+      return frappeCall("get_model_configuration", {});
+    }).then(function (m) {
+      S.modelInfo = (m && typeof m === "object") ? m : null;
+      S.connections = (m && Array.isArray(m.connections)) ? m.connections : [];
+      var allow = m && m.allow_user_configs === true;
+      S.active = (allow && m.active && m.active.connection &&
+        m.active.model) ? { connection: m.active.connection, model: m.active.model } : null;
+      S.modelLoaded = true;
+      refreshModelSelector();
+      renderModelSettings();
+      if (message) settingsNote(message);
+    }).catch(function () {
+      setSettingsStatus("Model settings are unavailable right now.", "cp-settings-status cp-settings-error");
+    });
+  }
+  function settingsNote(text, cls) {
+    S.settingsMessage = text;
+    var node = document.getElementById("cp-settings-message");
+    if (!node) return;
+    node.textContent = text;
+    node.className = cls || "cp-settings-status";
+    node.style.display = "";
+  }
+  function statusFor(code) {
+    if (code === "connected") return { text: "Connected", cls: "cp-badge cp-badge-ok" };
+    if (code === "invalid_key") return { text: "Invalid key", cls: "cp-badge cp-badge-danger" };
+    if (code === "unreachable") return { text: "Unreachable", cls: "cp-badge cp-badge-danger" };
+    if (code === "rate_limited") return { text: "Rate limited", cls: "cp-badge cp-badge-warn" };
+    if (code === "model_not_found") return { text: "Model not found", cls: "cp-badge cp-badge-warn" };
+    if (code === "bad_base_url") return { text: "Endpoint not configured", cls: "cp-badge cp-badge-warn" };
+    if (code) return { text: "Provider error", cls: "cp-badge cp-badge-warn" };
+    return { text: "Not tested", cls: "cp-badge" };
+  }
+  function errorText(code) {
+    if (code === "invalid_key") return "The provider rejected the saved key.";
+    if (code === "model_not_found") return "The provider does not recognise this model.";
+    if (code === "rate_limited") return "The provider is rate limiting requests. Try again shortly.";
+    if (code === "unreachable") return "The provider could not be reached.";
+    if (code === "bad_base_url") return "The provider endpoint is missing or incorrect.";
+    if (code === "provider_error") return "The provider returned an error.";
+    return "The connection dropped mid-answer.";
+  }
+  function badge(text, cls) {
+    return el("span", cls || "cp-badge", esc(text));
+  }
+  function renderModelSettings() {
+    var body = S.els.settingsBody;
+    if (!body) return;
+    body.innerHTML = "";
+    var info = S.modelInfo || {};
+    var allow = info.allow_user_configs === true;
+    var intro = el("div", "cp-settings-note");
+    intro.appendChild(el("p", null, "Connections store one encrypted key per provider and any number of models. The key is never shown again."));
+    body.appendChild(intro);
+    var message = el("div", "cp-settings-status");
+    message.setAttribute("id", "cp-settings-message");
+    message.textContent = S.settingsMessage || "";
+    if (!S.settingsMessage) message.style.display = "none";
+    body.appendChild(message);
+    var endpoints = el("div", "cp-settings-endpoints");
+    [["ollama", "Ollama"], ["lm_studio", "LM Studio"],
+     ["litellm_proxy", "LiteLLM proxy"], ["custom_openai", "Custom OpenAI-compatible"]].forEach(function (pair) {
+      var p = providerSpec(pair[0]);
+      if (!p || (!p.base_required && pair[0] !== "ollama")) return;
+      var row = el("div", "cp-settings-endpoint");
+      row.appendChild(el("span", "cp-settings-endpoint-name", pair[1]));
+      row.appendChild(el("span", "cp-settings-endpoint-url",
+        esc(pair[0] === "ollama" ? (p.endpoint || "Inference default")
+          : (p.base_configured ? (p.endpoint || "Configured") : "Not configured"))));
+      endpoints.appendChild(row);
+    });
+    body.appendChild(endpoints);
+    if (!allow) {
+      body.appendChild(el("div", "cp-settings-status cp-settings-warn",
+        "Model configuration is disabled by the administrator. Chat uses the server default."));
+      return;
+    }
+    var server = el("div", "cp-settings-item" + (!S.active ? " cp-settings-active" : ""));
+    server.appendChild(el("div", "cp-settings-item-title", "Server default"));
+    server.appendChild(el("div", "cp-settings-item-meta", "Administrator-configured model"));
+    var useServer = el("button", "cp-settings-action", !S.active ? "Active" : "Use");
+    useServer.type = "button";
+    useServer.disabled = !S.active;
+    useServer.addEventListener("click", function () { setActive(null, null); });
+    server.appendChild(useServer);
+    body.appendChild(server);
+
+    var list = el("div", "cp-settings-list");
+    S.connections.forEach(function (c) {
+      list.appendChild(renderConnection(c));
+    });
+    if (!S.connections.length) {
+      list.appendChild(el("div", "cp-settings-status", "No provider connections yet."));
+    }
+    body.appendChild(list);
+    renderProviderPicker();
+    renderConnectionForm();
+  }
+  function renderConnection(c) {
+    var spec = providerSpec(c.provider);
+    var item = el("div", "cp-settings-item" +
+      (S.active && S.active.connection === c.id ? " cp-settings-active" : ""));
+    item.appendChild(el("div", "cp-settings-item-title", esc(c.label || c.id)));
+    var meta = el("div", "cp-settings-item-meta");
+    meta.appendChild(badge(providerName(c.provider)));
+    meta.appendChild(badge(c.has_key ? "Key saved" : (spec.key_required ? "No key" : "No key needed")));
+    if (c.cloud_consent) meta.appendChild(badge("Cloud consent"));
+    var status = statusFor(c.last_test_status);
+    meta.appendChild(badge(status.text, status.cls));
+    item.appendChild(meta);
+    item.appendChild(el("div", "cp-settings-item-meta",
+      esc(c.active_model ? "Active model: " + c.active_model : "No active model")));
+    var actions = el("div", "cp-settings-item-actions");
+    var sync = el("button", "cp-settings-action", "Test & Sync Models");
+    sync.type = "button";
+    sync.addEventListener("click", function () { testAndSync(c.id, sync); });
+    var edit = el("button", "cp-settings-action", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", function () {
+      S.editingConnection = c; S.newProvider = null; renderModelSettings();
+    });
+    var del = el("button", "cp-settings-action cp-settings-danger", "Delete");
+    del.type = "button";
+    del.addEventListener("click", function () { deleteConnection(c.id); });
+    actions.appendChild(sync);
+    actions.appendChild(edit);
+    actions.appendChild(del);
+    item.appendChild(actions);
+
+    var models = c.models || [];
+    if (models.length) {
+      var filter = el("input", "cp-settings-input");
+      filter.type = "text";
+      filter.placeholder = "Search models";
+      filter.setAttribute("aria-label", "Search models for " + (c.label || c.id));
+      var modelList = el("div", "cp-model-list");
+      function drawModels() {
+        modelList.innerHTML = "";
+        var needle = filter.value.trim().toLowerCase();
+        models.filter(function (m) {
+          return !needle || (m.model_id + " " + (m.label || "")).toLowerCase().indexOf(needle) !== -1;
+        }).forEach(function (m) {
+          var row = el("div", "cp-model-row");
+          var on = el("input");
+          on.type = "checkbox"; on.checked = !!m.enabled;
+          on.title = "Enable this model";
+          on.addEventListener("change", function () {
+            saveModel(c.id, m.model_id, m.label, on.checked, function () { loadModelSettings(); });
+          });
+          row.appendChild(on);
+          var name = el("span", "cp-model-name");
+          name.appendChild(el("strong", null, esc(m.label || m.model_id)));
+          if (m.label) name.appendChild(el("span", "cp-model-id", " " + esc(m.model_id)));
+          if (m.source === "manual") name.appendChild(badge("manual"));
+          row.appendChild(name);
+          var isActive = S.active && S.active.connection === c.id &&
+            S.active.model === m.model_id;
+          var use = el("button", "cp-settings-action", isActive ? "Active" : "Use");
+          use.type = "button";
+          use.disabled = isActive || !m.enabled;
+          use.addEventListener("click", function () { setActive(c.id, m.model_id); });
+          row.appendChild(use);
+          var remove = el("button", "cp-settings-action cp-settings-danger", "Remove");
+          remove.type = "button";
+          remove.addEventListener("click", function () { deleteModel(c.id, m.model_id); });
+          row.appendChild(remove);
+          modelList.appendChild(row);
+        });
+      }
+      filter.addEventListener("input", drawModels);
+      item.appendChild(filter);
+      item.appendChild(modelList);
+      drawModels();
+    }
+
+    var addRow = el("div", "cp-model-add");
+    var addInput = el("input", "cp-settings-input");
+    addInput.type = "text"; addInput.maxLength = 140;
+    addInput.placeholder = "Add a model ID manually";
+    var add = el("button", "cp-settings-action", "Add model");
+    add.type = "button";
+    add.addEventListener("click", function () {
+      var id = addInput.value.trim();
+      if (!id) return;
+      saveModel(c.id, id, "", true, function () { loadModelSettings(); });
+    });
+    addRow.appendChild(addInput);
+    addRow.appendChild(add);
+    item.appendChild(addRow);
+    return item;
+  }
+  function renderProviderPicker() {
+    var body = S.els.settingsBody;
+    if (!body || S.editingConnection) return;
+    var wrap = el("div", "cp-provider-picker");
+    wrap.appendChild(el("div", "cp-settings-form-title", "Add a provider connection"));
+    var grid = el("div", "cp-provider-grid");
+    var providers = (S.modelInfo && S.modelInfo.providers) || {};
+    Object.keys(providers).forEach(function (key) {
+      var p = providers[key];
+      var btn = el("button", "cp-provider-card" +
+        (S.newProvider === key ? " cp-provider-selected" : ""));
+      btn.type = "button";
+      btn.appendChild(el("span", "cp-provider-name", esc(p.label)));
+      var note = p.base_required
+        ? (p.base_configured ? "Administrator endpoint configured" : "Endpoint not configured")
+        : (p.local ? "Local" : p.endpoint || "Cloud");
+      btn.appendChild(el("span", "cp-provider-note", esc(note)));
+      btn.disabled = !!(p.base_required && !p.base_configured);
+      btn.addEventListener("click", function () {
+        S.newProvider = key;
+        S.editingConnection = null;
+        renderModelSettings();
+      });
+      grid.appendChild(btn);
+    });
+    wrap.appendChild(grid);
+    body.appendChild(wrap);
+  }
+  function formField(labelText, input) {
+    var wrap = el("label", "cp-settings-field");
+    wrap.appendChild(el("span", "cp-settings-label", esc(labelText)));
+    wrap.appendChild(input);
+    return wrap;
+  }
+  function renderConnectionForm() {
+    var body = S.els.settingsBody;
+    if (!body) return;
+    var editing = S.editingConnection;
+    var provider = editing ? editing.provider : S.newProvider;
+    if (!provider) return;
+    var spec = providerSpec(provider);
+    var form = el("div", "cp-settings-form");
+    form.appendChild(el("div", "cp-settings-form-title",
+      editing ? "Edit connection" : "Add " + (spec.label || provider)));
+
+    var label = el("input", "cp-settings-input");
+    label.type = "text"; label.maxLength = 120;
+    label.placeholder = "e.g. Office Ollama, My OpenAI key";
+    label.value = editing ? (editing.label || "") : (spec.label || "");
+    form.appendChild(formField("Label", label));
+
+    var key = el("input", "cp-settings-input");
+    key.type = "password"; key.autocomplete = "new-password"; key.maxLength = 500;
+    key.placeholder = editing && editing.has_key
+      ? "Key saved — leave blank to keep" : "Paste the provider key";
+    var keyField = formField("API key (write-only)", key);
+    if (!spec.key_required) keyField.style.display = "none";
+    form.appendChild(keyField);
+    var clearRow = null;
+    if (editing && editing.has_key && spec.key_required) {
+      clearRow = el("label", "cp-settings-consent");
+      var clear = el("input");
+      clear.type = "checkbox";
+      clearRow.appendChild(clear);
+      clearRow.appendChild(el("span", null, "Remove the saved key and stop using this connection."));
+      form.appendChild(clearRow);
+    }
+
+    var consentRow = null;
+    if (spec.consent_required) {
+      consentRow = el("label", "cp-settings-consent");
+      var consent = el("input");
+      consent.type = "checkbox";
+      consent.checked = editing ? !!editing.cloud_consent : false;
+      consentRow.appendChild(consent);
+      consentRow.appendChild(el("span", null,
+        "I understand my questions, conversation history and retrieved company content will be sent to this provider using my key. This may leave my network. Deleting or clearing the key revokes it for later requests."));
+      form.appendChild(consentRow);
+    }
+
+    var endpointNote = el("div", "cp-settings-form-note");
+    endpointNote.textContent = spec.base_required
+      ? "Uses the administrator-configured endpoint: " +
+        (spec.base_configured ? (spec.endpoint || "configured") : "not configured.")
+      : (spec.local ? "Uses the local provider endpoint configured by the administrator." :
+         "Uses " + (spec.endpoint || "the provider's fixed endpoint") + ".");
+    form.appendChild(endpointNote);
+
+    var actions = el("div", "cp-settings-form-actions");
+    var save = el("button", "cp-settings-save", "Save connection");
+    save.type = "button";
+    save.addEventListener("click", function () {
+      var hasKey = editing && editing.has_key;
+      var clearing = !!(clearRow && clearRow.querySelector("input").checked);
+      if (spec.key_required && !key.value && !hasKey) {
+        settingsNote("An API key is required for this provider.", "cp-settings-status cp-settings-error");
+        return;
+      }
+      if (spec.consent_required && (!consentRow || !consentRow.querySelector("input").checked)) {
+        settingsNote("Cloud consent is required for this provider.", "cp-settings-status cp-settings-error");
+        return;
+      }
+      save.disabled = true;
+      save.textContent = "Saving…";
+      frappeCall("save_provider_connection", {
+        config_id: editing ? editing.id : null,
+        label: label.value,
+        provider: provider,
+        api_key: key.value || null,
+        cloud_consent: !!(consentRow && consentRow.querySelector("input").checked),
+        clear_key: clearing,
+      }).then(function () {
+        S.editingConnection = null;
+        S.newProvider = null;
+        loadModelSettings("Provider connection saved.");
+      }).catch(function (err) {
+        save.disabled = false;
+        save.textContent = "Save connection";
+        settingsNote(String((err && err.message) || "Could not save the connection."), "cp-settings-status cp-settings-error");
+      });
+    });
+    actions.appendChild(save);
+    var cancel = el("button", "cp-settings-action", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", function () {
+      S.editingConnection = null;
+      S.newProvider = null;
+      renderModelSettings();
+    });
+    actions.appendChild(cancel);
+    form.appendChild(actions);
+    body.appendChild(form);
+  }
+  function testAndSync(id, btn) {
+    var old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Testing…";
+    frappeCall("sync_provider_models", { config_id: id }).then(function (m) {
+      btn.disabled = false;
+      btn.textContent = old;
+      var status = statusFor(m && m.code);
+      var text = status.text;
+      if (m && m.ok && Array.isArray(m.models))
+        text += " — " + m.models.length + " model" + (m.models.length === 1 ? "" : "s") + " synced.";
+      loadModelSettings(text);
+    }).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = old;
+      settingsNote(String((err && err.message) || "Could not test the connection."), "cp-settings-status cp-settings-error");
+    });
+  }
+  function setActive(connection, model) {
+    frappeCall("set_active_model", { config_id: connection, model_id: model }).then(function () {
+      S.active = connection && model ? { connection: connection, model: model } : null;
+      updateActiveModelLabel();
+      loadModelSettings(connection ? "Active model set to " + activeLabel() + "." : "Using the server default model.");
+    }).catch(function (err) {
+      settingsNote(String((err && err.message) || "Could not switch the active model."), "cp-settings-status cp-settings-error");
+    });
+  }
+  function saveModel(connection, modelId, label, enabled, done) {
+    frappeCall("save_provider_model", {
+      config_id: connection, model_id: modelId, label: label || null,
+      enabled: enabled ? 1 : 0,
+    }).then(done).catch(function (err) {
+      settingsNote(String((err && err.message) || "Could not update the model."), "cp-settings-status cp-settings-error");
+    });
+  }
+  function deleteModel(connection, modelId) {
+    if (typeof window.confirm === "function" &&
+        !window.confirm("Remove this model from the connection?")) return;
+    frappeCall("delete_provider_model", { config_id: connection, model_id: modelId }).then(function () {
+      loadModelSettings("Model removed.");
+    }).catch(function (err) {
+      settingsNote(String((err && err.message) || "Could not remove the model."), "cp-settings-status cp-settings-error");
+    });
+  }
+  function deleteConnection(id) {
+    if (typeof window.confirm === "function" &&
+        !window.confirm("Delete this connection? The saved key and model list will be removed.")) return;
+    frappeCall("delete_provider_connection", { config_id: id }).then(function () {
+      if (S.active && S.active.connection === id) S.active = null;
+      S.editingConnection = null;
+      loadModelSettings("Provider connection deleted.");
+    }).catch(function (err) {
+      settingsNote(String((err && err.message) || "Could not delete the connection."), "cp-settings-status cp-settings-error");
+    });
+  }
+
   // ---------- streamed deltas (display-only; Frappe realtime) ----------
   var streamUnsubscribe = null;
   function subscribeStream() {
@@ -724,17 +1198,18 @@
       // A corrective rewrite replaces the streamed text once, as a whole.
       S.streamText = data.text;
       renderStream();
+    } else if (data.kind === "provider_error") {
+      S.streamInterrupted = true;
+      S.streamErrorCode = typeof data.code === "string" ? data.code : null;
+      showInterrupted(S.streamShell, S.streamErrorCode);
+    } else if (data.kind === "interrupted" || data.kind === "error") {
+      S.streamInterrupted = true;
+      S.streamErrorCode = null;
+      showInterrupted(S.streamShell, null);
     } else if (data.kind === "reconcile") {
-      // The gateway re-requested buffered: discard the partial view; the
-      // authoritative answer arrives with the ask() response.
-      S.streamText = "";
-      S.streamShell.innerHTML =
-        '<div class="cp-typing"><span></span><span></span><span></span></div>';
-    } else if (data.kind === "error") {
-      S.streamShell.classList.remove("cp-streaming");
-      S.streamShell.innerHTML =
-        '<div class="cp-error-banner">The assistant stopped mid-answer. Please try again.</div>';
-      S.streamShell = null;
+      // Older gateways could ask the client to discard the partial. Keep it:
+      // the buffered final is persisted but must not overwrite what the user
+      // already saw mid-answer.
     } else if (data.kind === "done") {
       // Terminal marker; the validated response reconciles on arrival.
       S.streamDone = true;
@@ -750,6 +1225,54 @@
       bindCopyButtons(body);
     }
     scrollBottom();
+  }
+  function showInterrupted(shell, code) {
+    if (!shell) return;
+    shell.classList.remove("cp-streaming");
+    var existing = shell.querySelector(".cp-interrupted");
+    if (existing) {
+      var label = existing.querySelector(".cp-interrupted-note");
+      if (label) label.textContent = errorText(code);
+      return;
+    }
+    if (!S.streamText) shell.innerHTML = "";
+    var note = el("div", "cp-interrupted");
+    note.appendChild(el("div", "cp-interrupted-note", esc(errorText(code))));
+    var retry = el("button", "cp-settings-action", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", function () { retryAnswer(shell); });
+    note.appendChild(retry);
+    shell.appendChild(note);
+    scrollBottom();
+  }
+  function codeFromError(err) {
+    var text = String((err && err.message) || "");
+    var codes = ["invalid_key", "model_not_found", "rate_limited",
+                 "unreachable", "bad_base_url", "provider_error"];
+    for (var i = 0; i < codes.length; i++)
+      if (text.indexOf(codes[i]) !== -1) return codes[i];
+    return null;
+  }
+  function retryAnswer(shell) {
+    if (S.busy || !S.streamQuestion) return;
+    S.busy = true;
+    S.els.sendBtn.disabled = true;
+    S.streamText = "";
+    S.streamInterrupted = false;
+    S.streamErrorCode = null;
+    shell.classList.add("cp-streaming");
+    shell.innerHTML =
+      '<div class="cp-typing"><span></span><span></span><span></span></div>';
+    askOrchestrate(S.streamQuestion, shell).catch(function (err) {
+      if (!S.streamInterrupted) {
+        S.streamInterrupted = true;
+        showInterrupted(shell, codeFromError(err));
+      }
+    }).finally(function () {
+      S.busy = false;
+      S.els.sendBtn.disabled = false;
+      S.els.input.focus();
+    });
   }
 
   // ---------- composer: send ↔ stop ----------
@@ -780,25 +1303,47 @@
     }
     S.streamShell = null;
     S.streamText = "";
+    S.streamInterrupted = false;
+    S.streamErrorCode = null;
     S.abortController = null;
     S.busy = false;
     if (S.els.sendBtn) S.els.sendBtn.disabled = false;
     S.els.input.focus();
   }
 
-  // ---------- capability pill (server-derived, non-interactive) ----------
-  function updateModePill() {
-    if (!S.els.modePill) return;
+  // ---------- capability control (header: truthful status + explainer) ----------
+  var CAP_TEXT = {
+    developer: "Developer: everything Employee has, plus DocType schema " +
+      "inspection (subject to this site's metadata access policy). Code " +
+      "and file tools and business writes stay unavailable in Desk chat.",
+    employee: "Employee: documentation answers with citations, and " +
+      "authorized ERPNext record lookups — your own Frappe permissions " +
+      "decide what you can read. Developer additionally adds DocType " +
+      "schema inspection.",
+  };
+  function updateCapabilityControl() {
     var label = S.mode === "developer" ? "Developer" : "Employee";
-    S.els.modePill.textContent = label;
+    if (S.els.capLabel) S.els.capLabel.textContent = label;
+    if (S.els.capCurrent) S.els.capCurrent.textContent = label;
+    if (S.els.capDesc) S.els.capDesc.textContent = CAP_TEXT[S.mode] || "";
+  }
+  function setCapMenu(open) {
+    S.capOpen = open;
+    if (S.els.capMenu) S.els.capMenu.classList.toggle("cp-show", open);
+    if (S.els.capBtn) {
+      S.els.capBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
   }
 
-  function askOrchestrate(question) {
+  function askOrchestrate(question, existingShell) {
     var conversationToken = S.conversationToken;
-    var m = addAssistantShell();
+    var m = existingShell || addAssistantShell();
     S.activeStreamToken = conversationToken;
     S.streamShell = m;
     S.streamText = "";
+    S.streamInterrupted = false;
+    S.streamErrorCode = null;
+    S.streamQuestion = question;
     S.abortController = (typeof AbortController === "function")
       ? new AbortController() : null;
     setStreamingUI(true);
@@ -808,7 +1353,14 @@
       if (r.conversation_id) S.conversationId = r.conversation_id;
       if (!isPreview && (r.mode === "employee" || r.mode === "developer")) {
         S.mode = r.mode;
-        updateModePill();
+        updateCapabilityControl();
+      }
+      if (S.streamInterrupted) {
+        // The provider dropped mid-answer. Keep the partial text and offer
+        // Retry; the buffered final is persisted server-side, not painted
+        // over what the user already saw.
+        showInterrupted(m, S.streamErrorCode);
+        return;
       }
       persist();
       fillAssistant(m, md(r.answer), {
@@ -818,6 +1370,14 @@
         sources: r.sources,
         versions: r.version_info,
       }, r.answer);
+    }).catch(function (err) {
+      if (conversationToken !== S.conversationToken) return;
+      if (S.streamText || S.streamInterrupted) {
+        S.streamInterrupted = true;
+        showInterrupted(m, codeFromError(err) || S.streamErrorCode);
+        return;
+      }
+      throw err;
     }).finally(function () {
       if (conversationToken !== S.conversationToken) return;
       setStreamingUI(false);
@@ -1159,10 +1719,27 @@
       '  <div id="cp-header">' +
       '    <span class="cp-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="5.5" cy="6.5" r="2" fill="currentColor"/><circle cx="18.5" cy="6.5" r="2" fill="currentColor"/><circle cx="5.5" cy="17.5" r="2" fill="currentColor"/><circle cx="18.5" cy="17.5" r="2" fill="currentColor"/><path d="M6.8 7.8 10.5 10.5M17.2 7.8 13.5 10.5M6.8 16.2 10.5 13.5M17.2 16.2 13.5 13.5" stroke="currentColor" stroke-width="1.1" fill="none"/></svg></span>' +
       '    <span class="cp-title">NexMate</span>' +
+      '    <div id="cp-cap" class="cp-cap">' +
+      '      <button id="cp-cap-btn" class="cp-capbtn" type="button" aria-haspopup="true" aria-expanded="false" title="Your NexMate capability">' +
+      '        <svg class="cp-capicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' +
+      '        <span id="cp-cap-label"></span>' +
+      '        <svg class="cp-capchev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+      "      </button>" +
+      '      <div id="cp-cap-menu" class="cp-capmenu" role="region" aria-label="NexMate capability">' +
+      '        <div class="cp-capline">Your capability: <strong id="cp-cap-current"></strong></div>' +
+      '        <div class="cp-capdesc" id="cp-cap-desc"></div>' +
+      (isPreview
+        ? '        <div class="cp-capswitch"><span class="cp-capswitch-label">Preview persona:</span>' +
+          '          <select id="cp-mode" title="Preview persona"><option value="developer">developer</option><option value="employee">employee</option></select></div>'
+        : "") +
+      '        <div class="cp-capnote">Assigned by your Frappe roles — an administrator changes it in NexMate Settings (Developer Role Rule). It never widens your ERPNext permissions.</div>' +
+      "      </div>" +
+      "    </div>" +
       '    <button id="cp-history-btn" type="button" title="History" aria-label="Conversation history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-expand" type="button" title="Expand drawer" aria-label="Expand drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-fresh" type="button" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
       '    <button id="cp-theme" type="button" title="Switch theme" aria-label="Switch theme"><svg class="cp-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor"/></svg><svg class="cp-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>' +
+      '    <button id="cp-settings-btn" type="button" title="Model settings" aria-label="Model settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>' +
       '    <button id="cp-close" type="button" title="Close" aria-label="Close assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
       "  </div>" +
       '  <div id="cp-history" role="region" aria-label="Conversation history">' +
@@ -1172,15 +1749,21 @@
       "    </div>" +
       '    <div id="cp-history-list"></div>' +
       "  </div>" +
+      '  <div id="cp-settings" role="region" aria-label="Model settings">' +
+      '    <div class="cp-settings-head">' +
+      '      <span>Model settings</span>' +
+      '      <button id="cp-settings-close" type="button" title="Back to chat" aria-label="Back to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button>' +
+      "    </div>" +
+      '    <div id="cp-settings-body"></div>' +
+      "  </div>" +
       '  <div id="cp-resize"></div>' +
       '  <div id="cp-messages"></div>' +
       '  <div id="cp-composer">' +
       '    <textarea id="cp-input" rows="1" placeholder="Ask anything about ERPNext..." aria-label="Message NexMate"></textarea>' +
       '    <div class="cp-composer-row">' +
-      '      <span id="cp-mode-pill" class="cp-modepill" title="Assigned by your Frappe roles."></span>' +
       (isPreview
-        ? '      <select id="cp-mode" title="Mode"><option value="developer">developer</option><option value="employee">employee</option></select>'
-        : "") +
+        ? ""
+        : '      <select id="cp-model-select" class="cp-modelselect" title="Active model" aria-label="Active model"><option value="">Server default</option></select>') +
       '      <button id="cp-send" type="button" title="Send" aria-label="Send">' +
       '        ' + SEND_SVG +
       "      </button>" +
@@ -1205,7 +1788,11 @@
       sendBtn: wrap.querySelector("#cp-send"),
       panel: wrap.querySelector("#cp-panel"),
       mode: wrap.querySelector("#cp-mode"),
-      modePill: wrap.querySelector("#cp-mode-pill"),
+      capBtn: wrap.querySelector("#cp-cap-btn"),
+      capMenu: wrap.querySelector("#cp-cap-menu"),
+      capLabel: wrap.querySelector("#cp-cap-label"),
+      capCurrent: wrap.querySelector("#cp-cap-current"),
+      capDesc: wrap.querySelector("#cp-cap-desc"),
       themeBtn: wrap.querySelector("#cp-theme"),
       expandBtn: wrap.querySelector("#cp-expand"),
       history: wrap.querySelector("#cp-history"),
@@ -1213,9 +1800,39 @@
       historyClose: wrap.querySelector("#cp-history-close"),
       historyList: wrap.querySelector("#cp-history-list"),
       historySearch: wrap.querySelector("#cp-history-search"),
+      settings: wrap.querySelector("#cp-settings"),
+      settingsBtn: wrap.querySelector("#cp-settings-btn"),
+      settingsClose: wrap.querySelector("#cp-settings-close"),
+      settingsBody: wrap.querySelector("#cp-settings-body"),
+      modelSelect: wrap.querySelector("#cp-model-select"),
     };
     applyTheme(S.theme);
-    updateModePill();
+    if (!isPreview) {
+      // Desk: the truthful initial capability comes from boot (derived
+      // server-side from live Frappe roles) — never from a stale
+      // client-stored value. Responses keep reconciling it.
+      try {
+        var bootCap = (typeof frappe !== "undefined" && frappe.boot &&
+          frappe.boot.copilot_settings)
+          ? frappe.boot.copilot_settings.capability : null;
+        if (bootCap === "developer" || bootCap === "employee") S.mode = bootCap;
+      } catch (e) { /* stub or old bench: keep the stored value */ }
+    }
+    updateCapabilityControl();
+    if (S.els.capBtn) {
+      S.els.capBtn.addEventListener("click", function () {
+        setCapMenu(!S.capOpen);
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      if (!S.capOpen) return;
+      try {
+        if (ev.target && S.els.capBtn && !S.els.capBtn.contains(ev.target) &&
+            S.els.capMenu && !S.els.capMenu.contains(ev.target)) {
+          setCapMenu(false);
+        }
+      } catch (e) { /* detached */ }
+    });
     if (S.els.mode) {
       S.els.mode.value = S.mode;
       S.els.mode.addEventListener("change", function () {
@@ -1231,6 +1848,33 @@
     S.els.historyBtn.addEventListener("click", openHistory);
     S.els.historyClose.addEventListener("click", closeHistory);
     S.els.historySearch.addEventListener("input", renderHistoryList);
+    if (S.els.settingsBtn) {
+      S.els.settingsBtn.addEventListener("click", openModelSettings);
+      S.els.settingsClose.addEventListener("click", closeModelSettings);
+    }
+    if (!isPreview) loadModelSettings();
+    if (S.els.modelSelect) {
+      S.els.modelSelect.addEventListener("change", function () {
+        var value = S.els.modelSelect.value || "";
+        if (value === "__configure__") {
+          updateActiveModelLabel();
+          openModelSettings();
+          return;
+        }
+        if (S.busy || S.streaming) return;
+        var parts = value ? value.split("::") : [""];
+        var connection = parts[0] || null;
+        var model = parts.length > 1 ? parts.slice(1).join("::") : null;
+        frappeCall("set_active_model", { config_id: connection, model_id: model }).then(function () {
+          S.active = connection && model ? { connection: connection, model: model } : null;
+          updateActiveModelLabel();
+          if (S.settingsOpen) loadModelSettings();
+        }).catch(function () {
+          updateActiveModelLabel();
+          systemNote("Could not switch the active model.");
+        });
+      });
+    }
     S.els.themeBtn.addEventListener("click", toggleTheme);
     S.els.expandBtn.addEventListener("click", function () {
       S.expanded = !S.expanded;
@@ -1275,6 +1919,8 @@
         if (document.querySelector(".modal-backdrop.in, .modal.show, .modal-dialog"))
           return;
       } catch (e) { /* selector unsupported: assume no nested dialog */ }
+      if (S.settingsOpen) { closeModelSettings(); return; }
+      if (S.capOpen) { setCapMenu(false); return; }
       if (S.historyOpen) { closeHistory(); return; }
       if (S.els.panel.classList.contains("cp-open")) togglePanel(S.lastFocus);
     });

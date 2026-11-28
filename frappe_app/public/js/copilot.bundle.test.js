@@ -194,7 +194,10 @@ function createFixture(preview, fetcher, seed, opts) {
   const realtimeHandlers = {};
   const frappeStub = preview ? undefined : {
     csrf_token: "synthetic-csrf-token",
-    boot: { copilot_settings: { api_base: "http://inference.invalid:8000" } },
+    boot: { copilot_settings: {
+      api_base: "http://inference.invalid:8000",
+      capability: opts.bootCapability || "employee",
+    } },
     realtime: opts.noRealtime ? undefined : {
       on(t, h) { (realtimeHandlers[t] = realtimeHandlers[t] || []).push(h); },
       off(t, h) {
@@ -294,6 +297,65 @@ function deskRouter() {
       return jsonResp({ message: { conversations: [] } });
     if (url === "/api/method/erpnext_ai_copilot.api.reset_conversation")
       return jsonResp({ message: { reset: true } });
+    if (url === "/api/method/erpnext_ai_copilot.api.get_model_configuration")
+      return jsonResp({ message: {
+        allow_user_configs: true,
+        providers: {
+          ollama: { key: "ollama", label: "Ollama (local)", local: true,
+                    consent_required: false, key_required: false,
+                    base_required: false, base_configured: true,
+                    endpoint: "Inference default" },
+          anthropic: { key: "anthropic", label: "Anthropic", local: false,
+                       consent_required: true, key_required: true,
+                       base_required: false, base_configured: true,
+                       endpoint: "https://api.anthropic.com" },
+          openai: { key: "openai", label: "OpenAI", local: false,
+                    consent_required: true, key_required: true,
+                    base_required: false, base_configured: true,
+                    endpoint: "https://api.openai.com/v1" },
+          litellm_proxy: { key: "litellm_proxy", label: "LiteLLM Proxy",
+                           local: false, consent_required: true,
+                           key_required: true, base_required: true,
+                           base_configured: true,
+                           endpoint: "http://localhost:4000" },
+        },
+        connections: [{
+          id: "NMC-00001", label: "Local DeepSeek", provider: "litellm_proxy",
+          has_key: true, cloud_consent: true, active_model: "deepseek-chat",
+          last_test_status: "connected", last_test_at: "2026-11-28T00:00:00",
+          last_sync_at: "2026-11-28T00:00:00",
+          models: [{ model_id: "deepseek-chat", label: "", enabled: true,
+                     source: "synced" },
+                   { model_id: "deepseek-reasoner", label: "", enabled: false,
+                     source: "manual" }],
+        }],
+        active: { connection: "NMC-00001", label: "Local DeepSeek",
+                  provider: "litellm_proxy", model: "deepseek-chat" },
+      } });
+    if (url === "/api/method/erpnext_ai_copilot.api.save_provider_connection")
+      return jsonResp({ message: { connection: {
+        id: "NMC-00002", label: body.label || "Saved", provider: body.provider,
+        has_key: !!body.api_key, cloud_consent: !!body.cloud_consent,
+        active_model: "", models: [], last_test_status: "",
+      } } });
+    if (url === "/api/method/erpnext_ai_copilot.api.set_active_model")
+      return jsonResp({ message: { active: body.config_id
+        ? { connection: body.config_id, model: body.model_id } : null } });
+    if (url === "/api/method/erpnext_ai_copilot.api.sync_provider_models")
+      return jsonResp({ message: { ok: true, code: "connected", detail: "",
+        models: ["deepseek-chat", "deepseek-reasoner"] } });
+    if (url === "/api/method/erpnext_ai_copilot.api.test_provider_connection")
+      return jsonResp({ message: { ok: true, code: "connected", detail: "",
+        models: [] } });
+    if (url === "/api/method/erpnext_ai_copilot.api.save_provider_model")
+      return jsonResp({ message: { model: {
+        model_id: body.model_id, label: body.label || "",
+        enabled: !!body.enabled, source: "manual",
+      } } });
+    if (url === "/api/method/erpnext_ai_copilot.api.delete_provider_model")
+      return jsonResp({ message: { deleted: true } });
+    if (url === "/api/method/erpnext_ai_copilot.api.delete_provider_connection")
+      return jsonResp({ message: { deleted: true } });
     if (url === "/api/method/erpnext_ai_copilot.api.ask")
       return deskResponse(body.conversation_id, "employee");
     throw new Error("Unexpected Desk request: " + url);
@@ -302,7 +364,10 @@ function deskRouter() {
 
 async function testDesk() {
   const router = deskRouter();
-  const desk = createFixture(false, (...args) => router(...args), null, {
+  const desk = createFixture(false, (...args) => router(...args),
+    // A stale client-stored mode from a previous session: boot capability
+    // ("employee") must override it, never repeat the lie.
+    { "copilot.mode": "developer" }, {
     // Frappe v16 renders the Desk navbar after boot; seed it pre-boot so
     // the launcher places immediately (the retry path has its own case).
     preboot(d) {
@@ -334,9 +399,24 @@ async function testDesk() {
   check("Desk header has history, expand, new chat, theme and close actions",
     ["#cp-history-btn", "#cp-expand", "#cp-fresh", "#cp-theme", "#cp-close"]
       .every((s) => desk.q(s) !== null));
-  check("Desk capability pill is server-derived and non-interactive",
-    desk.q("#cp-mode-pill") !== null &&
-    ["button", "select", "input"].indexOf(desk.q("#cp-mode-pill").tag) === -1);
+  check("Desk capability dropdown lives in the header, labeled from boot",
+    desk.q("#cp-cap") !== null && desk.q("#cp-mode-pill") === null &&
+    desk.q("#cp-cap-btn").parent.parent.attrs.id === "cp-header" &&
+    desk.q("#cp-cap-label").textContent === "Employee" &&
+    // the stale stored value was corrected and persisted by boot override
+    desk.store["copilot.mode"] === "employee" &&
+    !desk.q("#cp-composer").innerHTML.includes("cp-cap"));
+  desk.q("#cp-cap-btn").click();
+  await tick(5);
+  const capMenu = desk.q("#cp-cap-menu");
+  check("Desk capability dropdown explains without offering a switch",
+    capMenu.classList.contains("cp-show") &&
+    capMenu.innerHTML.includes("DocType schema") &&
+    capMenu.innerHTML.includes("Developer Role Rule") &&
+    capMenu.innerHTML.includes("never widens") &&
+    capMenu.querySelector("select") === null);
+  desk.q("#cp-cap-btn").click();
+  await tick(5);
   {
     const beforeTheme = desk.store["copilot.theme"] || "light";
     desk.q("#cp-theme").click();
@@ -344,6 +424,76 @@ async function testDesk() {
     check("Desk theme toggle switches NexMate theme only and persists",
       desk.store["copilot.theme"] === after &&
       desk.q("#cp-panel").parent.dataset.nxTheme === after);
+  }
+  {
+    desk.q("#cp-settings-btn").click();
+    await tick(30);
+    check("Desk settings icon opens the provider settings panel",
+      desk.q("#cp-settings").classList.contains("cp-show"));
+    check("Desk settings lists provider connections and no key",
+      desk.q("#cp-settings").innerHTML.includes("Local DeepSeek") &&
+      desk.q("#cp-settings").innerHTML.includes("Key saved") &&
+      !desk.q("#cp-settings").innerHTML.includes("sk-test-secret"));
+    check("Desk model selector groups enabled models by connection",
+      desk.q("#cp-model-select") !== null &&
+      desk.q("#cp-model-select").value === "NMC-00001::deepseek-chat" &&
+      desk.q("#cp-model-select").innerHTML.includes("optgroup") &&
+      desk.q("#cp-model-select").innerHTML.includes("Configure providers"));
+    check("Desk disabled model is absent from the composer selector",
+      !desk.q("#cp-model-select").innerHTML.includes("deepseek-reasoner"));
+    const cards = desk.qa(".cp-provider-card");
+    const anthropicCard = cards.find((c) => c.textContent.includes("Anthropic"));
+    check("Desk provider picker offers the full preset matrix",
+      cards.length === 4 && anthropicCard !== undefined);
+    anthropicCard.click();
+    await tick(30);
+    const form = desk.q(".cp-settings-form");
+    check("Desk provider card opens a fixed-provider connection form",
+      form !== null && form.innerHTML.includes("Add Anthropic"));
+    const inputs = form.querySelectorAll(".cp-settings-input");
+    const label = inputs[0], key = inputs[1];
+    check("Desk settings key field is write-only and empty",
+      key && key.type === "password" && key.value === "");
+    label.value = "Claude";
+    key.value = "sk-test-secret";
+    form.querySelector(".cp-settings-consent input").checked = true;
+    const beforeSave = desk.calls.length;
+    desk.q(".cp-settings-save").click();
+    await tick(30);
+    const saveCall = desk.calls.slice(beforeSave).find(([u]) =>
+      u === "/api/method/erpnext_ai_copilot.api.save_provider_connection");
+    const saveBody = saveCall ? JSON.parse(saveCall[1].body) : null;
+    check("Desk save sends the key only to the Frappe save method",
+      saveBody && saveBody.api_key === "sk-test-secret" &&
+      saveBody.provider === "anthropic" && saveBody.cloud_consent === true);
+    check("Desk key is not sent by listing or chat later",
+      desk.calls.filter(([u]) => u !== "/api/method/erpnext_ai_copilot.api.save_provider_connection")
+        .every(([, o]) => !o || !o.body || !String(o.body).includes("sk-test-secret")) &&
+      !desk.q("#cp-settings").innerHTML.includes("sk-test-secret"));
+    const cfgItem = desk.qa(".cp-settings-item")[1];
+    const actions = cfgItem ? cfgItem.querySelectorAll(".cp-settings-action") : [];
+    const testBtn = actions.find((a) => a.textContent === "Test & Sync Models");
+    check("Desk connection offers Test & Sync Models", testBtn !== undefined);
+    if (testBtn) {
+      testBtn.click();
+      await tick(30);
+      check("Desk Test & Sync reports Connected and model count",
+        desk.q("#cp-settings-message").textContent.includes("Connected") &&
+        desk.q("#cp-settings-message").textContent.includes("2 models") &&
+        !desk.q("#cp-settings").innerHTML.includes("sk-test-secret"));
+    }
+    const beforeSelect = desk.calls.length;
+    desk.q("#cp-model-select").value = "";
+    desk.q("#cp-model-select").dispatch({ type: "change" });
+    await tick(30);
+    const selectCall = desk.calls.slice(beforeSelect).find(([u]) =>
+      u === "/api/method/erpnext_ai_copilot.api.set_active_model");
+    check("Desk model selector calls the owner-checked activate method",
+      selectCall && JSON.parse(selectCall[1].body).config_id === null &&
+      JSON.parse(selectCall[1].body).model_id === null);
+    desk.q("#cp-settings-close").click();
+    check("Desk settings close returns to chat",
+      !desk.q("#cp-settings").classList.contains("cp-show"));
   }
   for (const mode of ["employee", "developer"]) {
     desk.setFetch((url, opts) => deskResponse(JSON.parse(opts.body).conversation_id, mode));
@@ -361,7 +511,7 @@ async function testDesk() {
       body.question === "help" && body.conversation_id === initialId &&
       !("X-NexMate-Key" in opts.headers));
     check("Desk synchronizes server-derived " + mode + " capability",
-      desk.q("#cp-mode-pill").textContent.toLowerCase() === mode &&
+      desk.q("#cp-cap-label").textContent.toLowerCase() === mode &&
       desk.store["copilot.mode"] === mode &&
       desk.q("#cp-messages").innerHTML.includes("Desk answer"));
   }
@@ -472,7 +622,7 @@ async function testDesk() {
     check("Desk fresh response remains usable after stale " + outcome,
       delayed.store["copilot.conversation"] === freshId && !delayed.q("#cp-send").disabled &&
       delayed.q("#cp-messages").innerHTML.includes("fresh answer") &&
-      delayed.q("#cp-mode-pill").textContent.toLowerCase() === "employee");
+      delayed.q("#cp-cap-label").textContent.toLowerCase() === "employee");
   }
   {
     const restoring = createFixture(false, (url, opts) => {
@@ -680,8 +830,8 @@ async function testDesk() {
       !streaming.q("#cp-messages").innerHTML.includes("partial"));
     streaming.emit("nexmate_chat_delta", { conversation_id: cid, kind: "reconcile" });
     await tick(5);
-    check("Desk reconcile discards rendered deltas",
-      !streaming.q("#cp-messages").innerHTML.includes("revised answer"));
+    check("Desk legacy reconcile keeps the rendered partial",
+      streaming.q("#cp-messages").innerHTML.includes("revised answer"));
     streaming.emit("nexmate_chat_delta", { conversation_id: "NM-OTHER", kind: "delta", text: "foreign" });
     await tick(5);
     check("Desk ignores realtime events for other conversations",
@@ -719,6 +869,74 @@ async function testDesk() {
     await tick(20);
     check("Desk late response after stop is not rendered",
       !stopFixture.q("#cp-messages").innerHTML.includes("late answer"));
+  }
+  {
+    let rejectAsk, askCalls = 0;
+    const dropped = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00S11" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask") {
+        askCalls += 1;
+        if (askCalls === 1)
+          return new Promise((resolve, reject) => { rejectAsk = reject; });
+        return deskResponse("NM-00S11", "employee", "retried answer");
+      }
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    const cidDrop = dropped.store["copilot.conversation"];
+    dropped.send("drop mid-answer");
+    await tick(5);
+    dropped.emit("nexmate_chat_delta", { conversation_id: cidDrop,
+      kind: "delta", text: "partial answer" });
+    dropped.emit("nexmate_chat_delta", { conversation_id: cidDrop,
+      kind: "provider_error", code: "invalid_key" });
+    await tick(5);
+    check("Desk provider error keeps the partial and explains the code",
+      dropped.q("#cp-messages").innerHTML.includes("partial answer") &&
+      dropped.q("#cp-messages").innerHTML.includes("rejected the saved key") &&
+      dropped.q("#cp-messages").innerHTML.includes("Retry"));
+    rejectAsk(new Error("invalid_key"));
+    await tick(20);
+    check("Desk failed turn still offers Retry after cleanup",
+      dropped.q("#cp-messages").innerHTML.includes("partial answer") &&
+      dropped.q("#cp-send").classList.contains("cp-stop") === false);
+    dropped.q("#cp-messages").querySelector(".cp-interrupted button").click();
+    await tick(30);
+    check("Desk Retry re-sends and renders the recovered answer",
+      askCalls === 2 && dropped.q("#cp-messages").innerHTML.includes("retried answer"));
+  }
+  {
+    const gated = createFixture(false, (url) => {
+      if (url === "/api/method/erpnext_ai_copilot.api.start_conversation")
+        return jsonResp({ message: { conversation_id: "NM-00S12" } });
+      if (url === "/api/method/erpnext_ai_copilot.api.get_model_configuration")
+        return jsonResp({ message: {
+          allow_user_configs: false,
+          providers: { ollama: { key: "ollama", label: "Ollama (local)",
+            local: true, consent_required: false, key_required: false,
+            base_required: false, base_configured: true,
+            endpoint: "Inference default" } },
+          connections: [{ id: "NMC-00009", label: "Hidden", provider: "ollama",
+            has_key: false, cloud_consent: false, active_model: "qwen",
+            models: [{ model_id: "qwen", label: "", enabled: true,
+                       source: "synced" }] }],
+          active: { connection: "NMC-00009", label: "Hidden",
+                    provider: "ollama", model: "qwen" },
+        } });
+      if (url === "/api/method/erpnext_ai_copilot.api.ask")
+        return deskResponse("NM-00S12", "employee", "default answer");
+      throw new Error("Unexpected Desk request: " + url);
+    });
+    await tick(30);
+    check("Desk gate off hides saved models from the composer selector",
+      gated.q("#cp-model-select").innerHTML.includes("Server default") &&
+      !gated.q("#cp-model-select").innerHTML.includes("Hidden") &&
+      gated.q("#cp-model-select").value === "");
+    gated.q("#cp-settings-btn").click();
+    await tick(30);
+    check("Desk gate off explains the administrator disabled models",
+      gated.q("#cp-settings").innerHTML.includes("disabled by the administrator"));
   }
   {
     const buffered = createFixture(false, (url) => {

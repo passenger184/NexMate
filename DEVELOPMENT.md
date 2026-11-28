@@ -303,6 +303,13 @@ in its verification notes):
   Serving the raw assets from the mounted app directory is a **test
   workaround, not the product build**; the product path stays `bench build`
   (`R06`/`frappe-app-packaging`).
+- Desk includes the bundle through explicit `/assets/erpnext_ai_copilot/...`
+  hook URLs, because this monorepo keeps `public/` at the app root and
+  Frappe's bare-filename manifest lookup would emit a 404-ing
+  `/copilot.bundle.js`. When testing raw assets, copy both
+  `copilot.bundle.js` and `copilot.css` into the frontend container's
+  `/home/frappe/frappe-bench/assets/erpnext_ai_copilot/`, then clear the site
+  cache and the shared `assets_json` client-cache key.
 - The FastAPI inference service (WSL side) needs `PROJECT_ROOT` pointing at
   the index, `NEXMATE_FRAPPE_SITE` set to the site, the site_config
   `nexmate_service_key`, and the site configured with
@@ -322,6 +329,54 @@ in its verification notes):
   `http://172.30.224.1:11434`). When it is unreachable, streaming answers
   are blocked (recorded per change, never claimed) while the drawer,
   history and theme surface remain verifiable.
+
+### Provider settings (BYOK) on the test Bench
+
+Provider connections are a normal Frappe migration plus an administrator
+gate. Test-site steps (owner approval required; no production):
+
+```bash
+# 1. Back up, then migrate the new DocTypes, Settings fields and the
+#    legacy empty-table cleanup patch
+docker exec <backend> bash -lc 'cd /home/frappe/frappe-bench &&   bench --site frontend backup --with-files &&   bench --site frontend migrate'
+
+# 2. Enable and set the administrator endpoints (System Manager / test only)
+bench --site frontend execute frappe.db.set_single_value   --args '["NexMate Settings","allow_user_model_configs",1]'
+bench --site frontend execute frappe.db.set_single_value   --args '["NexMate Settings","litellm_proxy_base_url","http://localhost:4000"]'
+# Optional local/custom endpoints: lm_studio_base_url, custom_openai_base_url.
+# ollama_base_url may stay blank to use the inference OLLAMA_BASE_URL.
+```
+
+Then restart the backend and the FastAPI service so the new gateway and
+inference modules load. In the drawer, the gear opens **Provider settings**;
+add a connection, run **Test & Sync Models**, enable a model, then **Use**.
+The active model is sent by the gateway in the service-authenticated
+envelope; the browser never sends provider, base URL or key to inference.
+
+- **Matrix:** Ollama, LM Studio, LiteLLM Proxy, OpenAI, Anthropic, Gemini,
+  OpenRouter, DeepSeek, Groq and Custom OpenAI-compatible. Groq uses
+  `groq/<model>`; Custom OpenAI-compatible uses `openai/<model>` with the
+  administrator base URL.
+- The LiteLLM base URL is the address **reachable from the FastAPI host**
+  (`http://localhost:4000` if LiteLLM runs in the same WSL host; use the
+  Windows host address if it runs on Windows). It is an administrator
+  setting, not a per-user field.
+- Ollama uses the administrator endpoint or, when blank, the inference
+  `OLLAMA_BASE_URL`; it needs no key. LM Studio uses its administrator
+  endpoint and no key.
+- Hosted presets use fixed endpoints and the user's key.
+- Cloud consent is per connection. Inference checks the request grant for
+  prompt, history, company content and live results on every call. Clearing
+  the key, deleting the connection or disabling the gate revokes it.
+- Keys are write-only: enter a key to save/replace it; leave the field blank
+  on edit to keep the stored key. The list shows only "Key saved"/"No key".
+- Test & Sync sends no question or company content; it is
+  service-authenticated and the browser cannot call it. Discovery results
+  merge into the model list; a manual model ID is always available.
+- Common base URL spellings (trailing slash, with or without `/v1`) are
+  normalized per preset. A 404 during completion usually means the wrong
+  model ID or admin endpoint; the UI reports `Invalid key`, `Model not
+  found`, `Rate limited`, `Unreachable` or `Endpoint not configured`.
 
 ## Index generations and egress grants (operator runbook)
 

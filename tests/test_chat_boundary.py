@@ -406,6 +406,27 @@ class ChatBoundaryTest(unittest.TestCase):
             versions.assert_called_once_with()
         self.assertIn("Authorized ERPNext records", response.json()["answer"])
 
+    def test_provider_probes_are_service_authenticated_and_bounded(self) -> None:
+        payload = {"provider": "openai", "base_url": None,
+                   "api_key": "sk-synthetic", "cloud_consent": True}
+        with mock.patch.object(main, "check_provider",
+                               return_value={"ok": True, "code": "connected",
+                                             "detail": "", "models": []}) as check:
+            for path in ("/provider/test", "/provider/models"):
+                self.assertEqual(
+                    self.client.post(path, json=payload).status_code, 401)
+                self.assertEqual(
+                    self.client.post(path, json=payload, headers={
+                        "X-NexMate-Key": KEY}).status_code, 200)
+            self.assertEqual(check.call_count, 2)
+            self.assertFalse(check.call_args_list[0].kwargs["include_models"])
+            self.assertTrue(check.call_args_list[1].kwargs["include_models"])
+            invalid = dict(payload, provider="not-a-provider")
+            self.assertEqual(self.client.post(
+                "/provider/test", json=invalid,
+                headers={"X-NexMate-Key": KEY}).status_code, 422)
+            self.assertEqual(check.call_count, 2)
+
     def test_legacy_direct_tool_retained_behind_gate(self) -> None:
         with mock.patch.object(main.search_tool, "search_project", return_value={
                 "query": "synthetic", "regex_source": "synthetic", "literal_fallback": False,
@@ -421,7 +442,7 @@ class ChatBoundaryTest(unittest.TestCase):
         # The three legacy ERPNext read routes were REMOVED by
         # retire-chat-only-developer-capability-model and are absent from the
         # inventory. Every other previously existing route remains.
-        expected = {"/ask", "/orchestrate", "/health",
+        expected = {"/ask", "/orchestrate", "/provider/test", "/provider/models", "/health",
                     "/tools/read_file", "/tools/search", "/tools/explain",
                     "/tools/propose_edit", "/tools/apply_edit",
                     "/tools/erpnext_write/propose", "/tools/erpnext_write/apply",

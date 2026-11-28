@@ -94,6 +94,15 @@ class FrappeIsolationTest(unittest.TestCase):
         assigned = {n.targets[0].id for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)}
         for required in ("app_name", "app_title", "app_publisher", "app_description", "app_email", "app_license"):
             self.assertIn(required, assigned)
+        # Monorepo keeps public/ at the app root, so manifest lookup would emit
+        # a root-relative /copilot.bundle.js. The hooks must use explicit asset
+        # URLs that the frontend serves under /assets/<app>/.
+        self.assertIn(
+            'app_include_js = "/assets/erpnext_ai_copilot/copilot.bundle.js"',
+            hooks_text)
+        self.assertIn(
+            'app_include_css = "/assets/erpnext_ai_copilot/copilot.css"',
+            hooks_text)
         pyproject = (ROOT / "frappe_app" / "pyproject.toml")
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         self.assertEqual(data["project"]["name"], "erpnext_ai_copilot")

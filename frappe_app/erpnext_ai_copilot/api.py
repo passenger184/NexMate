@@ -8,7 +8,9 @@ from urllib.parse import urlsplit
 import frappe
 import requests
 
-from erpnext_ai_copilot import conversations, doctype_meta, erpnext_read, policy_limits
+from erpnext_ai_copilot import (
+    conversations, doctype_meta, erpnext_read, policy_limits, provider_config,
+)
 
 
 logger = logging.getLogger("nexmate.gateway")
@@ -23,6 +25,21 @@ MAX_INFERENCE_TIMEOUT_SECONDS = 900
 # client-side.
 ALLOWED_FORM_FIELDS = frozenset({"cmd", "question", "conversation_id"})
 CONVERSATION_FORM_FIELDS = frozenset({"cmd", "conversation_id"})
+MODEL_READ_FIELDS = frozenset({"cmd"})
+MODEL_SAVE_FIELDS = frozenset({
+    "cmd", "config_id", "label", "provider", "api_key", "cloud_consent",
+    "clear_key",
+})
+MODEL_MODEL_FIELDS = frozenset({
+    "cmd", "config_id", "model_id", "label", "enabled",
+})
+MODEL_ACTION_FIELDS = frozenset({"cmd", "config_id"})
+MODEL_DELETE_FIELDS = frozenset({"cmd", "config_id", "model_id"})
+MODEL_ACTIVE_FIELDS = frozenset({"cmd", "config_id", "model_id"})
+PROVIDER_ERROR_CODES = frozenset({
+    "invalid_key", "model_not_found", "rate_limited", "unreachable",
+    "bad_base_url", "provider_error",
+})
 RESPONSE_FIELDS = (
     "answer", "sources", "confidence", "route", "mode", "conversation_id", "version_info",
 )
@@ -63,7 +80,7 @@ def _valid_key(value: object) -> bool:
                    for size in (1, 2, 4, 8, 16, 32))
 
 
-def _inference_url() -> str | None:
+def _inference_base() -> str | None:
     base = frappe.conf.get("copilot_api_base")
     if not isinstance(base, str) or not base or base != base.strip():
         return None
@@ -77,7 +94,12 @@ def _inference_url() -> str | None:
         parsed.port
     except ValueError:
         return None
-    return base.rstrip("/") + "/orchestrate"
+    return base.rstrip("/")
+
+
+def _inference_url() -> str | None:
+    base = _inference_base()
+    return f"{base}/orchestrate" if base else None
 
 
 def _inference_timeout() -> float | None:
@@ -252,6 +274,78 @@ def _forward(url: str, key: str, envelope: dict, read_timeout: float) -> dict | 
         return "gateway_upstream_transport_error"
 
 
+def _model_context() -> tuple[str, str]:
+    """Authenticated user + site for model-settings methods.
+
+    These methods do not need the inference credential: a user must be able
+    to manage their records even while inference is down. The connection
+    test separately requires the gateway configuration.
+    """
+    user = _authenticated_user()
+    site = getattr(frappe.local, "site", None)
+    if not _valid_identity(user) or not _valid_identity(site):
+        frappe.throw("NexMate gateway configuration error.")
+    return user, site
+
+
+def _provider_request(path: str, payload: dict, key: str, base: str,
+                      read_timeout: float) -> dict:
+    """Relay one owner-checked provider probe/discovery to inference.
+
+    The request contains the saved provider key; neither the key nor the
+    provider response body is returned to the browser.
+    """
+    def failure(code: str) -> dict:
+        return {"ok": False, "code": code, "detail": "", "models": []}
+
+    try:
+        with requests.Session() as client:
+            client.trust_env = False
+            with client.post(
+                base + path,
+                json=payload,
+                headers={"X-NexMate-Key": key},
+                timeout=(CONNECT_TIMEOUT_SECONDS, read_timeout),
+                allow_redirects=False,
+                stream=True,
+            ) as response:
+                if response.status_code != 200:
+                    return failure("provider_error")
+                raw = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    raw.extend(chunk)
+                    if len(raw) > MAX_RESPONSE_BYTES:
+                        return failure("provider_error")
+                data = json.loads(raw)
+        if not isinstance(data, dict):
+            return failure("provider_error")
+        code = data.get("code")
+        if not isinstance(code, str) or code not in PROVIDER_ERROR_CODES:
+            code = "connected" if data.get("ok") is True else "provider_error"
+        detail = data.get("detail")
+        if not isinstance(detail, str) or len(detail) > 200:
+            detail = ""
+        models = []
+        if isinstance(data.get("models"), list):
+            for item in data["models"][:200]:
+                if isinstance(item, str) and 0 < len(item) <= 140:
+                    models.append(item)
+        return {
+            "ok": data.get("ok") is True,
+            "code": code,
+            "detail": detail,
+            "models": models,
+        }
+    except requests.Timeout:
+        return failure("unreachable")
+    except (requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError, ValueError,
+            UnicodeError, RecursionError):
+        return failure("provider_error")
+    except requests.RequestException:
+        return failure("unreachable")
+
+
 def _response_is_ndjson(response: object) -> bool:
     """True only when the peer actually answered with an NDJSON stream."""
     try:
@@ -353,6 +447,16 @@ def _consume_stream(response, user: str, conversation_id: str,
                         return ("retry", stats)
                     text_parts = [piece]
                     _publish("replace", piece)
+                elif kind == "provider_error":
+                    code = event.get("code")
+                    if code not in PROVIDER_ERROR_CODES:
+                        code = "provider_error"
+                    _publish_stream_event(user, {
+                        "conversation_id": conversation_id,
+                        "kind": "provider_error", "code": code,
+                    })
+                    logger.warning("gateway_stream_provider_error")
+                    return ("provider_error", code)
                 elif kind == "error":
                     logger.warning("gateway_stream_peer_error")
                     return ("retry", stats)
@@ -644,6 +748,112 @@ def reset_conversation(conversation_id: str) -> dict:
     return {"reset": True}
 
 
+def _provider_owned(factory, *args):
+    """Run a provider-config helper, mapping safe errors to a Frappe throw."""
+    error = None
+    try:
+        return factory(*args)
+    except provider_config.ProviderConfigError as exc:
+        error = str(exc)
+    frappe.throw(error)
+
+
+@frappe.whitelist()
+def get_model_configuration() -> dict:
+    """Owner-scoped provider connections and model catalog (no keys)."""
+    _refuse_extra_fields(MODEL_READ_FIELDS)
+    user, site = _model_context()
+    settings = provider_config.settings_summary()
+    return {
+        "allow_user_configs": settings["allow_user_configs"],
+        "providers": settings["providers"],
+        "connections": provider_config.list_connections(user, site),
+        "active": provider_config.get_active_summary(user, site),
+    }
+
+
+@frappe.whitelist()
+def save_provider_connection(label, provider, api_key=None,
+                             cloud_consent=0, config_id=None,
+                             clear_key=0) -> dict:
+    """Create/update an owner-bound provider connection; key is write-only."""
+    _refuse_extra_fields(MODEL_SAVE_FIELDS)
+    user, site = _model_context()
+    consent = cloud_consent in (1, "1", True, "true", "True", "on")
+    clear = clear_key in (1, "1", True, "true", "True", "on")
+    item = _provider_owned(
+        provider_config.save_connection, user, site, config_id, label,
+        provider, api_key, consent, clear)
+    return {"connection": item}
+
+
+@frappe.whitelist()
+def delete_provider_connection(config_id: str) -> dict:
+    _refuse_extra_fields(MODEL_ACTION_FIELDS)
+    user, site = _model_context()
+    return _provider_owned(provider_config.delete_connection, user, site, config_id)
+
+
+@frappe.whitelist()
+def save_provider_model(config_id: str, model_id: str, label=None,
+                        enabled=1) -> dict:
+    _refuse_extra_fields(MODEL_MODEL_FIELDS)
+    user, site = _model_context()
+    on = enabled in (1, "1", True, "true", "True", "on")
+    item = _provider_owned(
+        provider_config.save_model, user, site, config_id, model_id,
+        label, on)
+    return {"model": item}
+
+
+@frappe.whitelist()
+def delete_provider_model(config_id: str, model_id: str) -> dict:
+    _refuse_extra_fields(MODEL_DELETE_FIELDS)
+    user, site = _model_context()
+    return _provider_owned(
+        provider_config.delete_model, user, site, config_id, model_id)
+
+
+@frappe.whitelist()
+def set_active_model(config_id: str | None = None,
+                     model_id: str | None = None) -> dict:
+    _refuse_extra_fields(MODEL_ACTIVE_FIELDS)
+    user, site = _model_context()
+    return _provider_owned(
+        provider_config.set_active, user, site, config_id, model_id)
+
+
+def _probe_provider(config_id: str, path: str) -> dict:
+    _refuse_extra_fields(MODEL_ACTION_FIELDS)
+    user, site = _model_context()
+    _user, _site, key, _url, read_timeout = _gateway_context()
+    base = _inference_base()
+    if base is None:
+        frappe.throw("NexMate gateway configuration error.")
+    payload = _provider_owned(
+        provider_config.connection_payload, user, site, config_id)
+    result = _provider_request(path, payload, key, base, read_timeout)
+    if path == "/provider/models":
+        _provider_owned(provider_config.apply_models, user, site,
+                        config_id, result)
+    else:
+        _provider_owned(provider_config.set_test_status, user, site,
+                        config_id, result)
+    return result
+
+
+@frappe.whitelist()
+def test_provider_connection(config_id: str) -> dict:
+    """Owner-checked connection probe; no prompt/company content."""
+    return _probe_provider(config_id, "/provider/test")
+
+
+@frappe.whitelist()
+def sync_provider_models(config_id: str) -> dict:
+    """Owner-checked model discovery; updates the connection's model catalog."""
+    return _probe_provider(config_id, "/provider/models")
+
+
 @frappe.whitelist()
 def ask(question: str, conversation_id: str | None = None) -> dict:
     user, site, key, url, read_timeout = _gateway_context_for_ask()
@@ -665,6 +875,13 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
     }
     envelope["scope"] = _authz_scope(
         user, site, envelope["mode"], roles)
+    # BYOK: the active model configuration is server-derived; the browser
+    # never supplies it. The key stays in this server-to-server envelope and
+    # is never part of the response or telemetry.
+    if provider_config.allow_user_configs():
+        active_model = provider_config.active_payload(user, site)
+        if active_model is not None:
+            envelope["model_config"] = active_model
     if conversation_id is not None:
         name = _conversation_id_argument(conversation_id)
         prior = _owned(conversations.read_turns, name)
@@ -681,6 +898,7 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
         }
     result = None
     streamed_final = False
+    stream_interrupted = False
     # The round budget resolves per ask from administrator settings within
     # its immutable ceiling; the default preserves current behavior.
     max_rounds = policy_limits.effective_rounds()
@@ -696,18 +914,23 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
                 result = payload
             elif status == "read_request":
                 result = {"_read_request": payload}
+            elif status == "provider_error":
+                logger.warning(payload)
+                frappe.throw(payload)
             elif status == "error":
                 logger.warning(payload)
                 frappe.throw(payload)
             else:
                 # The stream failed (transport, truncation, bound or peer
-                # error). Re-request the turn over the buffered path; that
-                # response is authoritative and deltas already relayed are
-                # superseded by a reconcile event.
+                # error). Deltas already relayed stay visible: mark the turn
+                # interrupted, then persist the authoritative answer buffered
+                # without painting it over the partial view.
                 logger.warning("gateway_stream_retry_buffered")
                 if isinstance(payload, dict) and payload.get("deltas"):
+                    stream_interrupted = True
                     _publish_stream_event(
-                        user, {"conversation_id": name, "kind": "reconcile"})
+                        user, {"conversation_id": name,
+                               "kind": "interrupted"})
                 result = _forward(url, key, envelope, read_timeout)
                 if isinstance(result, str):
                     logger.warning(result)
@@ -747,7 +970,7 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
         frappe.throw("gateway_upstream_protocol_error")
     if conversation_id is not None:
         _owned(conversations.append_turn, name, "assistant", result["answer"])
-        if streamed_final:
+        if streamed_final and not stream_interrupted:
             # Terminal event only after the turn is durably persisted, so
             # the marker never precedes the transcript.
             _publish_stream_event(user, {"conversation_id": name, "kind": "done"})

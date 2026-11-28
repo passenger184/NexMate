@@ -120,23 +120,70 @@ Conversational replies and existing cited RAG SHALL remain chat behavior, withou
 - **THEN** it is refused with no tool endpoint proxy or execution path
 
 ### Requirement: Desk communicates only through Frappe
-Desk chat SHALL use the authenticated Frappe method and SHALL NEVER directly call inference, including on gateway failure, mode changes, slash commands, approval/rejection handlers, or transcript restore. Unavailable tools/cards SHALL be disabled/refused, including stale cards. Start-fresh SHALL invoke the owner-checked server-side reset of the current owned conversation and replace the local conversation reference; with no owned conversation it SHALL only clear locally. Transcript restore SHALL read only the owner's bounded transcript through Frappe. Standalone preview SHALL remain separate under the dual explicit development configuration; it SHALL receive no service credential, SHALL NOT enable Desk fallback, and SHALL be stateless.
+Desk chat SHALL use the authenticated Frappe method and SHALL NEVER directly
+call inference, including on gateway failure, mode changes, slash commands,
+approval/rejection handlers, transcript restore, conversation listing and
+incremental delivery. Unavailable tools/cards SHALL be disabled/refused,
+including stale cards. Starting a new chat SHALL create a new owned
+conversation through Frappe and SHALL NOT delete or reset the previous
+thread; server-side deletion of an owned thread SHALL happen only through
+the explicit owner-checked reset action invoked after UI confirmation,
+and new chat SHALL always ensure a new owned conversation through Frappe
+for subsequent sends — when no owned conversation exists it SHALL create
+one without issuing any reset request. Transcript restore and conversation listing SHALL read only
+the owner's bounded transcript(s) through Frappe. Incremental chat updates
+SHALL be delivered only through Frappe's realtime channel to the
+authenticated user's private room; the Desk client SHALL NOT subscribe to
+any other channel, SHALL treat realtime deltas as display-only until the
+final validated response arrives, and SHALL fall back to the final response
+alone when realtime delivery is unavailable. Standalone preview SHALL remain
+separate under the dual explicit development configuration; it SHALL receive
+no service credential, SHALL NOT enable Desk fallback, SHALL be stateless,
+and SHALL NOT receive realtime events.
 
 #### Scenario: Desk chat and failure
-- **WHEN** Desk sends chat or the Frappe gateway fails
-- **THEN** traffic targets Frappe only and errors never trigger a direct FastAPI fallback
+- **WHEN** Desk sends chat, requests conversation listing, or the Frappe
+  gateway fails
+- **THEN** traffic targets Frappe only and errors never trigger a direct
+  FastAPI fallback
 
 #### Scenario: Owned reset and stale approval card
-- **WHEN** a Desk user starts fresh on an owned conversation or invokes a stale approval/rejection/tool handler
-- **THEN** the reset deletes the owned thread server-side (or clears locally when none exists) and no direct inference request or approval occurs; only supported local UI behavior is reported otherwise
+- **WHEN** a Desk user explicitly confirms deletion of one of their owned
+  conversations or invokes a stale approval/rejection/tool handler
+- **THEN** the deletion goes to the Frappe-owned reset method only after
+  confirmation, a stale handler executes no approval, and no direct
+  inference request occurs
 
 #### Scenario: Reset and stale approval card
-- **WHEN** a Desk user starts fresh with no owned conversation, or invokes a stale approval/rejection/tool handler left over from before this change
-- **THEN** only supported local UI behavior occurs: local transcript handling with no server deletion claim, and no direct inference request or approval is executed
+- **WHEN** a Desk user invokes a stale approval/rejection/tool handler left
+  over from before this change
+- **THEN** only supported local UI behavior occurs: local transcript
+  handling with no server deletion claim, and no direct inference request or
+  approval is executed
 
 #### Scenario: Preview isolation
 - **WHEN** standalone preview is exercised under explicit development opt-in
-- **THEN** no key is delivered to its browser, no thread is persisted, and the Desk-only-Frappe rule remains unchanged
+- **THEN** no key is delivered to its browser, no thread is persisted, no
+  realtime event is delivered to it, and the Desk-only-Frappe rule remains
+  unchanged
+
+#### Scenario: New chat preserves prior threads
+- **WHEN** a Desk user starts a new chat while owning an existing
+  conversation
+- **THEN** Frappe creates or adopts a new owned conversation for the user,
+  the previous thread is neither deleted nor modified, and only the explicit
+  confirmed reset action can delete a thread
+
+#### Scenario: Conversation listing is owner-bounded
+- **WHEN** an authenticated user lists their conversations through Frappe
+- **THEN** the result contains only their own conversations on the current
+  site, bounded in count, with no other user's threads and no server secret
+
+#### Scenario: Realtime deltas stay inside Frappe
+- **WHEN** an answer is delivered incrementally to a Desk client
+- **THEN** the deltas travel through Frappe's realtime channel to the
+  requesting user's private room only, and the browser never opens a
+  connection to inference
 
 ### Requirement: Durable tool proposal and approval via Frappe
 Frappe SHALL expose authenticated, whitelisted methods to create, approve, reject, and query durable tool proposals for business writes and code edits, using standard Frappe authentication and session CSRF checks. Creation SHALL persist an immutable actor/site-bound proposal as defined in `durable-tool-execution` (exact payload/diff, target, reason, expiry, preconditions, correlation). Approval and rejection SHALL be explicit, durable, actor-bound, and require the same authentication; browser-supplied actor/site or direct inference proposal creation SHALL be refused. Execution SHALL only occur after Frappe authorization, permission recheck, and approval validity checks, and SHALL be performed through the separate confined executor for code. Direct browser-to-inference tool, proposal, or approval calls SHALL remain impossible.
@@ -173,3 +220,44 @@ After installation, retrieval `scope` (`site`, `tiers`, `roles`, `derived_by`) S
 #### Scenario: Scope still server-derived after fresh install
 - **WHEN** a fresh-installed site's `Administrator` with `System Manager` role calls `ask` via `Frappe` (`bench --site <site> execute` is not the gateway, but `POST /api/method/...` with session cookie is)
 - **THEN** the `scope` envelope contains `tiers` `["public","site","restricted"]` and `roles` including `System Manager`, not just `["public"]`
+
+### Requirement: Active provider model is server-derived
+Frappe SHALL expose authenticated, owner-checked methods to list provider
+connections and model catalogs, save a connection, save/remove a model,
+delete a connection, set or clear the active model, and test/sync a
+connection. The `ask()` method SHALL load the authenticated user's active
+connection and enabled model itself and SHALL include a bounded
+`model_config` in the upstream inference envelope only when the site
+administrator has enabled user model configurations and an active
+owner-bound model exists. The browser SHALL NOT supply provider, model,
+base URL or API key to inference, and the final response allowlist SHALL
+remain unchanged.
+
+The `model_config` SHALL carry only the provider, model, administrator or
+fixed base URL, the user key for that request and the cloud-consent flag.
+It SHALL be accepted by inference only with a complete valid
+service-authenticated gateway envelope; a no-envelope request carrying it
+SHALL be refused. The key SHALL never be returned to the browser or written
+to logs. Provider test/sync methods SHALL relay to the service-authenticated
+`/provider/test` and `/provider/models` routes; the browser SHALL NEVER
+call inference directly.
+
+#### Scenario: Active model added to the envelope
+- **WHEN** an authenticated Desk user with an active allowed model asks a question
+- **THEN** the gateway adds that provider/model configuration to the service-authenticated upstream envelope
+
+#### Scenario: No active model
+- **WHEN** the user has no active model or the administrator gate is off
+- **THEN** the gateway sends no model configuration and inference uses the server default
+
+#### Scenario: Browser cannot supply a configuration
+- **WHEN** a browser supplies provider, model, base URL, key or a configuration object
+- **THEN** the gateway refuses the unsupported field and makes no upstream call with it
+
+#### Scenario: Key is never returned
+- **WHEN** any list, save, delete, activate, test or sync response is inspected
+- **THEN** it contains no key value and no upstream provider response echo
+
+#### Scenario: Provider routes are service-authenticated
+- **WHEN** `/provider/test` or `/provider/models` is called without the service credential
+- **THEN** it is refused before any provider request, and the browser has no path to call it

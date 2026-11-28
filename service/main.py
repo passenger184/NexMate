@@ -41,11 +41,16 @@ logger.setLevel(logging.INFO)
 
 import config
 from rag import generator, retriever
+from rag.model_config import ModelConfig
+from rag.providers import ProviderError
 from service.auth import (
     ServiceAuthMiddleware,
     validate_conversation_block,
     validate_gateway_envelope,
+    validate_model_config_payload,
+    validate_provider_payload,
 )
+from service.provider_sync import check_provider
 from tools import edit as edit_tool
 from tools import erpnext as erpnext_tool
 from tools import erpnext_write as erpnext_write_tool
@@ -210,6 +215,11 @@ class OrchestrateRequest(BaseModel):
     # credential and no authorization-subject override. It is inbound-only and is
     # never echoed into the browser-facing response (api.RESPONSE_FIELDS).
     authorized_context: dict[str, Any] | None = None
+    # BYOK: server-derived by the Frappe gateway; never a browser field.
+    # `model_config` is a Pydantic reserved name, so the Python field is
+    # `generation_config` and the wire field keeps the gateway name.
+    generation_config: dict[str, Any] | None = Field(
+        default=None, alias="model_config")
 
     @field_validator("question")
     @classmethod
@@ -229,6 +239,14 @@ class OrchestrateSource(BaseModel):
     site: str | None = None
     visibility: str | None = None
     generation: str | None = None
+
+
+class ProviderCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: str
+    base_url: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    cloud_consent: bool = False
 
 
 class OrchestrateResponse(BaseModel):
@@ -287,6 +305,13 @@ async def _lifespan(app: FastAPI):
 
 
 app = FastAPI(title="NexMate — Your ERPNext AI Companion", lifespan=_lifespan)
+
+
+@app.exception_handler(ProviderError)
+async def _provider_error_handler(request: Request, exc: ProviderError):
+    """Bounded provider error for the gateway; never a provider body or key."""
+    return JSONResponse(status_code=502, content={"detail": exc.code})
+
 
 # Standalone UI preview: serves the same bundle a Frappe bench injects,
 # so the sidebar can be exercised without a bench (docs/UI_SPEC.md).
@@ -650,10 +675,20 @@ def _wants_stream(request: Request) -> bool:
     return "application/x-ndjson" in accept.lower()
 
 
+def _with_model_config(model_config: ModelConfig | None, fn):
+    """Run one pipeline call with the per-turn BYOK configuration."""
+    token = generator._MODEL_CONFIG.set(model_config)
+    try:
+        return fn()
+    finally:
+        generator._MODEL_CONFIG.reset(token)
+
+
 def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
                    is_attributed: bool, history: list[dict[str, str]],
                    conversation_id: str | None, search_question: str,
-                   condensed: str | None):
+                   condensed: str | None,
+                   model_config: ModelConfig | None = None):
     """Yield one streamed orchestrate turn as NDJSON event lines.
 
     The blocking pipeline runs in a worker thread so delta events reach the
@@ -668,6 +703,7 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
     def _worker() -> None:
         try:
             token = generator._STREAM_SINK.set(sink)
+            model_token = generator._MODEL_CONFIG.set(model_config)
             try:
                 result = orchestrator.handle_question(
                     search_question, conversation_id, history, mode=req.mode,
@@ -675,6 +711,13 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
                     authorized_context=req.authorized_context)
             finally:
                 generator._STREAM_SINK.reset(token)
+                generator._MODEL_CONFIG.reset(model_token)
+        except ProviderError as exc:
+            # Sanitized provider failure: the gateway keeps the partial view
+            # and offers retry instead of wiping it.
+            sink.events.put(("control", {"kind": "provider_error",
+                                        "code": exc.code}))
+            return
         except Exception:
             # Generation/routing failure: emit a control event with no
             # detail and no message text; the caller retries buffered.
@@ -743,6 +786,8 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             "retrieval_used": route == "rag",
             "tools_used": tools_used,
             "fallback": result.get("fallback"),
+            "model_provider": model_config.provider if model_config else None,
+            "model_name": model_config.model if model_config else None,
             "latency_ms": int((time.perf_counter() - t0) * 1000),
             "error_type": None,
         }))
@@ -768,12 +813,32 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
 def _streaming_turn(req: OrchestrateRequest, request_id: str, t0: float, *,
                     is_attributed: bool, history: list[dict[str, str]],
                     conversation_id: str | None, search_question: str,
-                    condensed: str | None) -> StreamingResponse:
+                    condensed: str | None,
+                    model_config: ModelConfig | None) -> StreamingResponse:
     return StreamingResponse(
         _stream_events(req, request_id, t0, is_attributed=is_attributed,
                        history=history, conversation_id=conversation_id,
-                       search_question=search_question, condensed=condensed),
+                       search_question=search_question, condensed=condensed,
+                       model_config=model_config),
         media_type=STREAM_MEDIA_TYPE)
+
+
+@app.post("/provider/test")
+def provider_test(req: ProviderCheckRequest) -> dict:
+    """Service-authenticated provider connection probe (no model IDs)."""
+    payload = validate_provider_payload(req.model_dump())
+    return check_provider(payload, include_models=False)
+
+
+@app.post("/provider/models")
+def provider_models(req: ProviderCheckRequest) -> dict:
+    """Service-authenticated provider model discovery.
+
+    Contacts only the provider models endpoint with the saved key; never sends
+    a question, history or company content.
+    """
+    payload = validate_provider_payload(req.model_dump())
+    return check_provider(payload, include_models=True)
 
 
 @app.post("/orchestrate", response_model=OrchestrateResponse)
@@ -788,7 +853,12 @@ def orchestrate(req: OrchestrateRequest, request: Request):
     # Retired with the `chat-only` scope. The value now means only "a
     # credentialed, Frappe-attributed request may reach orchestration" and
     # gates no operation; each operation has its own enforcement point.
-    is_attributed = validate_gateway_envelope(req.model_dump(), req.model_fields_set, request)
+    supplied = {
+        "model_config" if name == "generation_config" else name
+        for name in req.model_fields_set
+    }
+    is_attributed = validate_gateway_envelope(
+        req.model_dump(by_alias=True), supplied, request)
     import json as _json
     request_id = uuid.uuid4().hex[:12]
     t0 = time.perf_counter()
@@ -800,10 +870,14 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         history = validate_conversation_block(req.conversation, req.user)
         conversation_id = req.conversation["id"]
 
+    model_config = (ModelConfig.from_payload(req.generation_config)
+                    if req.generation_config else None)
     search_question = req.question
     condensed: str | None = None
     if orchestrator.should_condense_followup(history, req.question):
-        candidate = generator.condense_followup(history, req.question)
+        candidate = _with_model_config(
+            model_config,
+            lambda: generator.condense_followup(history, req.question))
         if candidate:
             condensed = candidate
             search_question = candidate
@@ -811,12 +885,15 @@ def orchestrate(req: OrchestrateRequest, request: Request):
     if _wants_stream(request):
         return _streaming_turn(req, request_id, t0, is_attributed=is_attributed,
                                history=history, conversation_id=conversation_id,
-                               search_question=search_question, condensed=condensed)
+                               search_question=search_question, condensed=condensed,
+                               model_config=model_config)
 
-    result = orchestrator.handle_question(
-        search_question, conversation_id, history, mode=req.mode,
-        gateway_attributed=is_attributed, scope=req.scope,
-        authorized_context=req.authorized_context)
+    result = _with_model_config(
+        model_config,
+        lambda: orchestrator.handle_question(
+            search_question, conversation_id, history, mode=req.mode,
+            gateway_attributed=is_attributed, scope=req.scope,
+            authorized_context=req.authorized_context))
 
     # Exchanges so far (prior pairs) plus this one; None when stateless.
     turn_count: int | None = None
@@ -880,6 +957,8 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         "retrieval_used": route == "rag",
         "tools_used": tools_used,
         "fallback": result.get("fallback"),
+        "model_provider": model_config.provider if model_config else None,
+        "model_name": model_config.model if model_config else None,
         "latency_ms": int((time.perf_counter() - t0) * 1000),
         "error_type": None,
     }))

@@ -90,6 +90,7 @@ def _build():
     # The real limits module: dependency-free offline and shared by both the
     # control plane and these contract tests.
     policy_limits = _load("nm_disp.policy_limits", APP / "policy_limits.py", _FRAPPE)
+    provider_config = _load("nm_disp.provider_config", APP / "provider_config.py", _FRAPPE)
     audit = _load("nm_disp.audit", APP / "audit.py", _FRAPPE,
                   {"frappe.model": model, "frappe.model.document": document})
     audit.record_audit = mock.Mock(return_value={"name": "NMAU-1"})
@@ -110,12 +111,14 @@ def _build():
         "erpnext_ai_copilot.erpnext_read": erpnext_read,
         "erpnext_ai_copilot.audit": audit,
         "erpnext_ai_copilot.policy_limits": policy_limits,
+        "erpnext_ai_copilot.provider_config": provider_config,
     }
     package.api = api_stub
     package.conversations = conversations
     package.erpnext_read = erpnext_read
     package.audit = audit
     package.policy_limits = policy_limits
+    package.provider_config = provider_config
 
     with mock.patch.dict(sys.modules, mapping):
         doctype_meta = _load("erpnext_ai_copilot.doctype_meta",
@@ -232,9 +235,10 @@ class EnvelopeValidatorTest(_Shared):
         with self.assertRaises(HTTPException):
             self.auth.validate_gateway_envelope(payload, set(payload), self.request)
 
-    def test_all_three_channels_are_named_constants(self):
+    def test_all_authorization_channels_are_named_constants(self):
         self.assertEqual(self.auth.AUTHORIZATION_BEARING_FIELDS,
-                         frozenset({"authorized_context", "scope", "conversation"}))
+                         frozenset({"authorized_context", "scope",
+                                    "conversation", "model_config"}))
 
     def test_partial_envelope_still_refuses(self):
         HTTPException = self.auth.HTTPException

@@ -683,3 +683,105 @@ No DocType schema change, no migration, no new dependency; `erpnext_read.py`,
 `audit.py` and `doctype_meta.py` unmodified; the pre-existing uncommitted
 `AGENTS.md`/`.agents/`/`skills-lock.json` worktree edits were excluded from
 this change.
+
+## [2026-11-28] BYOK provider connections, discovery and per-request cloud consent
+
+**Decision:** Desk users may save owner/site-bound
+`NexMate Provider Connection` records with child `NexMate Provider Model`
+rows and select one active model. One encrypted credential serves many
+models. The supported matrix is Ollama, LM Studio, LiteLLM Proxy, OpenAI,
+Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq and Custom
+OpenAI-compatible. Hosted presets use fixed endpoints; local/custom
+destinations remain administrator settings in `NexMate Settings`, never
+per-user fields. Groq uses LiteLLM's native `groq/<model>` route; Custom
+OpenAI-compatible uses `openai/<model>` with the administrator base URL.
+Keys live only in a Frappe Password field, are write-only to the browser, are
+decrypted only in the gateway request process, and are sent only in the
+service-authenticated gateway→inference envelope for that turn; they are
+never logged, echoed in a response or placed in prompts/telemetry. The
+gateway loads the active connection/model itself and adds a bounded
+`model_config` to the envelope; the browser still sends only `question` +
+`conversation_id`, and switches the active model only by an owner-checked
+Frappe method. LiteLLM Proxy, Custom OpenAI-compatible and every hosted
+preset require an explicit per-connection cloud-consent flag; inference
+checks a per-request egress grant for prompt, history, company content and
+live results before every provider call. Ollama and LM Studio need no cloud
+grant. The global deny-by-default egress table and the system default
+provider are unchanged. `NexMate Settings.allow_user_model_configs` defaults
+false and is System Manager only.
+
+**Why this shape:** the standard open-source chat pattern is one provider
+connection → many models → a check/sync step → a grouped selector. The
+previous uncommitted flat record duplicated a key per model and covered only
+three providers. Research on Open WebUI, LobeChat, LibreChat and Zola
+(2026-11-28) showed Zola already uses server-side encrypted per-user keys,
+while LobeChat/LibreChat favour client-side keys; NexMate keeps the
+server-side model and borrows the UX. A single `rag/providers.py` registry
+owns the LiteLLM routes, URL normalization, `/models` parsing, sanitized
+error codes and the one `completion()` transmission site. Provider test and
+model discovery are service-authenticated `/provider/test` and
+`/provider/models`; they send no question, history or company content. A
+manual model ID is the fallback when discovery is unsupported.
+
+**Consequences and limits.** Two new DocTypes, two new Settings endpoint
+fields and an idempotent patch removing the superseded empty flat table
+require a normal `bench --site frontend migrate` (test site only). Existing
+users continue on the server default until they activate a model. Clearing a
+key, deleting a connection, clearing the active model or disabling the admin
+gate revokes later use. The drawer gets provider cards, connection status,
+Test & Sync, a searchable model list, a grouped composer selector and
+partial+Retry for mid-stream provider/drop failures. The test Bench was
+migrated on 2026-11-28 after a DB+files backup; `allow_user_model_configs=1`
+and `litellm_proxy_base_url=http://localhost:4000` were set for the owner's
+test; no key was entered by the agent. Real provider answers remain the
+owner's key test. No production migration, production write, system
+cloud-provider consent or release approval is granted; M7 remains CLOSED and
+authoritative, U1–U10 unchanged. The OpenSpec change is
+`byok-model-configuration`; its `nexmate-chat-ui` MODIFIED delta requires
+`x-style-desk-chat-ui` to be archived first.
+
+**Provenance:** project owner instruction of 2026-11-28 to add model
+settings, let users bring local/hosted provider keys, and test with their own
+keys; followed by the approved upgrade instruction to adopt the
+connection/model, discovery, grouped-selector and partial+Retry design.
+Implemented in the `feat/nexmate-chat-ui` worktree, not
+committed/pushed/archived by the agent.
+
+## [2026-11-28] Capability indicator moves to the drawer header as a truthful dropdown
+
+**Decision:** The Desk capability indicator leaves the composer and becomes
+a header dropdown labeled with the server-derived capability. The initial
+value comes from Desk boot information (`boot.boot_session` injects
+`copilot_settings.capability` via the same authoritative
+`capability_for_user` derivation the gateway uses per request); responses
+reconcile from the existing `mode` field. Opening the dropdown shows an
+explainer grounded in the descriptive registry: Employee — documentation
+answers with citations plus authorized ERPNext record lookups; Developer —
+additionally DocType schema inspection subject to the site's metadata
+access policy; code/file tools and business writes stay unavailable in Desk
+chat for both. The explainer states how assignment works and that
+capability never widens ERPNext authorization. The composer carries no
+capability element.
+
+**Why not a client switch:** the capability model forbids it — capability
+derives from the session user's live Frappe roles per request, a
+browser-supplied mode/capability field is refused by the gateway, and there
+is no implicit elevation for Administrators. The live defect this change
+fixes was the indicator showing a stale client-stored "Developer" while the
+server derived `employee` (the test site had no Developer Role Rule rows).
+The boot-derived value removes the lie; the explainer replaces the false
+affordance; assignment is and stays an administrator's role configuration
+(`NexMate Developer Role Rule`), effective on the next request. The
+standalone preview keeps a real developer/employee switch inside the same
+dropdown (stateless fixture, never gateway-attributed).
+
+**Provenance:** OpenSpec change `desk-capability-header-dropdown`
+(proposal/design/spec deltas on `nexmate-chat-ui`, tasks); implemented,
+offline-verified (774 Python tests OK / 1 skipped incl. new boot tests and
+an updated policy-exposure source test; Node harness 114 checks green) and
+live-verified on the test Bench (boot derives developer for Administrator
+after the role rule was configured; header dropdown, explainer, composer
+cleanliness verified; screenshots). **Archive order: after
+`x-style-desk-chat-ui`** (this change MODIFIES two requirements that change
+ADDED). No production-readiness, write or cloud-consent implication; M7
+remains closed and authoritative.

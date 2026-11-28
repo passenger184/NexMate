@@ -15,8 +15,6 @@ import re
 from contextvars import ContextVar
 from typing import Any
 
-from litellm import completion
-
 # Incremental answer delivery (x-style-desk-chat-ui): when the service layer
 # wants the ANSWER generation streamed, it sets this ContextVar to an object
 # with ``on_delta(piece)`` and ``mark_replaced()`` for the duration of one
@@ -26,6 +24,9 @@ from litellm import completion
 # buffered. Deltas are display-only; the final validated response remains
 # the source of truth.
 _STREAM_SINK: ContextVar = ContextVar("nexmate_generation_sink", default=None)
+# BYOK: the active model configuration for one turn, set by the service layer
+# after the gateway envelope is validated. None means the server default.
+_MODEL_CONFIG: ContextVar = ContextVar("nexmate_model_config", default=None)
 
 # An inline citation marker like [1], [2][3]
 _CITATION_RE = re.compile(r"\[\d+\]")
@@ -208,60 +209,52 @@ def condense_followup(
     return rewritten
 
 
-def _model_string() -> str:
-    """litellm model string from env config.
-
-    `ollama/<model>` hits Ollama's legacy /api/generate; `ollama_chat/<model>`
-    hits /api/chat, which is what chat-style messages want. This mapping is
-    deliberately confined to this one call site (DECISIONS.md).
-    """
-    provider = os.environ["GENERATION_PROVIDER"]
-    model = os.environ["GENERATION_MODEL"]
-    if provider == "ollama":
-        return f"ollama_chat/{model}"
-    return f"{provider}/{model}"
-
-
 def _complete(messages: list[dict[str, str]],
               timeout: float = 120, num_retries: int = 1, *,
               purpose: str = "answer",
               data_classes: tuple = ("prompt",),
               _streamable: bool = False) -> str:
-    from rag import egress
-    provider = os.environ["GENERATION_PROVIDER"]
+    from rag import egress, providers
+    from rag.model_config import ModelConfig
+    model_cfg = _MODEL_CONFIG.get()
+    if model_cfg is not None:
+        provider = model_cfg.provider
+        adapter_config = model_cfg
+        grant = model_cfg.egress_grant()
+    else:
+        provider = os.environ["GENERATION_PROVIDER"]
+        adapter_config = ModelConfig(
+            provider=provider,
+            model=os.environ["GENERATION_MODEL"],
+            base_url=(os.environ.get("OLLAMA_BASE_URL") or None)
+            if provider == "ollama" else None,
+        )
+        grant = None
     payload = "\n".join(m.get("content", "") for m in messages
                         if isinstance(m, dict))
     for data_class in data_classes:
-        egress.check(data_class, provider, purpose, payload)
+        egress.check(data_class, provider, purpose, payload, grant=grant)
     sink = _STREAM_SINK.get() if _streamable else None
-    # ONE provider call site (the NoSwitchingGuard counts them): the same
-    # completion call serves buffered (stream=False) and streamed turns.
-    response = completion(
-        model=_model_string(),
-        messages=messages,
-        api_base=os.environ.get("OLLAMA_BASE_URL") or None,
-        temperature=0.2,
-        timeout=timeout,
-        num_retries=num_retries,
-        stream=sink is not None,
-    )
+    # The single LiteLLM transmission point lives in rag.providers; this
+    # function owns the prompt/egress/gates, the adapter owns the route.
     if sink is None:
-        answer = response.choices[0].message.content
+        answer = providers.complete_text(
+            adapter_config, messages, timeout=timeout,
+            num_retries=num_retries)
     else:
         pieces: list[str] = []
-        for chunk in response:
-            choices = getattr(chunk, "choices", None)
-            delta = None
-            if choices:
-                delta = getattr(choices[0], "delta", None)
-                delta = getattr(delta, "content", None) if delta else None
-            if delta:
-                pieces.append(delta)
-                sink.on_delta(delta)
+        for piece in providers.stream_chat_completion(
+                adapter_config, messages, timeout=timeout,
+                num_retries=num_retries):
+            pieces.append(piece)
+            sink.on_delta(piece)
         answer = "".join(pieces)
     if not answer or not answer.strip():
+        preset = providers.PROVIDER_PRESETS.get(adapter_config.provider)
+        model = (preset.model_string(adapter_config.model) if preset
+                 else f"{adapter_config.provider}/{adapter_config.model}")
         raise RuntimeError(f"Generation returned empty content "
-                           f"({_model_string()}); not fabricating an answer")
+                           f"({model}); not fabricating an answer")
     return answer.strip()
 
 

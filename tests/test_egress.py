@@ -104,8 +104,10 @@ class NoSwitchingGuardTest(unittest.TestCase):
             for i, line in enumerate(text.splitlines(), 1):
                 if re.search(r"(^|[^_.a-zA-Z])completion\s*\(", line):
                     hits.append(f"{path.name}:{i}")
-        self.assertEqual(hits, ["generator.py:239"],
+        self.assertEqual(len(hits), 1,
                          f"new direct provider call sites: {hits}")
+        self.assertTrue(hits[0].startswith("providers.py:"),
+                        f"unexpected transmission site: {hits}")
 
     def test_judge_construction_is_local_only(self) -> None:
         text = (Path(__file__).resolve().parents[1]
@@ -155,25 +157,26 @@ class GuardedCompleteTest(unittest.TestCase):
         self._grants = mock.patch.object(egress, "_grants", frozenset())
         self._grants.start()
         self.addCleanup(self._grants.stop)
-        from rag import generator
+        from rag import generator, providers
         self._completion = mock.patch.object(
-            generator, "completion", return_value=mock.Mock(
+            providers, "completion", return_value=mock.Mock(
                 choices=[mock.Mock(message=mock.Mock(content="  ok  "))]))
         self._completion.start()
         self.addCleanup(self._completion.stop)
         self.generator = generator
+        self.providers = providers
 
     def test_ungranted_call_refused_before_transport(self) -> None:
         with self.assertRaises(egress.EgressDenied):
             self.generator._complete([{"role": "user", "content": "hi"}])
-        self.generator.completion.assert_not_called()
+        self.providers.completion.assert_not_called()
 
     def test_granted_call_transmits_once(self) -> None:
         egress.set_grants({("prompt", "synthetic", "answer")})
         self.assertEqual(
             self.generator._complete([{"role": "user", "content": "hi"}]),
             "ok")
-        self.generator.completion.assert_called_once()
+        self.providers.completion.assert_called_once()
 
     def test_secret_payload_refused_even_when_granted(self) -> None:
         egress.set_grants({("prompt", "synthetic", "answer")})
@@ -182,14 +185,14 @@ class GuardedCompleteTest(unittest.TestCase):
             with self.assertRaises(egress.EgressDenied):
                 self.generator._complete(
                     [{"role": "user", "content": "leak s3cr3t-value-xyz"}])
-        self.generator.completion.assert_not_called()
+        self.providers.completion.assert_not_called()
 
     def test_purpose_is_enforced(self) -> None:
         egress.set_grants({("prompt", "synthetic", "answer")})
         with self.assertRaises(egress.EgressDenied):
             self.generator._complete([{"role": "user", "content": "hi"}],
                                      purpose="nlu")
-        self.generator.completion.assert_not_called()
+        self.providers.completion.assert_not_called()
 
 
 if __name__ == "__main__":

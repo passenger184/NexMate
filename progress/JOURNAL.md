@@ -1294,3 +1294,94 @@ not met, so nothing was pushed or archived; the exact remaining steps
 user, buffered-fallback check, U5/metadata/employee live matrix) are in the
 change's verification notes. No production-readiness, write or
 cloud-consent implication; M7 remains closed and authoritative.
+
+## 2026-11-28 — BYOK provider connection upgrade
+
+Implemented the approved upgrade to `byok-model-configuration` in the UI
+worktree. The flat `NexMate Model Config` record (one key per model, three
+providers) was replaced before commit by `NexMate Provider Connection` +
+child `NexMate Provider Model`: one encrypted credential, many models, one
+active model per user/site. Added the 10-provider matrix (Ollama, LM Studio,
+LiteLLM Proxy, OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq,
+Custom OpenAI-compatible), `rag/providers.py` as the single registry/adapter
+(routes, URL normalization, discovery parsers, sanitized errors, one
+`completion()` site), service-authenticated `/provider/test` and
+`/provider/models`, gateway test/sync relays, discovery merge with manual
+model fallback, provider cards/status, searchable model list, grouped
+composer selector and partial+Retry on mid-stream failure. Groq uses
+`groq/<model>`; Anthropic discovery sends `x-api-key` +
+`anthropic-version`; Gemini strips `models/`. An idempotent patch removes the
+superseded empty flat table. Offline: 789 Python tests OK (1 skipped), Node
+harness 123 PASS, `node --check` clean, strict OpenSpec valid (one
+archive-order info), `git diff --check` clean. Test Bench: DB+files backup,
+migration exit 0, new DocTypes/tables present, old empty flat table removed,
+assets and backend/inference redeployed (bundle/CSS/Desk HTTP 200,
+`/health` 200), and a live Ollama sync through the gateway returned the
+sanitized `unreachable`. The owner's real-key test is pending; no key was
+entered. No commit/push/archive; no production, M7 or system cloud-consent
+implication.
+
+## 2026-11-28 — live LiteLLM/DeepSeek BYOK test
+
+Owner-entered LiteLLM virtual key live-tested through Desk. Connection
+`NMC-00517` (`http://localhost:49015`) tested `connected`, synced 31 models
+and activated `deepseek-v4.1-flash`; LiteLLM `/model/info` maps that alias to
+`opencode_go/deepseek-v4.1-flash`. FastAPI telemetry for `NM-00512` records
+`model_provider=litellm_proxy`, `model_name=deepseek-v4.1-flash`,
+`error_type=null`; the Selling question used route `rag`, retrieval,
+confidence high, 16.3 s. The answer's Selling content matched
+`data/raw_docs/erpnext/selling.md`; the key is encrypted in `__Auth` and no
+key appeared in responses or logs. Local Ollama/LM Studio, other hosted
+presets, manual fallback, second-user isolation and a rendered-browser
+settings run remain unverified.
+
+## 2026-11-28 — Desk asset-resolution fix
+
+Desk loaded `/copilot.bundle.js` (404, HTML MIME) because the monorepo keeps
+`public/` at the app root, so Frappe's manifest lookup could not map the bare
+filename. Changed `app_include_js`/`app_include_css` to explicit
+`/assets/erpnext_ai_copilot/...` URLs, synchronized the frontend
+`assets.json`, cleared the site cache and shared `assets_json` key, and
+restarted the backend. Rendered Desk HTML now requests both `/assets/...`
+paths; JS/CSS return 200 with correct MIME types and the root path stays 404.
+A packaging test pins the hook values. No production change.
+
+## 2026-11-28 — desk-capability-header-dropdown implemented and live-verified (uncommitted)
+
+OpenSpec change `desk-capability-header-dropdown` (proposal, design D1–D5,
+spec deltas MODIFYING two `nexmate-chat-ui` requirements, tasks — all
+checked). Triggered by the owner's report that the Developer/Employee
+option "wasn't working": the live diagnosis found the indicator rendering a
+stale client-stored "Developer" while the server derived `employee` (the
+test site had no `NexMate Developer Role Rule` rows — no implicit
+elevation for Administrators is the specced behavior), and the owner wanted
+the capability surface at the top with a dropdown.
+
+Implemented: `boot.boot_session` injects the derived capability (same
+single `capability_for_user` derivation the gateway uses; payload pinned to
+`{api_base, capability}` — no policy fields, verified by updated tests
+incl. the policy-exposure source test now requiring the derivation while
+still banning `metadata_access_mode`/`NexMate Settings`/`doctype_meta` in
+boot.py). Bundle: the composer pill is gone; the header has a capability
+dropdown (boot-derived label, response reconciliation, explainer with the
+Employee/Developer difference and the assignment note, no Desk-side switch;
+Escape/outside-click/aria-expanded handled; right-aligned menu). Preview
+keeps its persona switch inside the same dropdown. Docs: README/UI_SPEC
+updated, ADR recorded.
+
+Offline: 774 Python tests OK (1 skipped — includes 2 new boot tests and
+the updated exposure test; the BYOK work's tests share the tree), Node
+harness exit 0 with 114 checks (boot-truth vs stale-store case pinned;
+stale-pill checks retired deliberately). Live on the test Bench: the
+`NexMate Developer Role Rule` (System Manager) was configured server-side
+after the Desk grid path proved unreliable for injected child rows;
+`bench clear-cache` cleared the bootinfo; boot then derived `developer`
+for Administrator, and the live header dropdown + explainer were verified
+with screenshots (menu right-aligned inside the drawer after a live fix).
+
+NOT committed: the owner chose to leave both this change and the in-flight
+`byok-model-configuration` implementation (which shares bundle/harness/CSS
+and several test files) uncommitted in the worktree. Archive order recorded
+in the change: `x-style-desk-chat-ui` must archive first. No
+production-readiness, write or cloud-consent implication; M7 remains closed
+and authoritative.

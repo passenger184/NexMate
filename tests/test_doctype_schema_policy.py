@@ -112,10 +112,14 @@ class MetadataTestBase(unittest.TestCase):
         self.policy_limits = _load(
             "erpnext_ai_copilot.policy_limits_probe", APP / "policy_limits.py",
             self.frappe)
+        self.provider_config = _load(
+            "erpnext_ai_copilot.model_config_probe", APP / "provider_config.py",
+            self.frappe)
 
         package = types.ModuleType("erpnext_ai_copilot")
         package.audit = self.audit
         package.policy_limits = self.policy_limits
+        package.provider_config = self.provider_config
         api = types.ModuleType("erpnext_ai_copilot.api")
         api.capability_for_user = mock.Mock(return_value="developer")
         package.api = api
@@ -127,6 +131,7 @@ class MetadataTestBase(unittest.TestCase):
             "erpnext_ai_copilot.audit": self.audit,
             "erpnext_ai_copilot.api": api,
             "erpnext_ai_copilot.policy_limits": self.policy_limits,
+            "erpnext_ai_copilot.provider_config": self.provider_config,
         })
         patcher.start()
         self.addCleanup(patcher.stop)

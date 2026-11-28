@@ -52,6 +52,113 @@ def _valid_turn(turn: object) -> bool:
             and 0 < len(turn["content"]) <= CONVERSATION_MAX_CHARS)
 
 
+# --- BYOK model configuration -------------------------------------------------
+from rag.providers import PROVIDER_PRESETS
+
+MODEL_CONFIG_KEYS = frozenset({
+    "provider", "model", "base_url", "api_key", "cloud_consent",
+})
+PROVIDER_CHECK_KEYS = frozenset({
+    "provider", "base_url", "api_key", "cloud_consent",
+})
+MODEL_MAX_MODEL = 140
+MODEL_MAX_BASE_URL = 500
+MODEL_MAX_KEY = 500
+
+
+def _valid_model_base_url(value: object) -> bool:
+    if value in (None, ""):
+        return True
+    if not isinstance(value, str) or len(value) > MODEL_MAX_BASE_URL:
+        return False
+    if value != value.strip() or any(char.isspace() or ord(char) < 32
+                                     for char in value):
+        return False
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        return False
+    try:
+        parsed.port
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_provider_connection(payload: dict) -> tuple:
+    """Shared shape/consent validation for a provider connection."""
+    provider = payload.get("provider")
+    preset = PROVIDER_PRESETS.get(provider) if isinstance(provider, str) else None
+    if preset is None:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    base_url = payload.get("base_url")
+    if base_url in (None, ""):
+        base_url = None
+    elif not _valid_model_base_url(base_url):
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if preset.base_setting:
+        if preset.base_required and not base_url:
+            raise HTTPException(status_code=422, detail="invalid_model_config")
+    elif base_url is not None:
+        # Cloud presets have fixed provider endpoints; never accept a base.
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    api_key = payload.get("api_key")
+    if api_key in (None, ""):
+        api_key = None
+    elif (not isinstance(api_key, str) or len(api_key) > MODEL_MAX_KEY
+          or any(unicodedata.category(ch).startswith("C") for ch in api_key)):
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    consent = payload.get("cloud_consent")
+    if not isinstance(consent, bool):
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if preset.key_required and not api_key:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if not preset.key_required and api_key is not None:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if preset.consent_required and not consent:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if not preset.consent_required and consent:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    return provider, base_url, api_key, consent
+
+
+def validate_model_config_payload(payload: object) -> dict:
+    """Validate the server-derived provider/model configuration for one turn."""
+    if not isinstance(payload, dict) or set(payload) != MODEL_CONFIG_KEYS:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    provider, base_url, api_key, consent = _validate_provider_connection(payload)
+    model = payload.get("model")
+    if (not isinstance(model, str) or not model or len(model) > MODEL_MAX_MODEL
+            or model != model.strip()
+            or any(unicodedata.category(ch).startswith("C") for ch in model)):
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    return {
+        "provider": provider,
+        "model": model,
+        "base_url": base_url,
+        "api_key": api_key,
+        "cloud_consent": consent,
+    }
+
+
+def validate_provider_payload(payload: object) -> dict:
+    """Validate a provider connection probe (no model ID)."""
+    if not isinstance(payload, dict) or set(payload) != PROVIDER_CHECK_KEYS:
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    provider, base_url, api_key, consent = _validate_provider_connection(payload)
+    return {
+        "provider": provider,
+        "base_url": base_url,
+        "api_key": api_key,
+        "cloud_consent": consent,
+    }
+
+
 def validate_conversation_block(conv: object, user: str) -> list[dict[str, str]]:
     """Consistency validation for a Frappe-supplied conversation block.
 
@@ -325,6 +432,8 @@ def validate_gateway_envelope(payload: dict, supplied: set[str],
         validate_authz_scope(payload["scope"], payload["user"], payload["site"])
     if "authorized_context" in supplied and payload.get("authorized_context") is not None:
         validate_authorized_context(payload["authorized_context"])
+    if "model_config" in supplied and payload.get("model_config") is not None:
+        validate_model_config_payload(payload["model_config"])
     return True
 
 
@@ -333,5 +442,5 @@ def validate_gateway_envelope(payload: dict, supplied: set[str],
 #: is independently a way to assert authorization that was never derived from
 #: a Frappe session (task 5.3-5.5, design D10).
 AUTHORIZATION_BEARING_FIELDS = frozenset({
-    "authorized_context", "scope", "conversation",
+    "authorized_context", "scope", "conversation", "model_config",
 })
