@@ -1241,3 +1241,56 @@ no browser used, no migration run, no commit made; the pre-existing
 uncommitted `AGENTS.md`/`.agents/`/`skills-lock.json` worktree edits were
 left untouched. No production-readiness, write or cloud-consent
 implication; M7 remains closed and authoritative.
+
+## 2026-11-28 — x-style-desk-chat-ui live verification on the test Bench (9.2 passed; 9.3/9.4 blocked)
+
+The owner started the `frappe_docker_copilot_test` stack (all 8 containers,
+db healthy) with `NEXMATE_APP_DIR=~/nexmate-chat-ui/frappe_app` mounted and
+authorized the run. Recon: `/api/method/ping` 200, inference `/health` 200
+on WSL :8000, `/socket.io` polling 200, gateway→inference 200 from inside
+the container, **Ollama unreachable** (`http://172.30.224.1:11434`,
+http=000) from WSL and inside the container.
+
+The live session exposed the launcher bug the owner reported: the first
+bundle placed a body-fallback launcher. The committed fix (`3c3ad8e`) waits
+for `header.desktop-navbar` with bounded retries, places the launcher
+inside the right-side cluster before the avatar/bell flex, and re-adds it
+via a MutationObserver after Desk re-renders. The runbook was recorded
+(DEVELOPMENT.md + verification notes): mounted app dir, node/yarn caveat
+for `bench build` (raw-asset serving is a test workaround, not the product
+build), inference env (`PROJECT_ROOT`, `NEXMATE_FRAPPE_SITE`, service key,
+`copilot_api_base=http://host.docker.internal:8000`), socket.io Host/Origin
+alignment on localhost:8081, and the `NexMate Developer Role Rule`
+requirement (no role rows → Administrator derives employee).
+
+The container served the demo's patched assets, so the committed bundle/CSS
+were `docker cp`-deployed into `assets/erpnext_ai_copilot/` and
+`sites/frontend/public/` (test workaround; the demo's container-only
+patches were overwritten and are not committed). After a cache-forcing
+reload, the live checks ran in a real browser as Administrator:
+
+- 9.2 PASSED with screenshots: launcher inside `header.desktop-navbar`,
+  next sibling `SPAN.avatar`, in-viewport, `elementFromPoint` resolves to
+  the button itself; drawer opens with input focus; five header actions;
+  dark↔light themes with zero Desk leakage (computed Desk surfaces
+  identical before/after) and persistence; Frappe dialog above the drawer
+  (z 2000 vs 1061, interactive); owner-only history with human-readable
+  dates and keyboard focusability; switching restores the transcript; a
+  live 12-turn thread restored exactly the 6-turn bounded window;
+  new-chat-preserves-history (7→8, all prior listed); confirmed delete with
+  decline blocking and delete-active ensuring a new owned thread.
+- 9.3: realtime socket CONNECTED and `nexmate_chat_delta` subscribed, but
+  streamed delivery is **blocked** by Ollama unreachability — recorded
+  blocked per owner instruction, not checked. No probe user was created
+  (owner required being asked first).
+- 9.4: blocked (generation-dependent); offline suites cover those paths.
+
+Offline re-run after the fix: 761 Python tests OK (1 skipped), Node harness
+exit 0 (103 checks), `node --check` clean, strict openspec valid,
+`git diff --check` clean. Commits this round: `3c3ad8e` (launcher fix +
+runbook) and this evidence commit. The close-phase gate (9.2–9.5 passed) is
+not met, so nothing was pushed or archived; the exact remaining steps
+(Ollama reachability, second-user negatives with an owner-approved probe
+user, buffered-fallback check, U5/metadata/employee live matrix) are in the
+change's verification notes. No production-readiness, write or
+cloud-consent implication; M7 remains closed and authoritative.

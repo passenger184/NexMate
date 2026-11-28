@@ -150,10 +150,101 @@ passed, until generation is reachable. The container-only `right:120px`
 CSS and nginx asset patches used for the demo are NOT part of the fix and
 are not committed; the launcher fix is the navbar-wait/placement code.
 
-## Live verification (gated — unchecked)
+## Live verification — task 9, test Bench `frontend` (2026-11-28)
 
-Tasks 9.1–9.5 require the owner to start the
-`frappe_docker_copilot_test-*` stack with the socketio/websocket services
-and approve running the updated app on the test site, plus a browser.
-Nothing here claims live behavior. No production-readiness, write or
-cloud-consent implication; M7 remains closed and authoritative.
+**Environment:** `frappe_docker_copilot_test` compose stack, site `frontend`
+at `http://localhost:8081`, Frappe 16.31.0 / ERPNext 16.33.0 / app 0.1.0
+(read live from `frappe.boot.versions`); the owner started the stack with
+`NEXMATE_APP_DIR=~/nexmate-chat-ui/frappe_app` mounted and approved running
+the updated app. Assets deployed into the container for the run via
+`docker cp` of the committed bundle/CSS (test workaround per the runbook;
+the demo's container-only CSS/nginx patches were overwritten for the run
+and are not committed). Browser: ZCode in-app browser, authenticated as
+`Administrator` (site default). Every check below was executed in the real
+Desk page against the committed `3c3ad8e` code.
+
+### Task 9.1 — PASSED
+Owner started the full compose stack (all 8 containers up, db healthy) and
+authorized the run.
+
+### Task 9.2 — PASSED (all items)
+- **Launcher visible/clickable, not covered (the fixed bug):** after
+  deploying the committed bundle, `#cp-entry` sits inside
+  `header.desktop-navbar` with `SPAN.avatar` as its next sibling (i.e.
+  before the avatar/bell flex), `getBoundingClientRect` 1184,7 34×34 fully
+  in viewport, and `document.elementFromPoint` at its center resolves to
+  the button's own SVG — no body fallback, no cover. Clicking it opens the
+  drawer with the input focused (screenshot captured).
+- **Five header actions:** history / expand / new chat / theme / close all
+  present and wired (ARIA names as specced).
+- **Both themes, no Desk leakage:** dark → light → dark via the moon/sun
+  toggle; `#cp-root[data-nx-theme]` flips, choice persists to
+  `localStorage["copilot.theme"]`, and the Desk's own computed surfaces
+  (`header.desktop-navbar`, `body` background) are byte-identical before
+  and after the toggle. Screenshots captured for both themes.
+- **Frappe dialogs above the drawer:** a live `frappe.ui.Dialog` renders at
+  z-index 2000 over the drawer's 1061, on top of the backdrop, interactive
+  (elementFromPoint resolves inside the dialog). Screenshot captured.
+- **History owner-only:** the list shows exactly the session user's
+  threads (Administrator's demo threads with real snippets — "What is a
+  DocType?" ×2, "hi" — plus seeded empties); dates render human-readable
+  ("06:30 PM" — the raw ISO `2026-11-28T18:30:08.079006` never appears);
+  every entry is focusable (`tabindex=0`, `role=button`, `aria-label`).
+- **Switching restores the transcript:** clicking the "hi" entry closes the
+  overlay and renders that thread's turns (user bubble + assistant reply).
+- **Bounded window live:** a fresh thread was driven to **12 stored turns**
+  (static smalltalk turns need no model); `get_conversation` returned
+  exactly the 6-turn tail and the UI rendered exactly 6 messages.
+- **New chat preserves the prior thread:** new chat clears the view and
+  creates a new owned conversation; the server-side listing went 7 → 8 with
+  every previous thread still present (no reset call).
+- **Confirmed delete:** confirm-accepted delete removed exactly one thread
+  (rendered list and server listing agree, 8 → 7) with the owner's demo
+  threads intact; **confirm-declined delete removed nothing** and the
+  active thread survived; **deleting the active thread** ensured a fresh
+  owned conversation (count back to 8, active id changed to the ensured
+  thread — the next send is never stateless).
+
+### Task 9.3 — BLOCKED (socket verified; streaming delivery not claimable)
+- **Realtime socket: CONNECTED.** `frappe.realtime.socket.connected ===
+  true` on `localhost:8081` and the `nexmate_chat_delta` subscription is
+  registered from the drawer.
+- **Streaming delivery: BLOCKED.** Ollama is unreachable at its configured
+  `OLLAMA_BASE_URL` (`http://172.30.224.1:11434`, http=000 timeout) from
+  WSL **and** from inside the Bench container, so no generation route can
+  produce a streamed answer to deliver. Static smalltalk replies (no model)
+  were exercised live as part of the bounded-window test. Per the owner's
+  instruction this task stays **unchecked/blocked, not passed**.
+- **Second-user negative:** not performed — the owner required being asked
+  before creating a probe user, and none was created.
+
+### Task 9.4 — BLOCKED (generation-dependent)
+U5 business reads, Developer-capability metadata and employee denial flow
+through routed chat turns whose NLU/answer legs need the model; with
+generation unreachable they cannot be meaningfully verified live. The
+offline suites cover them (657+ tests green on this code); live proof
+awaits a reachable generation backend. Stale-card refusal is client-side
+and offline-verified; no live claim is made. **Unchecked/blocked.**
+
+### Task 9.5 — PASSED (evidence recorded; unchecked items stay unchecked)
+Dated evidence recorded here and in `progress/CURRENT.md`,
+`progress/JOURNAL.md`, `progress/BLOCKERS.md`; tasks 9.3/9.4 remain
+explicitly unchecked with their blockers named.
+
+### Remaining steps to close 9.3/9.4 (owner actions)
+1. Make Ollama reachable from WSL: run it with `OLLAMA_HOST=0.0.0.0` (and
+   `OLLAMA_ORIGINS=*` if needed) on Windows, restart it, confirm
+   `curl http://172.30.224.1:11434/api/tags` works from WSL.
+2. Reload the Desk, send a substantive question → deltas stream to the
+   asking user; verify stop/reload semantics.
+3. With the websocket container stopped: same question completes via
+   buffered delivery.
+4. On the owner's go-ahead, create a second test user (e.g. via
+   `/app/user`), open a second browser profile as that user, and verify
+   they receive none of the first user's events (and vice versa).
+5. Then re-run: U5 business read, Developer-capability metadata (needs the
+   `NexMate Developer Role Rule` from the runbook), employee denial,
+   stale-card refusal.
+
+No production-readiness, write or cloud-consent implication; M7 remains
+closed and authoritative.

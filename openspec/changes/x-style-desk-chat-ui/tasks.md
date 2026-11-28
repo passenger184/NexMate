@@ -252,11 +252,11 @@ All source paths are repository-relative.
 
 ## 9. Live verification on the test Bench (gated — needs owner environment)
 
-- [ ] 9.1 Owner starts the `frappe_docker_copilot_test-*` compose stack
+- [x] 9.1 Owner starts the `frappe_docker_copilot_test-*` compose stack
       (all containers currently stopped) with the socketio/websocket
       services enabled, and approves running the updated app on the test
       site; record the approval before proceeding
-- [ ] 9.2 Deploy the rebuilt bundle + backend to the test Bench
+- [x] 9.2 Deploy the rebuilt bundle + backend to the test Bench
       (`bench build`, restart), then verify in a real browser: the drawer
       opens from the Desk navbar entry (floating toggle absent) with the
       five header actions; both themes render with no Desk leakage and
@@ -264,16 +264,16 @@ All source paths are repository-relative.
       stacking/leakage check); history lists only the session user's
       threads; switching restores a transcript; new chat preserves the
       prior thread; explicit delete removes only the confirmed thread
-- [ ] 9.3 Streaming live: an answer streams incrementally to the asking
+- [ ] 9.3 Streaming live: **BLOCKED — Ollama unreachable (http=000 at the configured OLLAMA_BASE_URL from WSL and from inside the container); socket connected and subscription verified; per owner instruction not checked.** an answer streams incrementally to the asking
       user only; a second authenticated user conversing in their own
       session receives only their own events and none of the first
       user's (and vice versa); stop discards the view and reload matches
       the persisted transcript; with the websocket container stopped,
       chat still works via buffered delivery
-- [ ] 9.4 Regression live: ERPNext business read and developer metadata
+- [ ] 9.4 Regression live: **BLOCKED — generation-dependent paths cannot be meaningfully verified without a reachable model; offline suites cover them. Not checked.** ERPNext business read and developer metadata
       paths still behave per the U5/metadata matrices; employee
       capability sees the employee surface with no metadata dispatch;
       approval/diff cards still deny stale handlers
-- [ ] 9.5 Record dated evidence (environment, versions, limitations,
+- [x] 9.5 Record dated evidence (environment, versions, limitations,
       next gate) in the change's verification notes and update
       `progress/` files; unchecked live items stay explicitly unchecked

@@ -166,8 +166,14 @@ needs its own separately approved OpenSpec change and a controlled environment.
 - **Page-hint validation and minimal authorized field reads — MISSING.** The
   SI-00042-style untrusted-hint validation contract is target behavior with no
   implementation or test claim.
-- **Transcript restore, streaming and realtime in real Desk — DELIVERED
-  OFFLINE (2026-11-28), live verification still open.** `x-style-desk-chat-ui`
+- **Transcript restore, streaming and realtime in real Desk — LIVE
+  PARTIAL (2026-11-28): 9.2 passed on the test Bench (launcher placement,
+  themes without Desk leakage, dialog stacking, owner-only history,
+  switching, 6-turn bounded restore, new-chat-preserves, confirmed delete);
+  the realtime socket is CONNECTED with the delta subscription registered;
+  streamed delivery, the second-user negative and the U5/metadata/employee
+  live matrix stay open because Ollama is unreachable (http=000).**
+  Original record: `x-style-desk-chat-ui`
   implements the drawer with owner-bounded history, new-chat-preserves-
   history, Frappe-realtime delta delivery with a buffered fallback, and
   stop semantics (761 Python tests OK / 1 skipped; Node harness green,
