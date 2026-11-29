@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "default_agent": "lead",
   "instructions": [
     "PROJECT.md",
     "ARCHITECTURE.md",
@@ -15,23 +16,106 @@
     "docs/UI_VISUAL_SPEC.md",
     "progress/CURRENT.md"
   ],
-  "permission": {
-    "edit": "allow",
-    "bash": {
-      "*": "allow",
-      "rm -rf *": "ask",
-      "git push*": "ask",
-      "curl * | *": "ask",
-      "ollama pull*": "ask"
+  "permissions": [
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/home/passenger/nexmate-chat-ui/*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/home/passenger/nexmate-write-capability/*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/home/passenger/ERPNext-AI/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "cat *.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "cat */.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "printenv*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "docker *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "ollama pull*",
+      "effect": "ask"
+    },
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "allow"
     }
-  },
-  "agent": {
-    "build": {
-      "permission": {
-        "task": {
-          "*": "allow"
-        }
-      }
-    }
-  }
+  ]
 }

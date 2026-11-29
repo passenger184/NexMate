@@ -1467,3 +1467,18 @@ frontend assets dir `sites/assets/erpnext_ai_copilot/` (the URL
 `app_include_css` serves) + `sites/frontend/public/copilot.css` + backend
 monorepo path; caches cleared; HTTP 200 with new markers; browser assets
 force-refreshed. Committed after the owner's confirmation.
+
+
+## 2026-11-29 — phase-gated lead/judge agent workflow
+Judge model configured as `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash, OpenCode Go).
+
+
+Added OpenCode project configuration for a `lead` primary orchestrator and an independent `judge` subagent. The lead must invoke the judge after each approved phase and cannot advance on FAIL. Added `/phase` and `/judge` commands, updated `/next` and `/review`, migrated `opencode.json` to V2 permissions, and narrowed `.gitignore` so the new agent/command definitions are project-visible. Verified `opencode debug config` selects `lead` and `opencode debug agents` discovers `lead: primary` and `judge: subagent`. No packages, source, assets, containers, or commits were changed; Vue migration Phase 0 remains pending owner approval.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 0 judge PASS
+
+Independent judge session `ses_ddb6bf732ffeSr0eFOHxIfHMAw` returned PASS for Phase 0 after task 4.2 was corrected to distinguish the retired `frappe_docker-assets-init` Node 24.12 toolchain from the matching `frappe/erpnext:v16.33.0` Node 24.19 builder. Verified: 138/138 parity exact, strict OpenSpec valid (2/0 changes, 18/0 specs), all pre-existing scenarios preserved, documentation-only scope, and clean whitespace. Advisories: complete task 0.11 (separate workflow commit) and task 0.12 (owner approval for the shared-assets/`--hard-link` topology and Vue dependencies) before Phase 1. No Phase 1 work started; no commit, push, archive, package install, asset move, or container change.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 0 judge PASS and Phase 1 start
+
+Independent DeepSeek V4.1 Flash (OpenCode Go) judge re-reviewed Phase 0 and returned PASS. Evidence: Node harness 138 PASS / 0 FAIL; parity map 138/138 exact with no missing/extra/duplicate rows; `node --check` clean; strict OpenSpec valid; `openspec validate --changes` 2/0; `openspec validate --specs` 18/0; whitespace clean. The judge confirmed spec scenario preservation and documentation-only scope. Its P2 approval-provenance finding was corrected with a canonical `DECISIONS.md` ADR for the shared assets volume/`--hard-link` topology; design/tasks/progress were reconciled. Its P3 build-obligation finding was addressed by naming the app-root `package.json` build command and the `rollupOptions.output.assetFileNames` CSS-hash source of truth. The judge's P3 permission-clarity finding was scoped in progress notes rather than expanding migration scope. After PASS, the owner approved starting Phase 1. No Phase 1 code, dependency, asset, or container change has been made yet.

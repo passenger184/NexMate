@@ -1,12 +1,6 @@
 ---
-description: Run architecture, code, and security review on recent work
-agent: build
+description: Run the independent phase judge against the current work.
+agent: lead
 ---
-Recent changes:
-!`git log --oneline -15`
-!`git diff HEAD~5 --stat 2>/dev/null || echo "fewer than 5 commits"`
 
-Invoke the @architect, @reviewer, and @security subagents against the
-current state of the code relevant to these recent changes. Consolidate
-their findings into one report, ordered by severity (blocking issues
-first). Do not fix anything yet — just report.
+Invoke the `judge` subagent on the current phase. Provide the base ref/commit, current diff, changed-file list, verification commands/results, and known limitations. Consolidate the judge's report without editing it. Do not fix work or advance phases during this command.

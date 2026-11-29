@@ -10,5 +10,11 @@ __pycache__/
 .venv/
 .venv-eval/
 
-# opencode local state
-.opencode/
+# OpenCode local state, except project agent/command definitions.
+.opencode/*
+!.opencode/agents/
+!.opencode/agents/lead.md
+!.opencode/agents/judge.md
+!.opencode/commands/
+!.opencode/commands/phase.md
+!.opencode/commands/judge.md
