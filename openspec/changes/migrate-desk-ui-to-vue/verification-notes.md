@@ -758,3 +758,141 @@ real browser (jsdom has no native `inert`), realtime delivery and the
 second-user negative (5.7/5.8 remain blocked). The deployed Bench artifact is
 now stale: it still serves `FCFE4q5r.js`, while this tree builds
 `CIcfosO3.js`; redeployment is required before any live check.
+
+## 5.7 / 5.8 live verification (2026-11-29, test Bench)
+
+Environment: `frappe_docker_copilot_test`, site `frontend`, Frappe 16.31.0 /
+ERPNext 16.33.0, desk at `http://localhost:8081`, deployed bundle
+`copilot.bundle.CIcfosO3.js`. Inference reachable on the host at `:8000`;
+LiteLLM provider answered RAG questions during the run.
+
+### 5.7 — Socket.IO root cause, hardening and verification
+
+Root cause: `realtime/middlewares/authenticate.js:21-24` rejects a namespace
+when the `Host` and `Origin` **hostnames** differ (`get_hostname`, `:107-113`,
+strips scheme and port). The frontend nginx block forwarded the real `Host`
+while rewriting `Origin` to `http://frontend`, so every browser handshake
+failed with `Invalid origin`.
+
+Native support: none. `realtime/utils.js:4-15` (`get_url`) builds the internal
+`frappe.realtime.get_user_info` callback from the request `Origin` verbatim;
+`developer_mode` only rewrites the port and keeps the host.
+`node_utils.js:17-57` reads only `socketio_port`, `socketio_uds` and Redis
+settings — there is no trusted-origin or callback-URL key. The
+`allowed_origins` value in `common_site_config.json` is **dead configuration**
+and had no effect. Preserving the browser `Origin` end-to-end would require a
+Frappe core change, which was not made.
+
+Superseded workaround: `Host frontend` +
+`Origin …/frontend:8080` made the handshake pass by rewriting `Origin` before
+any check, so no origin policy was enforced. It has been replaced.
+
+Applied (container-local, frontend only; stock backup at
+`/tmp/frappe.conf.bak`):
+
+```nginx
+map $http_origin $nexmate_effective_origin {
+	default $http_origin;
+	""      $scheme://$http_host;      # same-origin GETs omit Origin
+}
+map $nexmate_effective_origin $nexmate_origin_ok {
+	default                 0;
+	"http://localhost:8081" 1;         # exact match only, no wildcard
+}
+
+location /socket.io {
+	if ($nexmate_origin_ok = 0) { return 403; }
+
+	proxy_http_version 1.1;
+	proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+	proxy_set_header X-Forwarded-Proto $scheme;
+	proxy_set_header X-Forwarded-Host "";
+	proxy_set_header Upgrade $http_upgrade;
+	proxy_set_header Connection "upgrade";
+	proxy_set_header X-Frappe-Site-Name frontend;
+	proxy_set_header Origin "http://frontend:8080";   # internal callback only
+	proxy_set_header Host frontend;
+
+	proxy_pass http://socketio-server;
+}
+```
+
+The browser `Origin` is authoritative for accept/reject. Only after it passes
+is it replaced by the internal, container-reachable origin that `get_url()`
+needs. `X-Forwarded-Host` is cleared and `X-Forwarded-Proto` comes from
+`$scheme`, so client-supplied forwarding headers cannot influence the
+decision or the upstream request.
+
+| # | Security check | Result |
+|---|---|---|
+| 1 | Desk `Origin: http://localhost:8081` handshake; Chromium `socket.connected` | **PASS** — 200; connected |
+| 2 | Untrusted origin with a valid session cookie: `https://evil.example`, `http://localhost:8081.evil.example`, `http://localhost:8080` | **PASS** — 403 each; also 403 with User A's valid cookie |
+| 3 | Missing/spoofed origin and forwarded headers: no `Origin` + same `Host`; no `Origin` + evil `Host`; `X-Forwarded-Proto: https` / `X-Forwarded-Host: evil` | **PASS** — 200 / 403 / 200 with the decision unaffected |
+| 4 | Authenticated namespace access (`40/frontend,`) as Administrator and as User A | **PASS** — `40/frontend,{"sid":…}` |
+| 5 | Live streaming | **PASS** — 172 deltas, rendered text 227 → 2863 |
+| 6 | Reconnection | **PASS** — `disconnect()` false → `connect()` true |
+| 7 | Cross-user realtime isolation | **PASS** — A's published event not received by the Administrator socket; Administrator's own event received |
+
+Limit: the mid-stream `interrupted` path was not reproduced live — the
+`bench execute` publish needed ~12 s to start, so it could not be timed inside
+a stream window. That path is covered by `streaming.spec.ts` (dropped stream
+keeps partial; stale provider/error renders the final; replace clears
+interruption state).
+
+### 5.8 — Cross-user isolation
+
+Users created on the test site only, synthetic, no passwords recorded:
+
+| User | user_type | explicit roles |
+|---|---|---|
+| `nexmate_test_a@example.invalid` | System User | none |
+| `nexmate_test_b@example.invalid` | System User | none |
+
+Both logged in successfully; neither has Administrator or System Manager.
+
+| Check | Result |
+|---|---|
+| A `list_conversations` | 200; own thread present, B's absent (1 row) |
+| B `list_conversations` | 200; own thread present, A's absent (1 row) |
+| A `get_conversation`(B) | 417 `Conversation is not owned by this user on this site.` |
+| A `reset_conversation`(B) | 417, same non-disclosing error |
+| B `get_conversation`(A) / reset | 417 |
+| A `/api/resource/NexMate Conversation/<B>` | 403 PermissionError |
+| A own transcript | 200, own marker present, B's marker absent |
+| Realtime A-only event | A socket received it; Administrator socket received nothing |
+| Realtime Administrator event | Administrator browser received it; A socket received nothing |
+| Logout then reuse cookie | identity 403, `get_conversation` 403 |
+
+No private data was exposed in any direction.
+
+### Regressions after the fix
+
+| Command | Result |
+|---|---|
+| `corepack yarn test` | 15 files / **176 tests** passed |
+| `corepack yarn typecheck` | exit 0 |
+| `corepack yarn build` | exit 0, `CIcfosO3.js` / `DbGZZ_yh.css` (unchanged) |
+| legacy harness | **138 PASS / 0 FAIL** |
+| focused Python (`frappe_isolation`, `frappe_gateway`, `chat_boundary`) | **208 OK** |
+| full Python discovery | **789 OK (1 skipped)** |
+| strict OpenSpec | valid; changes 2/0; specs 18/0; `git diff --check` clean |
+
+### Remaining risks
+
+- The hardened nginx policy lives only inside the running `frontend`
+  container. Recreating that container restores the baked config and
+  re-breaks realtime. Persisting it needs an image rebuild or a
+  Compose-mounted `frappe.conf`, both outside this change and handled
+  separately.
+- The browser origin is authoritative for accept/reject, but it is replaced by
+  the internal `frontend:8080` origin before proxying because `get_url()`
+  derives the callback URL from `Origin`. A caller that can reach nginx
+  directly and forge both `Host` and `Origin` can satisfy the allowlist, but
+  it must also present a valid session cookie, and a browser cannot forge
+  `Origin`. Truly end-to-end origin preservation needs a Frappe core change.
+- The allowlist contains one exact origin (`http://localhost:8081`).
+  `http://127.0.0.1:8081` is rejected by design; add a second exact entry if
+  that access path is needed.
+- `allowed_origins` in `common_site_config.json` is dead configuration and
+  should be removed in a later change to avoid misleading operators.
+- The mid-stream interruption path is unit-verified only, as noted above.

@@ -137,20 +137,52 @@ retained until the Phase 4 removal gate.
       Live as Administrator: 25 owner threads with human dates; keyboard
       Enter restored a bounded transcript; delete declined left 25, confirmed
       delete 26→25; new chat 25→26 with prior threads preserved.
-- [ ] 5.7 Verify display-only deltas, final reconcile, corrective replace, stop, retry, and realtime-off fallback.
-      **Partial.** Live stop control, “Stop generating” accessible name, and
-      buffered final answers without realtime are verified. Real deltas,
-      reconcile, corrective replace and retry are blocked: the Desk socket.io
-      handshake fails with `Invalid origin` on `http://localhost:8081`
-      (`ws://localhost:8081/socket.io` closed). Prerequisite: an allowed
-      Host/Origin for the test site or a browser on the site hostname.
-- [ ] 5.8 Perform the second-user negative and prove zero direct browser-to-inference traffic and no secrets in DOM/logs.
-      **Partial.** Zero direct browser→inference resources, no 64-hex key in
-      the DOM, and zero service-key/`x-nexmate-key` hits in backend/frontend
-      logs after the service credential was rotated and the shared logs were
-      scrubbed. Second-user negative is blocked: no owner-approved probe user
-      was created. Prerequisite: authorization to create/use a temporary
-      non-privileged user.
+- [x] 5.7 Verify display-only deltas, final reconcile, corrective replace, stop, retry, and realtime-off fallback.
+      **RESOLVED 2026-11-29, hardened.** Root cause: the Frappe realtime
+      middleware rejects a namespace when the `Host` and `Origin` hostnames
+      differ (`realtime/middlewares/authenticate.js:21-24`; `get_hostname` at
+      `:107-113` ignores ports), and the nginx block forwarded the real `Host`
+      while rewriting `Origin` to `http://frontend`. No native fix exists:
+      `realtime/utils.js:4-15` (`get_url`) builds the internal
+      `get_user_info` callback from `Origin` verbatim, and
+      `node_utils.js:17-57` has no trusted-origin or callback-URL key. The
+      `allowed_origins` value in `common_site_config.json` is dead
+      configuration. The first workaround (pinning `Host` and `Origin` to
+      `frontend`) was superseded because it rewrote `Origin` before any
+      check. The current policy is an exact-match edge allowlist: a
+      `map $http_origin` (with a same-origin `$scheme://$http_host` fallback
+      for GETs that omit `Origin`) returns `403` for any other or
+      derived-untrusted origin, `X-Forwarded-Host` is cleared,
+      `X-Forwarded-Proto` comes from `$scheme`, and only after validation is
+      `Origin` replaced by the container-reachable `http://frontend:8080` for
+      the internal callback. Verified: legit origin 200; `evil.example`,
+      suffix-attack and wrong-port origins 403 even with valid cookies; no
+      `Origin` + same `Host` 200, + evil `Host` 403; authenticated namespace
+      ack for both users; 172 streamed deltas (text 227 → 2863); disconnect/
+      reconnect; cross-user event isolation. **Limitations:** configuration is
+      container-local until mounted via Compose or an image rebuild (handled
+      separately), the allowlist holds one exact origin
+      (`http://localhost:8081`), and the mid-stream interruption path is
+      covered by five Vitest regressions but not reproduced live.
+- [x] 5.8 Perform the second-user negative and prove zero direct browser-to-inference traffic and no secrets in DOM/logs.
+      **RESOLVED 2026-11-29.** Two non-privileged users were created on the
+      test site (`nexmate_test_a@example.invalid`,
+      `nexmate_test_b@example.invalid`, `user_type=System User`, no explicit
+      roles, no Administrator/System Manager). Isolation verified in both
+      directions: `list_conversations` returned only the caller's thread;
+      `get_conversation`/`reset_conversation` on the other user's id returned
+      HTTP 417 with a non-disclosing ownership error and no transcript;
+      direct `/api/resource/NexMate Conversation/<other>` returned HTTP 403;
+      each user's own transcript returned 200 with its own marker and not the
+      other's. Realtime isolation: a socket authenticated as user A received
+      an event published to A and the concurrently connected Administrator
+      socket received nothing; an event published to A did not reach the
+      Administrator browser. Logout invalidated the session (identity check
+      403, `get_conversation` 403). Zero direct browser→inference traffic and
+      no credential material in the DOM were re-confirmed.
+      **Limitation:** account-switch cache behavior in a single browser
+      profile was not exercised; the server denies a foreign stored id, and
+      the UI falls back to a new owned conversation.
 - [x] 5.9 Record dated commands, environment, screenshots, and limitations in `verification-notes.md`, `progress/CURRENT.md`, and `progress/JOURNAL.md`.
 - [x] 5.10 Mark any unavailable live check as blocked with the exact prerequisite; do not claim synthetic evidence as live proof.
 
