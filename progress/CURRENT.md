@@ -1,8 +1,165 @@
+## 2026-11-29 — Phase 5 service-credential rotation and log scrub
+
+Rotated the test site `nexmate_service_key`, restarted backend and the host inference process from the rotated credential, scrubbed the shared `bench.log`, and re-scanned backend/frontend logs. Evidence: backend/frontend scans have 0 `nexmate_service_key`/`x-nexmate-key` hits and 0 64-hex hits after scrub; the inference process env matches the rotated site credential.
+
+## 2026-11-29 — Phase 5 overflow-menu correction
+
+Corrected the overflow-menu hit-target defect found by the Phase 5 judge: `#cp-root #cp-header .cp-moreitem` now overrides the compact header-button rule so theme/settings rows are full-width clickable. Rebuilt and deployed with `bench build --app erpnext_ai_copilot --hard-link`; the site cache was cleared. Evidence: `copilot.bundle.DbGZZ_yh.css` HTTP 200, current `assets.json` SHA-256 `c833e4ec…f57bd` at inode `830:2667239`.
+
+## 2026-11-29 — Phase 2/3 second judge findings corrected
+
+Corrected the retained legacy-harness command/header to the `.cjs` path and updated `DEVELOPMENT.md`; replaced the synthetic Markdown benchmark with a store-path spy fixture measuring 120 deltas → 0 `renderMarkdown` calls and final response → 1. Evidence: 167 Vitest tests, build 43 modules / one IIFE, legacy harness 138/0, strict OpenSpec valid, whitespace clean.
+
+## 2026-11-29 — frontend workspace type and legacy harness fix
+
+`frappe_app/package.json` is now an ES module workspace to avoid Vite config-loader warnings; the retained legacy harness was renamed to `erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs` so it remains CommonJS-compatible. Evidence: legacy harness 138/0, 15 Vitest files / 167 tests passed, strict OpenSpec valid, whitespace clean.
+
+## 2026-11-29 — Phase 2/3 judge correction pass
+
+Five frontend judge findings were corrected: active deltas render as
+display-only text until `replace`/final Markdown (with a 100 ms flush
+fallback); drawer-close focus waits for `nextTick` and launcher visibility;
+`onErrorCaptured` and `app.config.errorHandler` share one bounded Retry/Reset
+error UI; literal NUL/sentinel text is neutralized without throwing; and stale
+`ARCHITECTURE.md`/`README.md` anchors now resolve to current Vue files or the
+retained legacy bundle. Verification: **15 Vitest files / 167 tests passed**,
+`vue-tsc` exit 0, Vite build 43 modules / one IIFE, legacy harness **138/0**,
+strict OpenSpec valid, whitespace clean. No live Desk/browser check, commit,
+push, archive, Python rerun or production-readiness claim.
+
+## 2026-11-29 — Phase 5 judge PASS (partial under task 5.10)
+
+The Phase 5 judge accepted the live packet as an explicitly partial gate:
+no blocking findings, no commit/push/archive, no production-write or release
+claim. It reproduced 167 Vitest tests, `vue-tsc` clean, `FCFE4q5r.js` /
+`DbGZZ_yh.css` byte-identical in the shared volume and host build, 45 manifest
+keys, same inode both containers, 138/0 legacy parity, 789 Python OK, strict
+OpenSpec and clean diffs; it also reproduced the `Invalid origin` realtime
+blocker and confirmed the second-user prerequisite is real.
+
+Documentation advisories from that verdict are applied: the deployment command
+and its distinction from the product `bench build --hard-link` path are
+recorded; the Frappe per-worker `ClientCache` TTL and the
+`xKUMcz3q`→`FCFE4q5r` convergence are documented; and the correction-pass
+section is labelled pre-Phase-5 history with the stale “Phase 5 remains
+gated” line removed.
+
+**Status: awaiting owner direction for closure / commit / archive.** Task 2.15
+(legacy removal) remains deliberately open. Tasks 5.7 (realtime deltas/
+reconcile/replace/retry) and 5.8 (second-user negative) remain blocked with
+exact prerequisites.
+
+## 2026-11-29 — Phase 5 live verification (partial: realtime/second-user blocked)
+
+Phase 5 ran against the test Bench (`frappe_docker_copilot_test`, site
+`frontend`, Frappe 16.31.0 / ERPNext 16.33.0) in real Chrome. The final
+artifact is `FCFE4q5r.js` / `DbGZZ_yh.css`, byte-identical in the shared assets
+volume and at the host build, 45 manifest keys, backend/frontend
+`assets.json` inode `2096:2667239` and SHA-256 `c833e4ec…f57bd`. Verified live: launcher on `/desk` and
+`/desk/assets`; panel geometry/resize (446×615, right/bottom 12, z 1040);
+pin/outside-click; `Alt+/`; capability pill; BYOK key field empty and
+write-only; 31 grouped models; theme scoping; owner history restore/delete
+confirm/new-chat preservation; stop control with stable accessible name; and
+buffered answers with zero direct `:8000` traffic and no key in DOM/logs.
+
+**Blocked:** socket.io rejects `http://localhost:8081` with `Invalid origin`,
+so realtime deltas/reconcile/replace/retry are not live-verified (buffered
+fallback is). Second-user negative is blocked — no owner-approved probe user
+was created. Both have exact prerequisites in `tasks.md` 5.7/5.8.
+
+Ownership note: a concurrent agent changed `App.vue`/`main.ts`/Markdown after
+the Phase 4 gate. Phase 5 froze edits, revalidated the combined tree (**167
+Vitest tests, 15 files**, `vue-tsc` exit 0), and deployed that exact build; the
+Phase 4 “161 tests” count is historical. No commit, push, archive, migration
+or production-write claim.
+
+## 2026-11-29 — Phase 3 judge PASS; Phase 4 complete (historical; superseded by the Phase 5 entry above)
+
+Phase 3 passed its independent re-review after the `effectScope` and
+`shallowRef` adoption-record fixes: the scope now registers the realtime
+disposer with `onScopeDispose`, `shallowRef` is documented as evaluated and
+rejected, 138/138 parity remains, and 154 tests passed at that gate.
+
+Phase 4 closed the last two automated-coverage gaps. `iife-load.spec.ts` runs
+a real Vite lib build to a temp directory, asserts one classic IIFE JS + one
+CSS, compiles and executes it in jsdom, and proves the duplicate-script guard.
+`assets-plugin.spec.ts` covers manifest merge/preserve, legacy-path rejection,
+atomic `assets.json`, targeted cache flush, `clear-cache` fallback and the
+skip flag. The helpers moved to `build/frappe-assets.ts` so build and tests
+share one implementation; production output is unchanged
+(`yHisTPcL.js` 139.53 kB, `3BM6CHOk.css` 25.03 kB). Evidence: **15 files /
+161 Vitest tests**, `vue-tsc` exit 0, legacy 138/0, 789 Python OK / 1 skipped,
+strict OpenSpec (1 change, 2 changes, 18 specs), `git diff --check` clean.
+Task 4.6 is checked; task 2.15 (legacy removal) remains deliberately open.
+No live Desk/browser, commit, push, archive, migration or container action.
+
+## 2026-11-29 — Phase 2 judge PASS; Phase 3 complete (historical; superseded by the Phase 4 entry above)
+
+Phase 2 passed the independent judge: 138/138 parity rows ported, 13 Vitest
+files / **151 tests** passing, `vue-tsc --noEmit` clean, single-IIFE Vite build
+reproduced byte-for-byte in an isolated copy, legacy harness 138/0, **789
+Python tests OK (1 skipped)**, strict OpenSpec valid, `git diff --check` clean,
+and no prohibited dependency or scope. The judge’s advisories were
+documentation drift, not behavior gaps.
+
+Phase 3 (Vue-native quality) is implemented and offline-verified:
+`useId` names the composer hint + `aria-describedby`; capability/more menus use
+an enter-only, reduced-motion-aware `Transition`; `effectScope` now registers
+the realtime disposer with `onScopeDispose`; `useTemplateRef`, `Teleport`,
+`v-memo`, `onErrorCaptured` and `strict: true` were already present.
+`shallowRef` was evaluated and deliberately rejected — the stream buffer is a
+plain string and `v-memo` protects completed messages, with no equivalence
+claim. The long-answer fixture measured **120 → 1 `renderMarkdown` calls**
+(10,720-char source / 21,040-char rendered HTML; jsdom 14.54 ms vs 0.20 ms,
+indicative). Evidence: **13 files / 154 Vitest tests**, `vue-tsc` exit 0,
+build `yHisTPcL.js` (139.53 kB) + `3BM6CHOk.css` (25.03 kB), Python 789 OK / 1
+skipped, strict OpenSpec (1 change, 2 changes, 18 specs), `git diff --check`
+clean. No live Desk/browser verification; no commit, push, archive, migration
+or container action. Task 2.15 and 4.6 remain open.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 2 implementation (historical intermediate; superseded by the Phase 2 PASS entry above)
+
+The Desk UI now has a Vue 3.5 + TypeScript source under
+`frappe_app/frontend/` and a Vite single-IIFE build that replaces the
+legacy Vanilla IIFE while retaining `?legacy=1` as a preview-only rollback
+flag. The authoritative CSS moved to `frontend/src/styles/copilot.css`; the
+legacy bundle and its VM harness moved under `public/legacy/`. The Frappe
+asset plugin emits hashed JS/CSS, stable preview copies, merges/preserves
+`assets.json`, avoids symlink self-copy, copies in real-directory mode, and
+best-effort clears the `assets_json` cache. Escape-first Markdown, chat,
+drawer, history, streaming/reconcile/stop/retry, capability/BYOK settings,
+diff cards and write previews are ported; write previews are text
+interpolation with a hostile payload test.
+
+Evidence: `corepack yarn typecheck` PASS; `corepack yarn test` 9/9 PASS;
+`corepack yarn build` PASS; legacy harness 138/0; jsdom smoke checks for
+preview/Desk, streaming, stop, stale-response isolation, history, settings
+and inert write previews. No Docker/Compose, backend/API logic or live Bench
+verification was performed. Python tests were not run because `fastapi`,
+`pytest` and `frappe` are absent from this host; updated test files passed
+`py_compile` and static gateway assertions. No commit or push was made.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 1 judge PASS
+
+Independent judge session `ses_ddb4b1a43ffesOZrMvYuWd8CKk` returned **PASS** for Phase 1 packaging. Verified: runtime `assets.json` inode `2096:1151936` in backend/frontend; final authenticated Desk artifact at `/tmp/opencode/nexmate-phase1-desk-final.html` (SHA-256 `45c80c36e488e3dca70903ff28e93b05acb2d41ca96d6a9bb1c5b4b57023a953`) referencing `SJH7SAD2.js`/`2WAY3LEM.css`/RTL `HIV2AMGB.css`; final assets 200, superseded `6DNZQMFI.css` 404; frontend has no app-source mount; moved JS/renamed CSS byte-identical to `56566c4`; Node harness 138/0; Python 789 OK/1 skipped; strict OpenSpec 2/0 and 18/0; whitespace clean. Owner standing instruction: continue to Phase 2 on PASS without another approval prompt. Phase 2 is authorized; Phase 1 PASS is packaging-only, not Vue migration or production readiness.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 1 packaging clean
+
+Phase 1 packaging is implemented and live-verified on the test Bench without UI behavior changes. `frappe_app/public/` moved to the standard `frappe_app/erpnext_ai_copilot/public/` package layout, `copilot.css` became `copilot.bundle.css`, hooks use bare manifest-resolved names, the FastAPI `/ui` mount points at the package public tree, and tests/docs now assert that layout. A one-off `frappe/erpnext:v16.33.0` builder using `--volumes-from` backend and `bench build --app erpnext_ai_copilot --hard-link` completed exit 0 and produced hashed JS/CSS. Backend and frontend now resolve the same shared `assets.json` runtime inode `2096:1151936`/content, with Frappe/ERPNext keys preserved and NexMate keys pointing to the build hashes. Fresh authenticated `/desk` returns 200 with the final `2WAY3LEM` CSS and `SJH7SAD2` JS; final assets return 200. `/ui/preview.html` was verified only in a temporary development-exempt FastAPI on localhost:8010 (HTML/CSS/JS 200); that is **not** an authenticated preview run, and the normal service-auth `/ui` path remains protected. The pre-topology backend/frontend asset trees were backed up at `/tmp/opencode/nexmate-phase1-assets-backup-20261129T031837`. Offline evidence after Phase 1 code changes: 789 Python OK / 1 skipped, 138 Node checks / 0 FAIL, strict OpenSpec valid, changes 2/0, specs 18/0, whitespace clean. This is not Vue migration evidence and not a production-readiness claim.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 1 judge PASS
+
+A second independent DeepSeek V4.1 Flash (OpenCode Go) re-review after the first judge's evidence corrections returned **PASS** for Phase 1. It verified the standard package layout, bare manifest hooks, live Desk/asset hashes, shared manifest preservation, frontend mount absence, Node harness 138/0, strict OpenSpec, whitespace, and focused packaging/gateway tests. It did not verify Phase 2 authorization/dependency decisions; those remain separate gates requiring provenance and an ADR before Phase 2.
+
+## 2026-11-29 — migrate-desk-ui-to-vue Phase 1 judge findings corrected
+
+The independent Phase 1 judge returned **FAIL** on two evidence-integrity issues and two provenance/documenting issues. The lead removed the stale trailing blank line from `progress/JOURNAL.md`, consolidated the duplicate Phase 1 evidence section into one final accepted build record, marked the separate workflow commit task complete at `d5f199b`, and updated the shared-assets ADR to record that Phase 1 implementation happened. Final whitespace evidence now reflects `git diff --check` and untracked-file whitespace clean. The packaging state itself was already correct: shared assets, hashed build output, shared manifest, Desk/assets/preview HTTP evidence.
+
 ## 2026-11-29 — migrate-desk-ui-to-vue Phase 0 judge PASS and Phase 1 start
 
 The independent DeepSeek V4.1 Flash (OpenCode Go) judge returned **PASS** for the revised Phase 0 plan after correcting task 4.2's stale Node 24.12 wording. Verified: 138/138 parity exact, strict OpenSpec valid (2/0 changes, 18/0 specs), all pre-existing scenarios preserved, documentation-only scope, corrected Node 24.19 builder consistent across design/tasks, and clean whitespace. The same judge identified three non-blocking evidence/documentation findings; one canonical shared-assets/`--hard-link` ADR was added, the owner-decision record was reconciled, and the design now names the app-root `package.json` build command plus `assetFileNames`-derived CSS hash naming for the Phase 2 spike. The owner then approved starting Phase 1.
 
-Open gates: task 0.11 (separate workflow commit) and the Phase 2 decisions for Option A, the exact dependency set/Yarn 1 `yarn.lock`, and no-polish scope. No Phase 1 packaging/build/topology work has started yet. No commit, push, archive, package install, asset move, or container change.
+Open gates: task 0.11 (separate workflow commit) was completed at `d5f199b` and the Phase 2 decisions for Option A, the exact dependency set/Yarn 1 `yarn.lock`, and no-polish scope remain. Phase 1 packaging/build/topology work followed and is recorded above.
 
 ## 2026-11-29 — phase-gated lead/judge agent workflow
 

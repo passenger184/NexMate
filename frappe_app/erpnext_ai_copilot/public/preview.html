@@ -4,18 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NexMate — UI preview</title>
-  <link rel="stylesheet" href="/assets/erpnext_ai_copilot/css/copilot.css"
-        onerror="this.href='css/copilot.css'">
-  <!-- When served by the FastAPI service at /ui/, the relative path above
-       resolves to this directory's own css. Inside a Frappe bench, the
-       /assets path is produced by `bench build` and is authoritative. -->
+  <!-- Stable copies emitted by the Vite build (public/preview/copilot.*). -->
+  <link rel="stylesheet" href="preview/copilot.css">
   <script>window.COPILOT_API_BASE = window.COPILOT_API_BASE || "";</script>
 </head>
 <body style="margin:0;font-family:-apple-system,'Segoe UI',Roboto,sans-serif;background:#eef1f4;">
   <div style="max-width:760px;margin:40px auto;padding:0 16px;color:#1f2733;">
     <h2>NexMate — standalone UI preview</h2>
     <p>
-      This page loads the same sidebar bundle a Frappe bench would inject.
+      This page loads the same Vue bundle a Frappe bench injects.
       It talks to the FastAPI service directly. Click the <strong>AI</strong>
       button in the bottom-right corner to open the panel.
     </p>
@@ -35,6 +32,14 @@
       window.COPILOT_API_BASE = here;
     })();
   </script>
-  <script src="js/copilot.bundle.js"></script>
+  <!-- Add ?legacy=1 to load the preserved Vanilla IIFE temporarily. -->
+  <script>
+    (function () {
+      var legacy = new URLSearchParams(window.location.search).get("legacy") === "1";
+      var script = document.createElement("script");
+      script.src = legacy ? "legacy/copilot.legacy.js" : "preview/copilot.js";
+      document.body.appendChild(script);
+    })();
+  </script>
 </body>
 </html>

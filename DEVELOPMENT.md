@@ -272,14 +272,18 @@ The documented Python discovery command after activating it is:
 python -m unittest discover -s tests
 ```
 
-The existing Node harness and bundle syntax check are:
+The Vue migration checks and the retained legacy parity harness are:
 
 ```bash
-node frappe_app/public/js/copilot.bundle.test.js
-node --check frappe_app/public/js/copilot.bundle.js
+cd frappe_app
+corepack yarn typecheck
+corepack yarn test
+corepack yarn build
+node erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs
+node --check erpnext_ai_copilot/public/legacy/copilot.legacy.js
 ```
 
-The harness boots the real bundle against a stub DOM for two fixtures —
+The retained harness boots the legacy bundle against a stub DOM for two fixtures —
 the Desk drawer (navbar entry, history, realtime deltas, send/stop,
 hostile-input inertness, static CSS-scoping assertions on the stylesheet
 source) and the stateless preview. The stub DOM cannot exercise computed
@@ -303,13 +307,19 @@ in its verification notes):
   Serving the raw assets from the mounted app directory is a **test
   workaround, not the product build**; the product path stays `bench build`
   (`R06`/`frappe-app-packaging`).
-- Desk includes the bundle through explicit `/assets/erpnext_ai_copilot/...`
-  hook URLs, because this monorepo keeps `public/` at the app root and
-  Frappe's bare-filename manifest lookup would emit a 404-ing
-  `/copilot.bundle.js`. When testing raw assets, copy both
-  `copilot.bundle.js` and `copilot.css` into the frontend container's
-  `/home/frappe/frappe-bench/assets/erpnext_ai_copilot/`, then clear the site
-  cache and the shared `assets_json` client-cache key.
+- Desk includes the bundle through bare `app_include_js` / `app_include_css`
+  names resolved by `assets.json` to the hashed build output. With the approved
+  shared assets volume, `bench build --app erpnext_ai_copilot --hard-link`
+  writes those files; do not copy them manually or edit `assets.json` by hand.
+- Before Phase 1 packaging verification, back up the backend and frontend
+  `/home/frappe/frappe-bench/assets` trees. Initialize the shared assets
+  volume only from the running ERPNext 16.33.0 backend tree or an
+  ERPNext-version-matched builder; never initialize it from the retired
+  `frappe_docker-assets-init` image. After mounting the shared volume, verify
+  that backend and frontend resolve the same `assets.json` inode/content and
+  that the Frappe/ERPNext keys are still present. To roll back, detach the
+  shared volume, restore each backed-up assets tree, and restart only the
+  affected services during the approved maintenance window.
 - The FastAPI inference service (WSL side) needs `PROJECT_ROOT` pointing at
   the index, `NEXMATE_FRAPPE_SITE` set to the site, the site_config
   `nexmate_service_key`, and the site configured with

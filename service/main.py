@@ -315,7 +315,7 @@ async def _provider_error_handler(request: Request, exc: ProviderError):
 
 # Standalone UI preview: serves the same bundle a Frappe bench injects,
 # so the sidebar can be exercised without a bench (docs/UI_SPEC.md).
-_ui_dir = config.ROOT_DIR / "frappe_app" / "public"
+_ui_dir = config.ROOT_DIR / "frappe_app" / "erpnext_ai_copilot" / "public"
 if _ui_dir.is_dir():
     from fastapi.staticfiles import StaticFiles
     app.mount("/ui", StaticFiles(directory=str(_ui_dir), html=True),

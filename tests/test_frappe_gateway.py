@@ -597,46 +597,60 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertNotIn("System Manager", bootJson)
 
     def test_bundle_gateway_and_preview_guards(self) -> None:
-        bundle = (ROOT / "frappe_app/public/js/copilot.bundle.js").read_text()
-        self.assertIn('window.location.pathname === "/ui/preview.html"', bundle)
-        self.assertIn('fetch("/api/method/erpnext_ai_copilot.api.ask"', bundle)
-        self.assertIn('credentials: "same-origin"', bundle)
-        self.assertIn('headers["X-Frappe-CSRF-Token"] = frappe.csrf_token', bundle)
-        post = bundle.split("  function post(path, body) {", 1)[1].split("  function chatRequest", 1)[0]
-        self.assertLess(post.index("if (!isPreview)"), post.index("fetch(apiBase() + path"))
-        chat = bundle.split("  function chatRequest(question) {", 1)[1].split("  function askOrchestrate", 1)[0]
-        self.assertIn('if (isPreview) {\n      return post("/orchestrate"', chat)
-        self.assertNotIn("session_id", chat)
-        desk = chat.split('var headers =', 1)[1]
+        frontend = ROOT / "frappe_app/frontend/src"
+        gateway = (frontend / "services/gateway.ts").read_text()
+        store = (frontend / "services/chatStore.ts").read_text()
+        storage = (frontend / "lib/storage.ts").read_text()
+        markdown = (frontend / "lib/markdown.ts").read_text()
+        approval = (frontend / "components/ApprovalBar.vue").read_text()
+
+        self.assertIn('window.location.pathname === "/ui/preview.html"', gateway)
+        self.assertIn('fetch("/api/method/erpnext_ai_copilot.api.ask"', gateway)
+        self.assertIn('credentials: "same-origin"', gateway)
+        self.assertIn('headers["X-Frappe-CSRF-Token"] = token', gateway)
+        self.assertLess(
+            gateway.index("if (!isPreviewPage())"),
+            gateway.index("fetch(apiBase() + path"))
+        self.assertIn('post("/orchestrate"', gateway)
+        self.assertNotIn("session_id", gateway)
+        self.assertNotIn("mode: state.mode", gateway)
+        desk = gateway.split(
+            'return fetch("/api/method/erpnext_ai_copilot.api.ask"', 1)[1]
         self.assertNotIn("apiBase", desk)
         self.assertNotIn("mode:", desk)
         self.assertNotIn("post(", desk)
-        self.assertIn("conversation_id", desk)
-        self.assertEqual(bundle.count('post("/orchestrate"'), 1)
-        self.assertIn('if (!isPreview) return fillAssistant(m, deskUnavailable);', bundle)
-        self.assertIn('function approveBar(card, applySpec, onApplied) {\n    if (!isPreview)', bundle)
-        self.assertIn('if (!isPreview) { startNewChat(); return; }', bundle)
+        self.assertIn("conversation_id: options.getConversationId()", gateway)
+        self.assertEqual(gateway.count('post("/orchestrate"'), 1)
+        self.assertIn("if (!preview) {", store)
+        self.assertIn("DESK_UNAVAILABLE", store)
+        self.assertIn("isPreview", approval)
         # Deletion exists only in the explicit history action; new chat and
         # restore both ensure a conversation without ever resetting one.
-        self.assertEqual(bundle.count('frappeCall("reset_conversation"'), 1)
+        self.assertEqual(store.count('frappeCall("reset_conversation"'), 1)
         # Restore and new chat share the single startDeskConversation helper.
-        self.assertEqual(bundle.count('frappeCall("start_conversation"'), 1)
-        self.assertIn('frappeCall("list_conversations"', bundle)
-        self.assertIn('frappeCall("get_conversation"', bundle)
-        self.assertIn('window.confirm(', bundle)
-        self.assertIn('STREAM_EVENT = "nexmate_chat_delta"', bundle)
-        self.assertIn('new AbortController()', bundle)
-        self.assertNotIn("freshDeskConversation", bundle)
-        self.assertNotIn("S.els.mode.disabled", bundle)
+        self.assertEqual(store.count('frappeCall("start_conversation"'), 1)
+        self.assertIn('frappeCall("list_conversations"', store)
+        self.assertIn('frappeCall("get_conversation"', store)
+        self.assertIn('window.confirm(', store)
+        self.assertIn('STREAM_EVENT = "nexmate_chat_delta"', gateway)
+        self.assertIn("new AbortController()", store)
+        self.assertNotIn("freshDeskConversation", store)
+        self.assertNotIn("S.els.mode.disabled", store)
         # The markdown renderer stays escape-first: untrusted snippets,
         # restored turns and streamed deltas all pass through it.
-        self.assertIn('var out = esc(src', bundle)
-        self.assertNotIn("/tools/session/reset", bundle)
-        self.assertNotIn("copilot.session", bundle)
-        self.assertIn('localStorage.removeItem("copilot.conversation")', bundle)
-        self.assertNotIn("nexmate_service_key", bundle)
-        self.assertNotIn("X-NexMate-Key", bundle)
-        self.assertNotIn(KEY, bundle)
+        self.assertIn("escapeHtml(src)", markdown)
+        self.assertNotIn("/tools/session/reset", store)
+        self.assertNotIn("copilot.session", store)
+        self.assertIn("remove(STORAGE_KEYS.conversation)", store)
+        self.assertIn('localStorage.removeItem(key)', storage)
+        combined = "\n".join(
+            path.read_text()
+            for path in frontend.rglob("*")
+            if path.is_file() and path.suffix in (".ts", ".vue", ".css")
+        )
+        self.assertNotIn("nexmate_service_key", combined)
+        self.assertNotIn("X-NexMate-Key", combined)
+        self.assertNotIn(KEY, combined)
 
 
 class ConversationHistoryTest(FrappeGatewayTest):

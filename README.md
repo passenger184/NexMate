@@ -143,7 +143,7 @@ bench --site <fresh-site> execute 'frappe.get_all("DocType", filters={"name":["l
 # matching SHOW TABLES LIKE 'tabNexMate%'.
 ```
 
-`frappe_app/` remains the monorepo subdirectory (`frappe_app/erpnext_ai_copilot/` + `frappe_app/public/` + `service/`/`rag/`/`tools/` outside the app). No `172.30.224.1`, `localhost:8081`, or `frappe_docker_copilot_test` container names are required. Verified live 2026-09-19 on site `test-fresh-clone` (bench 5.31.0, Frappe 16.31.0, app 0.1.0): `migrate` exit `0`, 4 DocTypes, 4 tables, `0` rows. Plain `bench get-app <repo-url>` does not discover the monorepo (bench expects root `setup.py`); use the `apps.json` method. (Note: `bench execute` takes a dotted method path or expression — bare `import x` statements are not valid `execute` input.)
+`frappe_app/` remains the monorepo subdirectory (`frappe_app/erpnext_ai_copilot/` with its package `public/` + `service/`/`rag/`/`tools/` outside the app). No `172.30.224.1`, `localhost:8081`, or `frappe_docker_copilot_test` container names are required. Verified live 2026-09-19 on site `test-fresh-clone` (bench 5.31.0, Frappe 16.31.0, app 0.1.0): `migrate` exit `0`, 4 DocTypes, 4 tables, `0` rows. Plain `bench get-app <repo-url>` does not discover the monorepo (bench expects root `setup.py`); use the `apps.json` method. (Note: `bench execute` takes a dotted method path or expression — bare `import x` statements are not valid `execute` input.)
 
 ## Run the service
 
@@ -407,7 +407,7 @@ cannot restore the cleared UI; this does not cancel server work.
 
 Boot still exposes the legacy address, but no credential; Desk no longer
 uses that address (`frappe_app/erpnext_ai_copilot/boot.py:10`,
-`frappe_app/public/js/copilot.bundle.js:360`). Source and stub-DOM checks do
+`frappe_app/frontend/src/services/gateway.ts`). Source and stub-DOM checks do
 not establish real Frappe authentication/CSRF integration, packaging or Desk
 installation. No full G2/M2 or production-readiness claim is made.
 

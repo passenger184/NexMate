@@ -94,15 +94,30 @@ class FrappeIsolationTest(unittest.TestCase):
         assigned = {n.targets[0].id for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)}
         for required in ("app_name", "app_title", "app_publisher", "app_description", "app_email", "app_license"):
             self.assertIn(required, assigned)
-        # Monorepo keeps public/ at the app root, so manifest lookup would emit
-        # a root-relative /copilot.bundle.js. The hooks must use explicit asset
-        # URLs that the frontend serves under /assets/<app>/.
+        # Assets live under the package public/ directory; bare bundle names
+        # resolve through Frappe's assets.json to the hashed build output.
         self.assertIn(
-            'app_include_js = "/assets/erpnext_ai_copilot/copilot.bundle.js"',
+            'app_include_js = ["copilot.bundle.js"]',
             hooks_text)
         self.assertIn(
-            'app_include_css = "/assets/erpnext_ai_copilot/copilot.css"',
+            'app_include_css = ["copilot.bundle.css"]',
             hooks_text)
+        public = APP_DIR / "public"
+        # Phase 2: Vue sources live under frappe_app/frontend; the legacy IIFE
+        # is retained only as the temporary preview flag fixture.
+        self.assertTrue((ROOT / "frappe_app" / "frontend" / "src" / "main.ts").exists(),
+                        "frontend/src/main.ts is missing")
+        self.assertTrue((ROOT / "frappe_app" / "vite.config.ts").exists(),
+                        "vite.config.ts is missing")
+        self.assertTrue((ROOT / "frappe_app" / "package.json").exists(),
+                        "package.json is missing")
+        self.assertTrue(
+            (ROOT / "frappe_app" / "frontend" / "src" / "styles" / "copilot.css").exists(),
+            "frontend/src/styles/copilot.css is missing")
+        self.assertTrue((public / "legacy" / "copilot.legacy.js").exists(),
+                        "package public/legacy/copilot.legacy.js is missing")
+        self.assertTrue((public / "preview.html").exists(),
+                        "package public/preview.html is missing")
         pyproject = (ROOT / "frappe_app" / "pyproject.toml")
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         self.assertEqual(data["project"]["name"], "erpnext_ai_copilot")

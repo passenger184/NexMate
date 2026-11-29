@@ -826,3 +826,34 @@ container; assets.json updated; site cache + Redis assets_json cleared).
 No Python/backend/API changes; no DocType change or migration; no new
 dependency. No production-readiness, write or cloud-consent implication;
 M7 remains closed and authoritative.
+
+## [2026-11-29] Vue migration packaging uses a shared Docker assets volume and `--hard-link`
+
+**Decision:** For the approved `migrate-desk-ui-to-vue` Docker build topology,
+add a shared assets volume at `/home/frappe/frappe-bench/assets` for the
+backend, frontend, and one-off version-matched builder. Populate it only from
+the running ERPNext 16.33.0 asset tree or a matching Frappe 16.31.0 /
+ERPNext 16.33.0 builder, never the older `frappe_docker-assets-init` image.
+Build the Vue app with `bench build --app erpnext_ai_copilot --hard-link` so
+the shared assets directory contains real copied files and the frontend can
+serve them without an app-source mount or per-build `docker cp`.
+
+**Why:** The running stack has separate container-local assets trees despite a
+shared sites volume. A builder with only the sites volume therefore cannot
+update the frontend's served assets, and a symlinked app-assets directory
+would be broken in the frontend. This topology preserves the existing Frappe
+asset-manifest behavior while making backend/frontend visibility identical.
+
+**Consequences and limits:** This is a Docker/Compose topology decision only.
+Phase 0 made no volume or container change. Phase 1 backed up the prior
+backend/frontend assets trees, mounted/initialized the shared volume,
+preserved Frappe/ERPNext keys, confirmed the same `assets.json` inode/content,
+ran the approved build, and verified Desk and preview HTTP 200. Any failure
+requires rollback to the backed-up asset trees. Standard Bench remains valid.
+
+**Provenance:** Owner approval for the shared assets volume/`--hard-link`
+topology on 2026-11-29, followed by an independent Phase 0 judge PASS and the
+owner instruction to proceed to Phase 1. Recorded in
+`openspec/changes/migrate-desk-ui-to-vue/`. Phase 1 implementation evidence is
+recorded in that change's `verification-notes.md`; the accepted build is not a
+production-readiness claim.

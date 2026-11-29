@@ -1,6 +1,7 @@
-// Regression suite for frappe_app/public/js/copilot.bundle.js.
-// Boots the REAL bundle against a minimal DOM stub (no browser needed)
-// and asserts rendered output. Run: node frappe_app/public/js/<this file>
+
+// Regression suite for the retained legacy bundle. Boots the real bundle
+// against a minimal DOM stub (no browser needed)
+// and asserts rendered output. Run: node frappe_app/erpnext_ai_copilot/public/legacy/<this file>
 // Exit code is nonzero on any failure.
 //
 // x-style-desk-chat-ui: the Desk surface is the full drawer (navbar entry,
@@ -12,8 +13,8 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("node:vm");
-const BUNDLE = path.join(__dirname, "copilot.bundle.js");
-const CSS = path.join(__dirname, "..", "css", "copilot.css");
+const BUNDLE = path.join(__dirname, "copilot.legacy.js");
+const CSS = path.join(__dirname, "..", "..", "..", "frontend", "src", "styles", "copilot.css");
 
 /* ---------- minimal DOM stub ---------- */
 const VOID = new Set(["br", "hr", "img", "input", "link", "meta"]);

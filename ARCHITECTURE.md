@@ -31,7 +31,7 @@ an authenticated role. Historical “NexPilot” names refer to the
 conversational redesign, not another product; technical package names,
 storage keys and environment variables remain unchanged. For example,
 `frappe_app/erpnext_ai_copilot/hooks.py:1` retains the older app title while
-`frappe_app/public/js/copilot.bundle.js:610` displays NexMate.
+`frappe_app/frontend/src/components/HeaderActions.vue:50` displays NexMate.
 
 ### Scope: single project for now
 
@@ -194,8 +194,8 @@ Offline ingestion -> the same local Chroma collection
 
 Wiring: `frappe_app/erpnext_ai_copilot/hooks.py:10` (`app_include_js`),
 `:15` (`extend_bootinfo`), `frappe_app/erpnext_ai_copilot/boot.py:10`
-(`boot_session`), `frappe_app/public/js/copilot.bundle.js:26` (preview-path
-detection), `:369` and `:392` (Desk same-origin `api.*` calls with CSRF),
+(`boot_session`), `frappe_app/frontend/src/services/gateway.ts` (preview-path
+detection and Desk same-origin `api.*` calls with CSRF),
 `frappe_app/erpnext_ai_copilot/api.py:227` (`ask`), `:289`
 (`execution_scope: "frappe-attributed"`), `:41` (`_inference_url`), `:102`
 (`_forward`), `service/auth.py:119` (`ServiceAuthMiddleware`), `:215`
@@ -412,7 +412,7 @@ as a side effect of documentation edits.
 | Resource | Source-established behavior | Boundary/limitation |
 |---|---|---|
 | Conversations | Caller-selected session ID; JSON files; regex validation, bounded reads and process-local lock; temporary-file replacement on writes (`service/session_store.py:19`, `service/session_store.py:39`, `service/session_store.py:64`). | Filename safety is not ownership. No authenticated user/site binding; no established cross-process transaction or exchange-level concurrency guarantee. |
-| Browser state/history | localStorage ID and mode (`frappe_app/public/js/copilot.bundle.js:44`); in-memory message DOM starts empty (`frappe_app/public/js/copilot.bundle.js:602`). | Backend continuity can survive refresh, but the UI does not restore the transcript from the server. Start-fresh requests deletion and clears locally even if deletion fails (`frappe_app/public/js/copilot.bundle.js:649`). |
+| Browser state/history | localStorage keys (`frappe_app/frontend/src/lib/storage.ts`); in-memory messages start empty (`frappe_app/frontend/src/services/chatStore.ts`). | Backend continuity can survive refresh; the Vue UI restores the owned transcript through the Frappe gateway. Start-fresh starts a new owned conversation and clears the local view without deleting the previous thread (`frappe_app/frontend/src/services/chatStore.ts`). |
 | Code read/search/explain | Resolve-and-contain paths; capped UTF-8 reads; Git-discovered search; source excerpts for explanation (`tools/pathsafe.py:19`, `tools/files.py:26`, `tools/search.py:28`, `tools/explain.py:226`). | Project-root scope is not a sensitive-file authorization policy. Direct file read does not itself enforce Git-ignore exclusion; search discovery does. |
 | Git proposals/execution | In-memory proposals; diff preview; clean-tree/tracked/unique-match gates; explicit confirmation, TTL and content recheck; one-file write/stage/commit (`tools/edit.py:114`, `tools/edit.py:130`, `tools/edit.py:234`). | No durable actor-bound approval workflow or transaction spanning file write, Git, memory and audit. A one-file commit is not a proven concurrency-safe or failure-atomic execution protocol. |
 | ERPNext reads | GET-only operations through one configured API account; capped responses, bounded list limits and upstream errors (`tools/erpnext.py:44`, `tools/erpnext.py:56`, `tools/erpnext.py:119`). | Upstream account permissions do not identify or authorize the browser user. Returned list `count` is the fetched page length, not necessarily a total count. |
@@ -421,15 +421,14 @@ as a side effect of documentation edits.
 | Versions | Read-only version lookup cached for 600 seconds, including unavailable result; preamble on orchestrated RAG/live-data generation; response version metadata (`orchestrator.py:391`, `orchestrator.py:419`, `orchestrator.py:674`, `orchestrator.py:913`, `service/main.py:637`, `config.py:67`). | Not injected into every model call or legacy/direct path; not version-pinned retrieval. Versioned doc-subtree exclusion (`config.py:113`) does not certify current cached pages as exact v16 documentation. |
 | Telemetry | Request ID, conversation, route, intent, mode, tools and latency on successful orchestrated return (`service/main.py:601`). | HTTP-error paths may lack this event; no complete audit. `intent_topic` and `refined_question` can contain content despite the “decision metadata only” comment. |
 
-The current sidebar has a floating toggle, resizable panel, mode selector,
+The retained legacy sidebar has a floating toggle, resizable panel, mode selector,
 citations and inline approval cards. Calls await complete JSON, not streamed
-tokens (`frappe_app/public/js/copilot.bundle.js:337`,
-`frappe_app/public/js/copilot.bundle.js:442`,
-`frappe_app/public/js/copilot.bundle.js:602`). Reject currently updates the
-DOM only, without server invalidation (`frappe_app/public/js/copilot.bundle.js:463`).
+tokens (`frappe_app/erpnext_ai_copilot/public/legacy/copilot.legacy.js`). Reject
+currently updates the DOM only, without server invalidation
+(`frappe_app/erpnext_ai_copilot/public/legacy/copilot.legacy.js`).
 The ERPNext API proposal contains method/URL/body, but its card displays the
 body and reason, not the entire transport preview
-(`frappe_app/public/js/copilot.bundle.js:497`). Real navbar integration,
+(`frappe_app/erpnext_ai_copilot/public/legacy/copilot.legacy.js`). Real navbar integration,
 Frappe realtime, authorized page context and transcript restoration are
 **target work**, not delivered by the preview or historical UI specification.
 
@@ -698,7 +697,7 @@ M5 `durable-tool-execution-audit`, M6 `m6-open-source-packaging` (all under
 | Post-M7 routing stabilization / C | `orchestrator.py:190`, `orchestrator.py:479` | **Implemented + demonstrated 2026-09-23.** Two archived changes fixed M7's four live route defects and the three regressions the first fix introduced: `9f274ed` (live 26/29) then `ee8b0de` (**live 28/29 — 28 passed, 1 failed, 0 harness errors**, model `qwen2.5-coder:7b` digest `dae161e27b0e`, `evaluation/routing_cases.json` unmodified). Resolved: code-location → `code`; ambiguous "payments" → `clarify`; unrelated new topic → `rag`; knowledge question no longer `clarify`; follow-up purchase → `rag`; dead-port degraded path → safe `clarify` without generation. | Sole non-pass `bye` ("see you later") is **repeated unparseable small-model NLU output — model-output variance, not a demonstrated routing regression, and deliberately not relabeled fixed**. Staging ERPNext was unreachable during that run, so the ERPNext read branch returned lookup-failure; the archived evidence records this as a read-branch/lookup-availability condition, not a routing failure, and the routing verdicts stand. This is post-M7 stabilization evidence: it carries no production-readiness, write, cloud, U/O or threshold implication, and **M7's 25/29 remains the authoritative M7 figure**. |
 | Degraded path and later follow-up / C | `orchestrator.py:214`, `rag/generator.py:180` | JOURNAL session 18: live service on :8001 with provider down; session 19: later successful Sales/Purchase Invoice follow-up. These entries lack explicit calendar dates; CURRENT's 2026-09-09 header records the aggregate. | Historical outage does not prove current unreachability; one later live success does not complete the NLU matrix. |
 | Guarded ERPNext writes / C | `tools/erpnext_write.py:214` | Implemented; 2026-08-24 staging create/update/read-back and refusal tests reported in CURRENT Phase 8; `tests/test_erpnext_write.py` mocks transport. | Not production approval, durable audit or owner-bound approval proof; test recovery/uncertain outcomes before production decision. |
-| Sidebar / C; Bench/Docker / T | `frappe_app/public/js/copilot.bundle.js:602`, `frappe_app/erpnext_ai_copilot/hooks.py:6` | Implemented bundle and preview; historical Node/stub-DOM coverage and session 13 preview report. **Live Bench/Desk install and packaged assets now demonstrated 2026-09-18** (Desk HTTP 200, built `copilot.bundle.7NJBDU3K.js` + css 200, `ask()` via session+CSRF) and fresh-site install/migrate 2026-09-19 (M6). Docker custom-image build never run. | **Partially demonstrated.** Real-browser transcript restore, authorized page context and streaming/realtime remain target work, as does Bench↔Docker install/update parity on one source. API live tests do not pass the release gate. |
+| Sidebar / C; Bench/Docker / T | `frappe_app/frontend/src/App.vue`, `frappe_app/erpnext_ai_copilot/hooks.py:6` | Implemented Vue shell and preview; historical Node/stub-DOM coverage and session 13 preview report. **Live Bench/Desk install and packaged assets now demonstrated 2026-09-18** (Desk HTTP 200, built `copilot.bundle.7NJBDU3K.js` + css 200, `ask()` via session+CSRF) and fresh-site install/migrate 2026-09-19 (M6). Docker custom-image build never run. | **Partially demonstrated.** Real-browser transcript restore, authorized page context and streaming/realtime remain target work, as does Bench↔Docker install/update parity on one source. API live tests do not pass the release gate. |
 | RAGAS / C evaluation harness | `evaluation/ragas_eval.py:55`, `evaluation/ragas_eval.py:91` | Reported scoring 2026-09-08, recovered/logged 2026-09-09, on 2026-08-24 samples; CURRENT “RAGAS baseline” names sample/result artifacts. | Self-judge and missing rows limit interpretation; not an orchestration/auth/UI evaluation. See means below. |
 | Authenticated control / C | `service/auth.py:170`, `frappe_app/erpnext_ai_copilot/api.py:78` | **Implemented + demonstrated (bounded).** M2 change 20/21 tasks; live Desk/Frappe acceptance 12/12 PASS on `frontend` 2026-09-18 (authenticated `ask()`, no direct browser→inference traffic, server-derived user/site/persona, forged-field refusal, 401 fail-closed, minimal `/health`). | **Partially demonstrated.** Archived M2 task 6.3 was left unchecked as unverified; page-hint validation and Desk streaming/realtime/transcript restore remain missing. Persona derives from real Frappe roles; the execution scope is the generic authenticated value and grants nothing by itself. |
 | Owned state and durable proposals / C | `frappe_app/erpnext_ai_copilot/conversations.py:122`, `frappe_app/erpnext_ai_copilot/proposals.py`, `frappe_app/erpnext_ai_copilot/audit.py`, `tools/contracts.py` | **Implemented + tested + demonstrated (bounded).** M3 delivered Frappe-owned conversations (live owner, concurrency and restart checks). M5 20/20 + hardening delivered durable actor/site-bound proposals with SHA256 immutable payload, expiry, preconditions, advisory locking, idempotency key, a correlated redacted audit ledger, a policy-filtered Debug view and a confined code/Git executor; 35 M5 + 30 hardening tests; live `frontend` migrate, 4 DocTypes/tables at `0` rows, mock execution `succeeded` with `audit_pending` read-back. | **Partially demonstrated.** Live concurrency stress, a live second actor, live business-write execution and live uncertain-outcome reconciliation were **not** performed — offline-tested only. Audit retention/redaction/access and restore objectives are unselected (**U7**). Executor's placement, credentials and locking remain undecided (**U3**). |

@@ -182,16 +182,16 @@
   display: none;
 }
 #cp-root .cp-moremenu.cp-show { display: block; }
-#cp-root .cp-moreitem {
+#cp-root #cp-header .cp-moreitem {
   display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 8px 10px;
   border: none; background: transparent;
   color: var(--nx-text); border-radius: var(--nx-radius-sm);
   font-size: 12.5px; cursor: pointer; text-align: left;
 }
-#cp-root .cp-moreitem svg { width: 16px; height: 16px; flex: 0 0 auto; }
-#cp-root .cp-moreitem:hover { background: var(--nx-surface-subtle); }
-#cp-root .cp-moreitem:focus-visible { outline: 2px solid var(--nx-focus); }
+#cp-root #cp-header .cp-moreitem svg { width: 16px; height: 16px; flex: 0 0 auto; }
+#cp-root #cp-header .cp-moreitem:hover { background: var(--nx-surface-subtle); }
+#cp-root #cp-header .cp-moreitem:focus-visible { outline: 2px solid var(--nx-focus); }
 
 /* vertical resize handles */
 #cp-root #cp-resize-top {
@@ -458,6 +458,7 @@
 
 /* answer typography */
 #cp-root .cp-answer p { margin: 0 0 8px; }
+#cp-root .cp-stream-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 #cp-root .cp-answer h3, #cp-root .cp-answer h4 { margin: 10px 0 6px; font-weight: 600; }
 #cp-root .cp-answer ul, #cp-root .cp-answer ol { margin: 0 0 8px 18px; }
 #cp-root .cp-answer code {
@@ -696,10 +697,21 @@
   }
 }
 
+/* ---------- menu micro-motion (enter only; close is immediate) ---------- */
+#cp-root .cp-fade-enter-active { transition: opacity 120ms ease; }
+#cp-root .cp-fade-enter-from { opacity: 0; }
+
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   #cp-root #cp-panel, #cp-root #cp-history, #cp-root #cp-settings { transition: none; }
+  #cp-root .cp-fade-enter-active { transition: none; }
   #cp-root .cp-msg { animation: none; }
   #cp-root .cp-sweep { animation: none; }
   #cp-root .cp-typing span { animation: none; opacity: .6; }
+}
+
+/* Screen-reader-only keyboard hint; no visual footprint. */
+#cp-root .cp-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }

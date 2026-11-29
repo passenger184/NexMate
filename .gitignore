@@ -18,3 +18,9 @@ __pycache__/
 !.opencode/commands/
 !.opencode/commands/phase.md
 !.opencode/commands/judge.md
+
+# Frontend dependencies and generated Vite output
+frappe_app/node_modules/
+frappe_app/erpnext_ai_copilot/public/dist/
+frappe_app/erpnext_ai_copilot/public/preview/copilot.js
+frappe_app/erpnext_ai_copilot/public/preview/copilot.css

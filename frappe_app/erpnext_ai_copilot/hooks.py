@@ -5,13 +5,11 @@ app_description = "Sidebar AI assistant for ERPNext/Frappe developer questions w
 app_email = "nexmate@example.invalid"
 app_license = "MIT"
 
-# Include the sidebar chat panel in the Desk shell. These are explicit asset
-# URLs: this monorepo keeps ``public/`` at the app root rather than under the
-# package directory, so Frappe's manifest lookup would otherwise emit a
-# root-relative ``/copilot.bundle.js`` that 404s. The absolute path is also
-# the form Frappe's app boilerplate recommends for non-bundled assets.
-app_include_js = "/assets/erpnext_ai_copilot/copilot.bundle.js"
-app_include_css = "/assets/erpnext_ai_copilot/copilot.css"
+# Include the sidebar chat panel in the Desk shell. Assets live under the
+# package's ``public/`` directory; bare bundle names resolve through Frappe's
+# ``assets.json`` to the hashed build output.
+app_include_js = ["copilot.bundle.js"]
+app_include_css = ["copilot.bundle.css"]
 
 # Configuration-change auditing for the administrator-controlled metadata
 # access policy. Frappe's `Version` (track_changes on the DocType) captures

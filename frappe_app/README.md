@@ -15,7 +15,15 @@ Files that matter:
 - `hooks.py` — `app_include_js`/`app_include_css` (the sidebar bundle) and
   `extend_bootinfo` (exposes the service URL to the client)
 - `boot.py` — reads `copilot_api_base` from `site_config.json`
-- `public/js/copilot.bundle.js`, `public/css/copilot.css` — the UI
+- `frontend/` — Vue 3.5 + TypeScript source, Vite/Vitest configs and the
+  authoritative `src/styles/copilot.css`
+- `erpnext_ai_copilot/public/dist/` — Vite hashed IIFE/CSS output; Frappe
+  resolves the bare `copilot.bundle.js`/`copilot.bundle.css` hook names through
+  `assets.json`
+- `erpnext_ai_copilot/public/preview/` — stable non-hashed preview copies
+- `erpnext_ai_copilot/public/preview.html` — the FastAPI standalone preview
+- `erpnext_ai_copilot/public/legacy/copilot.legacy.js` — temporary preview
+  rollback flag (`?legacy=1`), not registered in `assets.json`
 
 Historical development setup outline, only after arranging the app source
 in the Bench (see root `README.md`); not a verified installation recipe.
