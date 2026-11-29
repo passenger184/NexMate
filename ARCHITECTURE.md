@@ -167,10 +167,10 @@ B. STANDALONE /ui PREVIEW (preview/legacy — NOT the production architecture)
   preview path. Reaching inference requires the service credential, or the
   explicit development dual opt-in to reach inference unauthenticated.
     caller-selected mode + session fields are NOT authority
-    legacy RAM proposal path in tools/erpnext_write.py is SUPERSEDED by the
-    durable Frappe-owned proposal path in A; it is not the authorized route
-    Git commits and the post-write JSONL log are write-path artifacts, not
-    Desk-path outputs
+    the legacy RAM proposal path and its inference-side HTTP writer were
+    DELETED by Gate B; business writes exist only through the durable
+    Frappe-owned proposal path in A
+    Git commits are write-path artifacts, not Desk-path outputs
 ```
 
 State ownership is **Frappe's** on the supported path: conversations are
@@ -178,16 +178,18 @@ Frappe-owned records (M3) and proposals are durable Frappe-owned
 `NexMate Tool Proposal` records with an immutable payload hash, expiry,
 preconditions and an idempotency key (M5). The inference service persists
 neither. The legacy JSON session store was **deleted** by M3; the legacy
-in-process proposal dict remains only as an unprivileged module-level
-compatibility path that M5's `endpoint-access-control` contract does not
-authorize. Model and index caches inside inference are compatible with the
-control/inference split, because they hold no user or workflow authority.
+in-process proposal dict was **deleted** by Gate B with the module that held
+it (`tools/erpnext_write.py`), so inference holds no business-write proposal
+or execution state at all. Model and index caches inside inference are
+compatible with the control/inference split, because they hold no user or
+workflow authority.
 
-The code, ERPNext and write branches below the orchestrator still **exist** and
-are covered by the tool contracts and legacy endpoints below; what M2 changed is
-that the Desk path cannot reach them. They remain reachable on path B's
-explicit opt-in and were exercised live off the Desk path on 2026-09-23 and
-2026-09-26. Gate: `orchestrator.py:1038`.
+The code and ERPNext read branches below the orchestrator still **exist** and
+are covered by the tool contracts below; what M2 changed is that the Desk path
+cannot reach them. They remain reachable on path B's explicit opt-in and were
+exercised live off the Desk path on 2026-09-23 and 2026-09-26. The write branch
+is **retired**: `ask()` may emit only a bounded, non-executing write intent.
+Gate: `orchestrator.py:1038`.
 
 Offline ingestion -> the same local Chroma collection
   public markdown / project Python + markdown / resolved commit cases
@@ -203,8 +205,7 @@ detection and Desk same-origin `api.*` calls with CSRF),
 `:1141` (route-level gate: `code` denied pre-entry; `erpnext` reaches the
 Frappe control plane), `frappe_app/erpnext_ai_copilot/conversations.py:122`
 (`start_conversation`), `frappe_app/erpnext_ai_copilot/proposals.py` (durable
-lifecycle), `tools/erpnext_write.py:52` (legacy RAM proposal dict),
-`service/main.py:305` (`/ui` preview mount).
+lifecycle), `service/main.py` (`/ui` preview mount).
 
 The startup lifespan loads the index; `/health` returns a simple status,
 not a comprehensive provider/ERPNext health assessment (`service/main.py:393`).
@@ -273,7 +274,7 @@ response is not a measured universal answer-quality score.
 | `POST /tools/read_file`, `/tools/search`, `/tools/explain` | Direct code read/search/explanation (`service/main.py:398`, `service/main.py:423`, `service/main.py:433`). |
 | `POST /tools/propose_edit`, `/tools/apply_edit` | Separate confirmed Git edit flow (`service/main.py:471`, `service/main.py:488`). |
 | `POST /tools/erpnext/schema`, `/document`, `/list` | **Removed 2026-09-29** (`RETIRED_ERPNEXT_READ_ROUTES` in `service/main.py`). Their replacements are the Frappe-native authorization boundary for business reads and the control-plane capability and policy gate for metadata. Requests to these paths are refused as unknown operations. |
-| `POST /tools/erpnext_write/propose`, `/apply` | Separate create/update confirmation flow (`service/main.py:665`, `service/main.py:686`). |
+| `POST /tools/erpnext_write/propose`, `/apply` | **Removed by Gate B** (`RETIRED_LEGACY_WRITE_ROUTES` in `service/main.py`). Requests are refused as unknown operations; business writes exist only through the session-authenticated Frappe proposal lifecycle. |
 | `POST /tools/session/reset` | **Retired by M3.** The JSON session store was deleted, so this route no longer exists; legacy `session_id` is refused explicitly. M3 recorded the retired-path outcome as 422/404. It never deleted indexed resolutions, because there is no session left to reset. |
 
 Direct tool endpoints do not inherit orchestrator mode checks. CORS defaults
@@ -416,8 +417,8 @@ as a side effect of documentation edits.
 | Code read/search/explain | Resolve-and-contain paths; capped UTF-8 reads; Git-discovered search; source excerpts for explanation (`tools/pathsafe.py:19`, `tools/files.py:26`, `tools/search.py:28`, `tools/explain.py:226`). | Project-root scope is not a sensitive-file authorization policy. Direct file read does not itself enforce Git-ignore exclusion; search discovery does. |
 | Git proposals/execution | In-memory proposals; diff preview; clean-tree/tracked/unique-match gates; explicit confirmation, TTL and content recheck; one-file write/stage/commit (`tools/edit.py:114`, `tools/edit.py:130`, `tools/edit.py:234`). | No durable actor-bound approval workflow or transaction spanning file write, Git, memory and audit. A one-file commit is not a proven concurrency-safe or failure-atomic execution protocol. |
 | ERPNext reads | GET-only operations through one configured API account; capped responses, bounded list limits and upstream errors (`tools/erpnext.py:44`, `tools/erpnext.py:56`, `tools/erpnext.py:119`). | Upstream account permissions do not identify or authorize the browser user. Returned list `count` is the fetched page length, not necessarily a total count. |
-| ERPNext writes | Separate create/update module; flag checked at propose/apply; schema field-name preflight; exact API preview; explicit confirmation and TTL (`tools/erpnext_write.py:49`, `tools/erpnext_write.py:141`, `tools/erpnext_write.py:214`). Delete is absent. | Proposals are process-local, unbound to actor/site; no durable rejection, idempotency, concurrency or uncertain-outcome reconciliation. Environment label/flag do not prove staging or a production approval. |
-| Write audit | Local JSONL after upstream success, recording environment, action, target, reason and payload keys (`tools/erpnext_write.py:134`, `tools/erpnext_write.py:238`). | Upstream write can succeed before audit fails. No complete request/approval/rejection/denial/failure lifecycle or authenticated actor/correlation chain. |
+| ERPNext writes | **Draft-only and Frappe-side** (`frappe_app/erpnext_ai_copilot/erpnext_write.py`, `proposals.py`, `write_policy.py`): site policy plus staging gate, allowlisted DocTypes/fields, normalized immutable proposal, three-way decision, idempotency, target lock, draft create/update under native permissions. The inference-side `/tools/erpnext_write/*` routes and the RAM executor were **deleted** by Gate B. | Phase 1A is offline-verified only: no live business-write execution, no live two-user permission matrix for writes and no live uncertain-outcome reconciliation. Delete is absent. Production writes remain DENIED/PENDING. |
+| Write audit | Frappe-owned correlated ledger (`audit.py`, `NexMate Audit Entry`) with fail-closed writes on the normalized path; the legacy post-write JSONL log was deleted with its module. | Live audit durability under Frappe request rollback, retention and redaction guarantees remain unverified. |
 | Versions | Read-only version lookup cached for 600 seconds, including unavailable result; preamble on orchestrated RAG/live-data generation; response version metadata (`orchestrator.py:391`, `orchestrator.py:419`, `orchestrator.py:674`, `orchestrator.py:913`, `service/main.py:637`, `config.py:67`). | Not injected into every model call or legacy/direct path; not version-pinned retrieval. Versioned doc-subtree exclusion (`config.py:113`) does not certify current cached pages as exact v16 documentation. |
 | Telemetry | Request ID, conversation, route, intent, mode, tools and latency on successful orchestrated return (`service/main.py:601`). | HTTP-error paths may lack this event; no complete audit. `intent_topic` and `refined_question` can contain content despite the “decision metadata only” comment. |
 
@@ -583,11 +584,14 @@ result. Redaction, access control, tamper resistance, retention/deletion and
 recovery guarantees require decisions and tests. Existing Git/JSONL/logging
 is partial evidence, not this lifecycle.
 
-Standing safeguards are unchanged: root-scoped code operations,
+Standing safeguards apply: root-scoped code operations,
 clean-tree/explicit-per-edit confirmation, separate business-data writes,
-`ERPNEXT_WRITE_ENABLED` gating, staging before production, and explicit
-production approval recorded in `DECISIONS.md`. Release approval does not
-authorize production writes; no live settings are certified by this HLD.
+the Frappe-side site policy plus staging gate for writes, staging before
+production, and explicit production approval recorded in `DECISIONS.md`.
+The legacy `ERPNEXT_WRITE_ENABLED` inference switch was removed with the
+retired route and module; it gated nothing after Gate B. Release approval
+does not authorize production writes; no live settings are certified by
+this HLD.
 
 ## Provider and search interfaces — T, not existing portability
 
@@ -696,7 +700,7 @@ M5 `durable-tool-execution-audit`, M6 `m6-open-source-packaging` (all under
 | Seven-route conversational redesign / C | `service/main.py:224`, `orchestrator.py:769` | Implemented; 29-case mocked-NLU routing result reported in CURRENT; JOURNAL sessions 18/19 record unit/mock Python and Node checks, latest aggregate 145 Python + 26 Node. | Unit/mock routing and stub-DOM checks are not live NLU or real browser/Bench acceptance. |
 | Post-M7 routing stabilization / C | `orchestrator.py:190`, `orchestrator.py:479` | **Implemented + demonstrated 2026-09-23.** Two archived changes fixed M7's four live route defects and the three regressions the first fix introduced: `9f274ed` (live 26/29) then `ee8b0de` (**live 28/29 — 28 passed, 1 failed, 0 harness errors**, model `qwen2.5-coder:7b` digest `dae161e27b0e`, `evaluation/routing_cases.json` unmodified). Resolved: code-location → `code`; ambiguous "payments" → `clarify`; unrelated new topic → `rag`; knowledge question no longer `clarify`; follow-up purchase → `rag`; dead-port degraded path → safe `clarify` without generation. | Sole non-pass `bye` ("see you later") is **repeated unparseable small-model NLU output — model-output variance, not a demonstrated routing regression, and deliberately not relabeled fixed**. Staging ERPNext was unreachable during that run, so the ERPNext read branch returned lookup-failure; the archived evidence records this as a read-branch/lookup-availability condition, not a routing failure, and the routing verdicts stand. This is post-M7 stabilization evidence: it carries no production-readiness, write, cloud, U/O or threshold implication, and **M7's 25/29 remains the authoritative M7 figure**. |
 | Degraded path and later follow-up / C | `orchestrator.py:214`, `rag/generator.py:180` | JOURNAL session 18: live service on :8001 with provider down; session 19: later successful Sales/Purchase Invoice follow-up. These entries lack explicit calendar dates; CURRENT's 2026-09-09 header records the aggregate. | Historical outage does not prove current unreachability; one later live success does not complete the NLU matrix. |
-| Guarded ERPNext writes / C | `tools/erpnext_write.py:214` | Implemented; 2026-08-24 staging create/update/read-back and refusal tests reported in CURRENT Phase 8; `tests/test_erpnext_write.py` mocks transport. | Not production approval, durable audit or owner-bound approval proof; test recovery/uncertain outcomes before production decision. |
+| Guarded ERPNext writes / C | `frappe_app/erpnext_ai_copilot/erpnext_write.py`, `proposals.py`, `write_policy.py` | **Superseded path removed.** The inference-side module and its tests were deleted by Gate B; 2026-08-24 staging create/update evidence is historical only. The current draft-only Frappe-side path is offline-verified Phase 1A; no live business-write execution is recorded. | Not production approval. Real Frappe permissions/transactions, live uncertain outcomes and audit durability remain unverified; production writes stay DENIED/PENDING. |
 | Sidebar / C; Bench/Docker / T | `frappe_app/frontend/src/App.vue`, `frappe_app/erpnext_ai_copilot/hooks.py:6` | Implemented Vue shell and preview; historical Node/stub-DOM coverage and session 13 preview report. **Live Bench/Desk install and packaged assets now demonstrated 2026-09-18** (Desk HTTP 200, built `copilot.bundle.7NJBDU3K.js` + css 200, `ask()` via session+CSRF) and fresh-site install/migrate 2026-09-19 (M6). Docker custom-image build never run. | **Partially demonstrated.** Real-browser transcript restore, authorized page context and streaming/realtime remain target work, as does Bench↔Docker install/update parity on one source. API live tests do not pass the release gate. |
 | RAGAS / C evaluation harness | `evaluation/ragas_eval.py:55`, `evaluation/ragas_eval.py:91` | Reported scoring 2026-09-08, recovered/logged 2026-09-09, on 2026-08-24 samples; CURRENT “RAGAS baseline” names sample/result artifacts. | Self-judge and missing rows limit interpretation; not an orchestration/auth/UI evaluation. See means below. |
 | Authenticated control / C | `service/auth.py:170`, `frappe_app/erpnext_ai_copilot/api.py:78` | **Implemented + demonstrated (bounded).** M2 change 20/21 tasks; live Desk/Frappe acceptance 12/12 PASS on `frontend` 2026-09-18 (authenticated `ask()`, no direct browser→inference traffic, server-derived user/site/persona, forged-field refusal, 401 fail-closed, minimal `/health`). | **Partially demonstrated.** Archived M2 task 6.3 was left unchecked as unverified; page-hint validation and Desk streaming/realtime/transcript restore remain missing. Persona derives from real Frappe roles; the execution scope is the generic authenticated value and grants nothing by itself. |

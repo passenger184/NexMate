@@ -15,10 +15,11 @@ browser-facing FastAPI accepts caller-selected mode/session identifiers
 roles and do not cover legacy/direct tools. Shared upstream ERPNext
 credentials do not establish the incoming user's permissions. Source-type
 tags are not ACLs, and localhost/CORS settings are not authentication.
-Proposals are process-local and write audit is appended after execution
-(`tools/erpnext_write.py:188`, `tools/erpnext_write.py:238`). The common
-provider call has no enforced private-data consent gate
-(`rag/generator.py:213`). These are gaps, not policy exceptions.
+The inference-side RAM proposal/audit path was deleted by Gate B; the current
+write proposals are Frappe-owned records with a fail-closed correlated audit
+ledger on the normalized path. The common provider call has no enforced
+private-data consent gate (`rag/generator.py:213`). These are gaps, not
+policy exceptions.
 
 The code-edit rules below describe the product tool. Documentation-only
 reconciliation does not invoke that tool or authorize repository commits;
@@ -61,12 +62,16 @@ this once":
 
 ## Standing operational constraints
 
-- **Separate read and write authority.** The Phase 5 ERPNext read tool
-  stays read-only. Phase 8 create/update is separately flag-gated by
-  `ERPNEXT_WRITE_ENABLED` at proposal and execution, staging-only under the
-  2026-08-24 ADR. Delete is deliberately unimplemented. Every write requires
-  explicit confirmation; multi-step work means individually approved
-  actions, never silent chaining.
+- **Separate read and write authority.** The ERPNext read client stays
+  read-only. Business writes are **draft-only and Frappe-side**: the site
+  policy (`NexMate Settings` plus allowlists) and the site-config staging
+  gate decide eligibility, and the session-authenticated normalized proposal
+  lifecycle is the only creation/decision/execution path. The legacy
+  inference `/tools/erpnext_write/*` routes and the RAM executor — including
+  the old `ERPNEXT_WRITE_ENABLED` switch — were removed by Gate B. Delete is
+  deliberately unimplemented. Every write requires explicit human approval;
+  multi-step work means individually approved actions, never silent chaining.
+  Gate B did not enable writes or execute any business transaction.
 - **Staging before production.** No production writes without a separate,
   explicit approval recorded in `DECISIONS.md`, including the intended
   environment. Release approval, an environment label, historical staging

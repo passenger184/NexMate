@@ -155,29 +155,6 @@ describe("answer rendering", () => {
     expect(html).toContain('class="cp-gutter"');
     expect(html).toContain("cp-diff-add");
     expect(html).toContain("cp-diff-del");
-    fx.unmount();
-  });
-
-  it("write-card title not uppercased", async () => {
-    const fx = await createFixture(true, (url) =>
-      url.endsWith("/tools/erpnext_write/propose")
-        ? jsonResp({
-            proposal_id: "w1",
-            action: "create",
-            doctype: "Customer",
-            name: "",
-            preview: { body: { a: 1 } },
-            reason: "r",
-            expires_minutes: 15,
-            env_label: "staging",
-          })
-        : jsonResp({}, false, 500),
-    );
-    fx.send('/newdoc Customer {"a": 1} :: reason here ok');
-    await fx.settle(15);
-    const title = fx.q(".cp-card-title");
-    expect(title.textContent).toContain("Proposed");
-    expect(title.textContent).not.toContain("PROPOSED");
     const rule = (source("frontend/src/styles/copilot.css").match(
       /#cp-root \.cp-card-title\s*\{[\s\S]*?\}/,
     ) || [""])[0];
@@ -207,29 +184,6 @@ describe("answer rendering", () => {
     const html = fx.q("#cp-messages").innerHTML;
     expect(html).toContain("cp-sweep");
     expect(html).toContain("a1b2c3d");
-    fx.unmount();
-  });
-
-  it("write card shows lowercase mono action", async () => {
-    const fx = await createFixture(true, (url) =>
-      url.endsWith("/tools/erpnext_write/propose")
-        ? jsonResp({
-            proposal_id: "w1",
-            action: "create",
-            doctype: "Customer",
-            name: "",
-            preview: { body: { a: 1 } },
-            reason: "r",
-            expires_minutes: 15,
-            env_label: "staging",
-          })
-        : jsonResp({}, false, 500),
-    );
-    fx.send('/newdoc Customer {"a": 1} :: reason here ok');
-    await fx.settle(15);
-    const html = fx.q("#cp-messages").innerHTML;
-    expect(html).toContain("<code>create</code>");
-    expect(html).not.toContain("CREATE");
     fx.unmount();
   });
 

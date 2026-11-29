@@ -5,7 +5,6 @@ import { useChatStore } from "../services/chatStore";
 import EditCard from "./EditCard.vue";
 import MarkdownBody from "./MarkdownBody.vue";
 import StreamStatus from "./StreamStatus.vue";
-import WriteCard from "./WriteCard.vue";
 
 const props = defineProps<{ message: ChatMessage }>();
 const store = useChatStore();
@@ -139,14 +138,7 @@ function regenerate(): void {
           {{ message.meta.expiresMinutes }} min
         </span>
       </div>
-      <EditCard
-        v-if="message.card.kind === 'edit'"
-        :proposal="message.card.proposal"
-      />
-      <WriteCard
-        v-else
-        :proposal="message.card.proposal"
-      />
+      <EditCard :proposal="message.card.proposal" />
     </template>
 
     <template v-else>

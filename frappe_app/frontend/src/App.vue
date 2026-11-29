@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
           <div class="cp-empty-hint">
             {{
               store.isPreview
-                ? "Tools: /read /search /explain /edit /newdoc /editdoc"
+                ? "Tools: /read /search /explain /edit"
                 : "Ask about ERPNext — answers cite their sources."
             }}
           </div>

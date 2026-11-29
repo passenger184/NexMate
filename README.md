@@ -353,15 +353,16 @@ Click the **AI** button (bottom-right). What you can do:
 | `/explain <error description>` | locates the code behind an error in this repo |
 | `/search <pattern>` · `/read <path>` | grep / read tools on this repo |
 | `/edit path :: find :: replace :: reason` | shows a **unified-diff approval card** — Approve & Commit applies it as its own git commit |
-| `/newdoc Customer {"customer_name": "...", "customer_type": "Individual", "customer_group": "Commercial"} :: reason` | shows an **ERPNext write card** — Approve creates the document live (staging!) |
-| `/editdoc Customer <name> {"customer_name": "new"} :: reason` | same flow for updates |
 
 In the preview only, the header switch selects **developer** or **employee**
 legacy behavior, not privileges. Preview is stateless: start-fresh clears
 locally with no server thread. The browser retains no conversation; the
 visible transcript is not restored after reload. Preview tools retain their
-existing confirmation/staging safeguards; preview access is not permission
-to write. The preview is not Bench proof.
+existing confirmation safeguards; the legacy `/newdoc` and `/editdoc`
+business-write commands were retired, and preview access is not permission
+to write. Business writes are draft-only proposals created and executed by
+the Frappe session; see `openspec/changes/desk-business-write-proposals/`.
+The preview is not Bench proof.
 
 ## Desk sidebar setup outline (unverified)
 

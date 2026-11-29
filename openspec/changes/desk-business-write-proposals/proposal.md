@@ -150,8 +150,17 @@ credential that can execute one, and never decides authorization.
 - Tests: new policy/proposal/executor/API/audit suites and updated gateway,
   durable, hardening, contract and boundary tests.
 - OpenSpec: this change's five backend capability deltas plus ADR draft.
-- **Not touched:** `frappe_app/public/**`, `frappe_app/erpnext_ai_copilot/public/**`,
-  `frappe_app/erpnext_ai_copilot/hooks.py`, frontend/Vue worktree, Docker.
+- **Gate B UI exception (owner-approved):** tasks 7.5 and 7.5a retire the
+  legacy business-write affordances only. That exception is limited to
+  `frappe_app/frontend/src/services/chatStore.ts`, `App.vue`,
+  `components/Message.vue`, `components/WriteCard.vue`, `lib/types.ts`, the
+  two affected Vitest specs, and
+  `frappe_app/erpnext_ai_copilot/public/legacy/{copilot.legacy.js,copilot.legacy.test.cjs}`.
+  It adds no proposal, approval or execution UI and does not modernize the
+  frontend.
+- **Still not touched:** `frappe_app/erpnext_ai_copilot/hooks.py`, DocTypes,
+  patches, migrations, durable Frappe proposal/policy/executor code, Docker,
+  and the durable business-write UI (a separate future milestone).
 - No runtime code, schema, test, commit, push, migration or model call in
   Phase 0.
 

@@ -33,7 +33,6 @@ import type {
   ProviderSpec,
   Theme,
   Turn,
-  WriteProposal,
 } from "../lib/types";
 import {
   DESK_UNAVAILABLE,
@@ -913,49 +912,9 @@ export function createChatStore(): ChatStore {
       requestScrollBottom();
       return;
     }
-    if (command === "/newdoc" || command === "/editdoc") {
-      const match = rest.match(
-        /^(\S+)\s+(?:([\s\S]*?)\s+)?(\{[\s\S]*\})\s*::\s*(.+)$/,
-      );
-      if (!match) {
-        fillAssistant(
-          message,
-          `Usage: \`${command} Doctype ${
-            command === "/editdoc" ? "[name] " : ""
-          }{"json": "payload"} :: reason\``,
-        );
-        return;
-      }
-      const doctype = match[1];
-      const name = command === "/editdoc" ? match[2] || "" : "";
-      let payload: unknown;
-      try {
-        payload = JSON.parse(match[3]);
-      } catch {
-        fillAssistant(message, "Payload is not valid JSON.");
-        return;
-      }
-      const proposal = (await post("/tools/erpnext_write/propose", {
-        action: command === "/newdoc" ? "create" : "update",
-        doctype,
-        name: name || undefined,
-        payload,
-        reason: match[4],
-      })) as WriteProposal;
-      message.content = "";
-      message.status = "done";
-      message.meta = {
-        route: "erpnext write",
-        expiresMinutes: proposal.expires_minutes,
-      };
-      message.card = { kind: "write", proposal };
-      message.actions = undefined;
-      requestScrollBottom();
-      return;
-    }
     fillAssistant(
       message,
-      "Unknown command. Available: `/read /search /explain /edit /newdoc /editdoc`",
+      "Unknown command. Available: `/read /search /explain /edit`",
     );
   }
 

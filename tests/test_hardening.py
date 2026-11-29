@@ -329,51 +329,6 @@ class ReconciliationReadbackTest(unittest.TestCase):
         self.assertTrue(any(e["action"] == "reconciled" for e in entries))
 
 
-class BusinessWriteRealPathTest(unittest.TestCase):
-    def setUp(self):
-        os.environ["NEXMATE_DURABLE_FALLBACK"] = "1"
-        os.environ["NEXMATE_TEST_USER"] = "bw_user"
-        os.environ["NEXMATE_TEST_SITE"] = "bw_site"
-        proposals.clear_fallback()
-        audit.clear_fallback()
-
-    def tearDown(self):
-        proposals.clear_fallback()
-        audit.clear_fallback()
-
-    def test_execute_approved_write_calls_send_mocked(self):
-        from tools import erpnext_write as ew
-        with mock.patch.object(ew, "_send", return_value={"name": "CUST-001"}) as mock_send:
-            with mock.patch.object(ew, "validate_payload_against_schema", return_value=None):
-                with mock.patch.object(ew.config, "ERPNEXT_WRITE_ENABLED", True):
-                    result = ew.execute_approved_write("POST", "Customer", {"customer_name": "Test"})
-                    self.assertEqual(result["name"], "CUST-001")
-                    mock_send.assert_called_once_with("POST", "Customer", {"customer_name": "Test"})
-
-    def test_inference_cannot_directly_mutate_without_durable(self):
-        # Durable proposals must not populate the legacy RAM store; inference
-        # service apply requires durable approval (covered by legacy test).
-        from tools import erpnext_write as ew
-        p = proposals.create_proposal(
-            operation="code_edit", target="hard.py", payload="x", diff_preview="d", reason="r")
-        self.assertNotIn(p["proposal_id"], ew._PROPOSALS)
-
-    def test_writes_disabled_denied(self):
-        from tools import erpnext_write as ew
-        with mock.patch.object(ew.config, "ERPNEXT_WRITE_ENABLED", False):
-            with self.assertRaises(ew.WriteRefusal) as ctx:
-                ew.execute_approved_write("POST", "Customer", {"x": 1})
-            self.assertEqual(ctx.exception.category, "writes_disabled")
-
-    def test_no_arbitrary_write_endpoint(self):
-        from tools import erpnext_write as ew
-        with mock.patch.object(ew.config, "ERPNEXT_WRITE_ENABLED", True):
-            with self.assertRaises(ew.WriteRefusal):
-                ew.execute_approved_write("DELETE", "Customer", {})
-            with self.assertRaises(ew.WriteRefusal):
-                ew.execute_approved_write("POST", "http://evil/api", {})
-
-
 class PackagingTest(unittest.TestCase):
     def test_hooks_has_required_metadata(self):
         import ast

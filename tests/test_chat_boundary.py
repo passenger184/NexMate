@@ -34,12 +34,10 @@ class ChatBoundaryTest(unittest.TestCase):
         self.forbidden = []
         for obj, names in (
             (main.retriever, ("get_index", "get_chroma_collection", "_get_embed_model")),
-            (main.erpnext_tool, ("call_method", "get_document", "get_doctype_schema", "list_documents")),
             (main.files, ("read_project_file",)),
             (main.search_tool, ("search_project", "list_project_files")),
             (main.explain_tool, ("locate_and_explain",)),
             (main.edit_tool, ("propose_edit", "apply_edit")),
-            (main.erpnext_write_tool, ("propose_write", "apply_write")),
             (orchestrator, ("get_instance_versions",)),
         ):
             for name in names:
@@ -445,9 +443,9 @@ class ChatBoundaryTest(unittest.TestCase):
         expected = {"/ask", "/orchestrate", "/provider/test", "/provider/models", "/health",
                     "/tools/read_file", "/tools/search", "/tools/explain",
                     "/tools/propose_edit", "/tools/apply_edit",
-                    "/tools/erpnext_write/propose", "/tools/erpnext_write/apply",
                     "/ui", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
-        for retired in main.RETIRED_ERPNEXT_READ_ROUTES:
+        for retired in (main.RETIRED_ERPNEXT_READ_ROUTES
+                        + main.RETIRED_LEGACY_WRITE_ROUTES):
             self.assertNotIn(retired, expected, retired)
         self.assertEqual({route.path for route in main.app.routes}, expected)
         for path, method in itertools.product(expected - {"/health"} | {"/unknown", "/health/"},
@@ -456,6 +454,19 @@ class ChatBoundaryTest(unittest.TestCase):
                 "Origin": "http://localhost", "Access-Control-Request-Method": "POST"})
             self.assertEqual(response.status_code, 401, path)
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+
+    def test_retired_write_routes_are_unknown_operations(self) -> None:
+        """Gate B: the direct write routes are gone, not merely disabled."""
+        paths = {route.path for route in main.app.routes
+                 if hasattr(route, "path")}
+        for retired in main.RETIRED_LEGACY_WRITE_ROUTES:
+            self.assertNotIn(retired, paths, retired)
+            self.assertNotIn(retired, main.app.openapi()["paths"], retired)
+            with_key = self.client.post(
+                retired, json={}, headers={"X-NexMate-Key": KEY})
+            self.assertEqual(with_key.status_code, 404, retired)
+            without_key = self.client.post(retired, json={})
+            self.assertEqual(without_key.status_code, 401, retired)
 
     def test_invalid_request_body_is_not_reflected(self) -> None:
         response = self.client.post("/orchestrate", content='{"user":"' + KEY,

@@ -1636,25 +1636,7 @@
         renderEditCard(m, r);
       });
     }
-    if (cmd === "/newdoc" || cmd === "/editdoc") {
-      // /newdoc Doctype {"json": ...} :: reason
-      // /editdoc Doctype name {"json": ...} :: reason
-      var m2 = rest.match(/^(\S+)\s+(?:([\s\S]*?)\s+)?(\{[\s\S]*\})\s*::\s*(.+)$/);
-      if (!m2)
-        return fillAssistant(m, "Usage: <code>" + cmd +
-          " Doctype [name] {\"json\": \"payload\"} :: reason</code>");
-      var dt = m2[1], nm = (cmd === "/editdoc" ? (m2[2] || "") : ""),
-          js = m2[3], rs = m2[4];
-      var payload;
-      try { payload = JSON.parse(js); }
-      catch (e) { return fillAssistant(m, "Payload is not valid JSON."); }
-      return post("/tools/erpnext_write/propose", {
-        action: cmd === "/newdoc" ? "create" : "update",
-        doctype: dt, name: nm || undefined,
-        payload: payload, reason: rs,
-      }).then(function (r) { renderWriteCard(m, r); });
-    }
-    fillAssistant(m, "Unknown command. Available: <code>/read /search /explain /edit /newdoc /editdoc</code>");
+    fillAssistant(m, "Unknown command. Available: <code>/read /search /explain /edit</code>");
   }
 
   // ---------- approval cards ----------
@@ -1715,30 +1697,6 @@
     if (r.memory && r.memory.indexed)
       card.appendChild(el("div", "cp-memorynote",
         "Indexed as project memory (" + esc(r.memory.url_or_path) + ")"));
-  }
-
-  function renderWriteCard(m, proposal) {
-    var card = el("div", "cp-card");
-    card.appendChild(el("div", "cp-card-title",
-      "Proposed <code>" + esc(String(proposal.action).toLowerCase()) +
-      "</code> on live ERPNext — <code>" + esc(proposal.doctype) +
-      (proposal.name ? "/" + esc(proposal.name) : "") + "</code>" +
-      ' <span class="cp-envlabel">' + esc(proposal.env_label) + "</span>"));
-    card.appendChild(el("pre", "cp-writepreview",
-      JSON.stringify(proposal.preview.body, null, 2)));
-    card.appendChild(el("div", "cp-reasonline",
-      "Reason: " + esc(proposal.reason)));
-    approveBar(card, {
-      path: "/tools/erpnext_write/apply",
-      body: { proposal_id: proposal.proposal_id, confirmed: true },
-    });
-    m.innerHTML = "";
-    m.classList.remove("cp-streaming");
-    m.appendChild(el("div", "cp-meta-row",
-      '<span class="cp-route">erpnext write, one-shot, expires in ' +
-      proposal.expires_minutes + ' min</span>'));
-    m.appendChild(card);
-    scrollBottom();
   }
 
   // ---------- input handling ----------
@@ -1823,7 +1781,7 @@
       box.appendChild(chip);
     });
     box.appendChild(el("div", "cp-empty-hint",
-      isPreview ? "Tools: /read /search /explain /edit /newdoc /editdoc"
+      isPreview ? "Tools: /read /search /explain /edit"
                 : "Ask about ERPNext — answers cite their sources."));
     S.els.messages.appendChild(box);
   }

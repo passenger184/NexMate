@@ -1,11 +1,14 @@
-"""M5 legacy-replacement negative suite — 6.4
+"""Legacy-replacement negative suite.
 
-Proves direct inference tool/proposal/apply paths are refused before execution
-and the confined executor boundary is not bypassable, plus G3/G4 regressions.
+Proves direct inference tool/proposal/apply paths are refused before execution,
+the confined executor boundary is not bypassable, and (Gate B) the retired
+business-write routes and RAM executor are gone rather than disabled.
 """
 
+import importlib.util
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 from fastapi.testclient import TestClient
 
@@ -69,6 +72,43 @@ class LegacyReplacementTest(unittest.TestCase):
                                 headers={"X-NexMate-Key": "9f81ba760235e4cd7b60a19dca57e8234802bf6159ce743a182b9fdce03657a4"})
         self.assertEqual(resp.status_code, 404)
         self.assertIn("unknown_proposal", resp.text)
+
+    def test_retired_write_routes_are_unknown_operations(self):
+        key = os.environ["NEXMATE_SERVICE_KEY"]
+        for path in main.RETIRED_LEGACY_WRITE_ROUTES:
+            with self.subTest(path=path):
+                authenticated = self.client.post(path, json={},
+                                                 headers={"X-NexMate-Key": key})
+                self.assertEqual(authenticated.status_code, 404)
+                self.assertEqual(self.client.post(path, json={}).status_code, 401)
+
+    def test_legacy_write_transport_module_is_absent(self):
+        self.assertIsNone(importlib.util.find_spec("tools.erpnext_write"))
+        self.assertFalse(hasattr(main, "erpnext_write_tool"))
+        self.assertFalse(hasattr(main, "erpnext_tool"))
+
+    def test_no_inference_source_reaches_a_legacy_write_transport(self):
+        root = Path(main.__file__).resolve().parent
+        for path in sorted(root.glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            for forbidden in ("execute_approved_write", "propose_write",
+                              "apply_write", "erpnext_write_tool"):
+                self.assertNotIn(forbidden, source, f"{path.name}: {forbidden}")
+
+    def test_ui_sources_reference_no_legacy_write_path(self):
+        root = Path(main.__file__).resolve().parent.parent
+        frontend = root / "frappe_app" / "frontend"
+        sources = sorted(frontend.joinpath("src").rglob("*"))
+        sources += sorted(frontend.joinpath("tests").rglob("*"))
+        sources.append(root / "frappe_app" / "erpnext_ai_copilot" / "public"
+                       / "legacy" / "copilot.legacy.js")
+        for path in sources:
+            if not path.is_file() or path.suffix not in {".ts", ".vue", ".js"}:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for forbidden in ("/tools/erpnext_write", "renderWriteCard",
+                              "/newdoc", "/editdoc"):
+                self.assertNotIn(forbidden, source, f"{path.name}: {forbidden}")
 
     def test_confined_executor_boundary_not_bypassable(self):
         # Try to execute a proposal that targets outside project root — should be denied

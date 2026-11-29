@@ -85,18 +85,6 @@ NLU_MIN_CONFIDENCE = float(os.environ.get("NLU_MIN_CONFIDENCE", "0.5"))
 # Answer generation keeps its own longer budget inside rag/generator.
 NLU_TIMEOUT_SECONDS = float(os.environ.get("NLU_TIMEOUT_SECONDS", "20"))
 
-# --- ERPNext writes (Phase 8, guarded) ------------------------------------------
-# Writes are REFUSED unless this was deliberately set in .env. Pointing
-# ERPNEXT_BASE_URL at a production system additionally requires an explicit
-# approval decision logged in DECISIONS.md before enabling (SECURITY.md).
-ERPNEXT_WRITE_ENABLED = os.environ.get(
-    "ERPNEXT_WRITE_ENABLED", "false").lower() == "true"
-ERPNEXT_ENV_LABEL = os.environ.get("ERPNEXT_ENV_LABEL", "unspecified")
-ERPNEXT_WRITE_TTL_MINUTES = int(
-    os.environ.get("ERPNEXT_WRITE_TTL_MINUTES", "15"))
-ERPNEXT_WRITE_MAX_PAYLOAD_BYTES = 100_000
-ERPNEXT_WRITE_AUDIT_LOG = DATA_DIR / "erpnext_writes.jsonl"
-
 # --- Doc corpus ----------------------------------------------------------
 SITEMAP_URL = "https://docs.frappe.io/sitemap.xml"
 

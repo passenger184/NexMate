@@ -161,23 +161,27 @@ Bench, migration or execution.
       The inference `/tools/erpnext_write/*` routes, raw `create_proposal`
       business-write callers, `write_scope`/intent, and preview-card
       disablement remain Phase 1B work.
-- [ ] 7.1 Guard the M5 Frappe methods: `create_tool_proposal` code-edit only;
+- [x] 7.1 Guard the M5 Frappe methods: `create_tool_proposal` code-edit only;
       `approve_tool_proposal`/`reject_tool_proposal` refuse `business_write`;
       `execute_tool_proposal` refuses before executor selection; delete the
       business-write branch; `create_proposal` refuses raw `business_write`.
-- [ ] 7.2 Add the negative test: an authenticated user cannot create, approve
+- [x] 7.2 Add the negative test: an authenticated user cannot create, approve
       or execute a business write through the legacy methods.
-- [ ] 7.3 Remove `/tools/erpnext_write/propose|apply` direct execution routes.
-- [ ] 7.4 Retire the `tools/erpnext_write.apply_write` RAM path; no RAM
+- [x] 7.3 Remove `/tools/erpnext_write/propose|apply` direct execution routes.
+- [x] 7.4 Retire the `tools/erpnext_write.apply_write` RAM path; no RAM
       business-write execution.
-- [ ] 7.5 Disable the old preview `/newdoc`/`/editdoc` write cards in the same
+- [x] 7.5 Disable the old preview `/newdoc`/`/editdoc` write cards in the same
       phase (owner approval required for `frappe_app/public/**`).
-- [ ] 7.5a Update or retire the 138-check write-card harness assertion in the
+- [x] 7.5a Update or retire the 138-check write-card harness assertion in the
       same approved `frappe_app/public/**` exception; preserve the parity floor
       and coordinate with the Vue worktree.
-- [ ] 7.6 Update route inventory, endpoint-access-control tests and
+- [x] 7.6 Update route inventory, endpoint-access-control tests and
       `test_legacy_replacement`.
-- [ ] 7.7 Verify no direct inference/service-key write can execute.
+- [x] 7.7 Verify no direct inference/service-key write can execute.
+      Evidence: `RETIRED_LEGACY_WRITE_ROUTES`, a 404-with-key/401-without test,
+      `tools.erpnext_write` deleted (module absent, no inference write
+      transport), `test_legacy_replacement` absence/UI-source scans, and the
+      Vue/legacy preview retirements. See `verification-notes.md`, "Gate B".
 
 ## 8. Cross-cutting tests and validation
 

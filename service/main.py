@@ -52,8 +52,6 @@ from service.auth import (
 )
 from service.provider_sync import check_provider
 from tools import edit as edit_tool
-from tools import erpnext as erpnext_tool
-from tools import erpnext_write as erpnext_write_tool
 from tools import explain as explain_tool
 from tools import files
 from tools.contracts import validate_bounded_inputs as _validate_contract_inputs
@@ -266,39 +264,6 @@ class OrchestrateResponse(BaseModel):
     turn_count: int | None = None
     condensed_question: str | None = None
     write_intent: dict[str, Any] | None = None
-
-
-class ErpnextWriteProposeRequest(BaseModel):
-    action: Literal["create", "update"]
-    doctype: str = Field(min_length=1, max_length=140)
-    payload: dict
-    reason: str = Field(min_length=10, max_length=1000)
-    name: str | None = Field(None, max_length=140)
-
-
-class ErpnextWriteProposalResponse(BaseModel):
-    proposal_id: str
-    action: str
-    doctype: str
-    name: str
-    preview: dict
-    reason: str
-    expires_minutes: int
-    env_label: str
-
-
-class ErpnextWriteApplyRequest(BaseModel):
-    proposal_id: str = Field(min_length=4, max_length=64)
-    confirmed: bool
-
-
-class ErpnextWriteApplyResponse(BaseModel):
-    applied: bool
-    action: str
-    doctype: str
-    name: str
-    result: dict
-    audited: bool
 
 
 @asynccontextmanager
@@ -606,17 +571,6 @@ def tools_apply_edit(req: ApplyEditRequest) -> EditApplyResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _erpnext_http_error(exc: Exception) -> HTTPException:
-    if isinstance(exc, erpnext_tool.ErpnextUnavailable):
-        return HTTPException(status_code=503, detail=str(exc))
-    if isinstance(exc, erpnext_tool.ErpnextApiError) and exc.status != 413:
-        return HTTPException(status_code=exc.status,
-                             detail=f"ERPNext: {exc}")
-    if isinstance(exc, erpnext_tool.ErpnextApiError):
-        return HTTPException(status_code=413, detail=str(exc))
-    return HTTPException(status_code=500, detail=str(exc))
-
-
 #: The three legacy ERPNext read routes were REMOVED by
 #: `retire-chat-only-developer-capability-model`. They returned the shared
 #: account's data — including a complete DocType document with its
@@ -630,6 +584,13 @@ def _erpnext_http_error(exc: Exception) -> HTTPException:
 #: lookup) and is no longer reachable from any Frappe-attributed business-user
 #: path.
 RETIRED_ERPNEXT_READ_ROUTES = ("/tools/erpnext/schema", "/tools/erpnext/document", "/tools/erpnext/list")
+
+#: The direct business-write inference routes were REMOVED by
+#: `desk-business-write-proposals` (Gate B). They executed with a service
+#: credential and no authenticated Frappe identity, so they are retired rather
+#: than retained. Requests to them are unknown operations; business writes
+#: exist only through the session-authenticated Frappe proposal lifecycle.
+RETIRED_LEGACY_WRITE_ROUTES = ("/tools/erpnext_write/propose", "/tools/erpnext_write/apply")
 
 
 # --- Incremental answer delivery (x-style-desk-chat-ui) ---------------------
@@ -984,176 +945,3 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         condensed_question=condensed,
         write_intent=result.get("write_intent"),
     )
-
-
-_WRITE_REFUSAL_STATUS = {
-    "writes_disabled": 403,
-    "unsupported_action": 400,
-    "bad_request": 400,
-    "bad_reason": 400,
-    "payload_too_large": 413,
-    "unknown_fields": 400,
-    "doctype_missing": 404,
-    "confirmation_required": 400,
-    "unknown_proposal": 404,
-    "expired_proposal": 410,
-}
-
-
-def _write_refusal_as_http(exc) -> HTTPException:
-    return HTTPException(
-        status_code=_WRITE_REFUSAL_STATUS.get(exc.category, 400),
-        detail=f"[{exc.category}] {exc.detail}",
-    )
-
-
-@app.post("/tools/erpnext_write/propose",
-          response_model=ErpnextWriteProposalResponse)
-def tools_erpnext_write_propose(
-        req: ErpnextWriteProposeRequest) -> ErpnextWriteProposalResponse:
-    """M5 durable business-write proposal — Frappe-owned, immutable, audited.
-
-    Validates via the same Phase 8 gates (write flag, allowed actions,
-    reason, payload caps, pre-flight schema validation), then persists as a
-    durable proposal. The returned proposal_id is durable; legacy RAM ids
-    are no longer honored for execution.
-    """
-    try:
-        _validate_contract_inputs("business_write", {"doctype": req.doctype, "action": req.action, "fields": req.payload})
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"[bad_request] {exc}") from exc
-    try:
-        tmp = erpnext_write_tool.propose_write(
-            req.action, req.doctype, req.payload, req.reason, req.name)
-    except erpnext_write_tool.WriteRefusal as exc:
-        raise _write_refusal_as_http(exc) from exc
-    except (erpnext_tool.ErpnextUnavailable,
-            erpnext_tool.ErpnextApiError) as exc:
-        raise _erpnext_http_error(exc) from exc
-    # Persist durably
-    try:
-        from frappe_app.erpnext_ai_copilot.proposals import create_proposal
-        import json
-        # Payload for durable is the exact preview the user approved (method/url/body)
-        payload_str = json.dumps(tmp, sort_keys=True)
-        durable = create_proposal(
-            operation="business_write",
-            target=f"{req.doctype}:{req.name or 'new'}",
-            payload=payload_str,
-            diff_preview=json.dumps(tmp.get("preview") or tmp),
-            reason=req.reason,
-            preconditions={"idempotency_key": tmp["proposal_id"], "doctype": req.doctype},
-        )
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _write_refusal_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # Return original preview but with durable proposal_id for execution
-    tmp["proposal_id"] = durable["proposal_id"]
-    return ErpnextWriteProposalResponse(**tmp)
-
-
-@app.post("/tools/erpnext_write/apply",
-          response_model=ErpnextWriteApplyResponse)
-def tools_erpnext_write_apply(
-        req: ErpnextWriteApplyRequest) -> ErpnextWriteApplyResponse:
-    """M5 durable-approved-only business write — legacy RAM apply removed.
-
-    Requires durable approval via Frappe. Direct browser→inference apply
-    without durable approval is refused. Executes the exact approved payload
-    with permission recheck and correlated audit.
-    """
-    if not req.confirmed:
-        raise HTTPException(status_code=400, detail="[confirmation_required] apply requires confirmed=true")
-    try:
-        from frappe_app.erpnext_ai_copilot.proposals import get_proposal, execute_proposal
-        proposal = get_proposal(req.proposal_id)
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _write_refusal_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=404, detail=f"[unknown_proposal] {exc}") from exc
-    if proposal.get("status") != "approved":
-        raise HTTPException(status_code=400, detail=f"[bad_status] Proposal not approved (status={proposal.get('status')}) — durable approval required")
-    # Execute via durable with recheck — real path through existing abstraction.
-    # Inference never writes directly; only the approved exact payload is sent.
-    def _executor(proposal_dict):
-        try:
-            import json
-            from tools import erpnext_write as ew
-            pre = proposal_dict.get("preconditions") or {}
-            if pre.get("force_uncertain"):
-                return "uncertain", {"reason": "simulated timeout"}
-            # Durable payload is JSON preview from propose_write (method/url/body)
-            try:
-                stored = json.loads(proposal_dict.get("payload") or "{}")
-            except Exception as e:
-                return "failed", {"error": f"invalid payload JSON: {e}"}
-            preview = stored.get("preview") or {}
-            if not preview:
-                try:
-                    preview = json.loads(proposal_dict.get("diff_preview") or "{}")
-                except Exception:
-                    preview = {}
-            method = preview.get("method") or stored.get("method")
-            body = preview.get("body") or stored.get("body") or stored.get("fields") or {}
-            url = preview.get("url") or ""
-            path = ""
-            if "/api/resource/" in url:
-                path = url.split("/api/resource/", 1)[1]
-            else:
-                # Reconstruct from doctype/name for offline tests without URL
-                from urllib.parse import quote
-                doctype = stored.get("doctype") or preview.get("doctype") or ""
-                name = stored.get("name") or preview.get("name") or ""
-                action = stored.get("action") or "create"
-                if not doctype:
-                    return "failed", {"error": "missing doctype in approved payload"}
-                doc_seg = quote(str(doctype).strip(), safe="")
-                path = doc_seg if action == "create" else f"{doc_seg}/{quote(str(name).strip(), safe='')}"
-            if not isinstance(body, dict):
-                return "failed", {"error": "approved body must be JSON object"}
-            # Re-validate schema (same contract, mocked offline) before send
-            try:
-                doctype_for_schema = stored.get("doctype") or preview.get("doctype") or ""
-                if doctype_for_schema:
-                    ew.validate_payload_against_schema(doctype_for_schema, body)
-            except Exception as e:
-                if hasattr(e, "category"):
-                    return "denied", {"error": str(e)}
-                return "failed", {"error": str(e)}
-            # Controlled execution (mocked offline via ew._send; no real write here)
-            try:
-                result = ew.execute_approved_write(method, path, body)
-            except Exception as e:
-                if "timeout" in str(e).lower() or "uncertain" in str(e).lower():
-                    return "uncertain", {"error": str(e)}
-                if hasattr(e, "category"):
-                    return "denied", {"error": str(e)}
-                return "failed", {"error": str(e)}
-            return "succeeded", {"result": result, "path": path}
-        except Exception as e:
-            if "timeout" in str(e).lower():
-                return "uncertain", {"error": str(e)}
-            return "failed", {"error": str(e)}
-    try:
-        result = execute_proposal(req.proposal_id, executor_fn=_executor)
-        if result.get("status") not in ("succeeded", "reconciled"):
-            raise HTTPException(status_code=400, detail=f"[{result.get('status')}] execution did not succeed")
-        # Craft response matching ErpnextWriteApplyResponse
-        import json as _json
-        try:
-            preview = _json.loads(result.get("diff_preview") or "{}")
-            action = preview.get("action") or result.get("operation", "create")
-            doctype = preview.get("doctype") or result.get("target", "").split(":")[0]
-            name = preview.get("name") or "durable"
-        except Exception:
-            action = "create"
-            doctype = result.get("target", "").split(":")[0] or "DocType"
-            name = "durable"
-        return ErpnextWriteApplyResponse(applied=True, action=action, doctype=doctype, name=name, result={"durable": True}, audited=True)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _write_refusal_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=400, detail=str(exc)) from exc

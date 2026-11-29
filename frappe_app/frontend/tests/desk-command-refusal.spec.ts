@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createFixture, deskRouter } from "./harness";
 
-const COMMANDS = ["/read", "/search", "/explain", "/edit", "/newdoc", "/editdoc"];
+const COMMANDS = ["/read", "/search", "/explain", "/edit"];
 
 async function refuse(command: string, suffix: string) {
   const fx = await createFixture(false, deskRouter());

@@ -451,3 +451,85 @@ implemented in this commit; classifier behaviour is frozen as audited.
 Still unverified (separate gates): real Frappe transaction/permission
 behaviour, controller hook timing, concurrent target locks and live provider
 latency. No write was executed.
+
+### Gate B — legacy business-write retirement (2026-11-29)
+
+Owner-authorized autonomous completion. Scope: tasks 7.1–7.7 only. No Bench,
+migration, dependency install, container, staging/production access or live
+ERPNext read/write was performed.
+
+**Backend.**
+- `service/main.py`: removed `/tools/erpnext_write/propose` and
+  `/tools/erpnext_write/apply`, their four request/response models,
+  `_WRITE_REFUSAL_STATUS`, `_write_refusal_as_http`, `_erpnext_http_error`, and
+  the now-unused `tools.erpnext` / `tools.erpnext_write` imports. Added
+  `RETIRED_LEGACY_WRITE_ROUTES` beside `RETIRED_ERPNEXT_READ_ROUTES`.
+- `tools/erpnext_write.py` **deleted** (297 lines): the RAM `_PROPOSALS` dict,
+  `propose_write`, `execute_approved_write`, `apply_write`, `_send`, legacy
+  credential helper, JSONL audit and payload validation are gone. No inference
+  HTTP business-write transport remains.
+- `config.py`: removed the five dead legacy write settings
+  (`ERPNEXT_WRITE_ENABLED`, `ERPNEXT_ENV_LABEL`,
+  `ERPNEXT_WRITE_TTL_MINUTES`, `ERPNEXT_WRITE_MAX_PAYLOAD_BYTES`,
+  `ERPNEXT_WRITE_AUDIT_LOG`); no code consumer remained.
+- `tests/test_erpnext_write.py` **deleted** (10 tests) and
+  `BusinessWriteRealPathTest` removed from `tests/test_hardening.py`
+  (4 tests), because their subject was deleted.
+
+**Replacement coverage (5 new tests).**
+- `test_chat_boundary.test_retired_write_routes_are_unknown_operations`:
+  both paths absent from the route table and OpenAPI, **404** with a valid
+  service key, **401** without.
+- `test_legacy_replacement`: retired-route 404/401 (same assertions at the
+  client level), `tools.erpnext_write` not importable, `service.main` has no
+  `erpnext_write_tool`/`erpnext_tool`, no `service/*.py` references
+  `execute_approved_write`/`propose_write`/`apply_write`, and no Vue/legacy
+  preview source references `/tools/erpnext_write`, `renderWriteCard`,
+  `/newdoc` or `/editdoc`.
+- `test_u5_read_boundary`: the credential-consumer assertions now prove the
+  legacy write module is absent and the read client is retained only for the
+  version lookup. Read-only `tools/erpnext.py` is unchanged.
+
+**Vue frontend (task 7.5).** Removed the `/newdoc`/`/editdoc` branches and
+their propose calls from `chatStore.ts`, the two advertising hints, the
+`WriteCard.vue` component and the `WriteProposal`/`kind:"write"` message
+types. `EditCard.vue`, `ApprovalBar.vue` and `DiffViewer.vue` are unchanged;
+code-edit proposals keep their path. No durable-write proposal UI was added.
+
+**Legacy preview (task 7.5a, Option B).** Removed the two command handlers,
+`renderWriteCard`, and the command advertising from `copilot.legacy.js`; the
+harness export list, Desk command/card loops and the old lowercase-action case
+were retired. Six assertions were removed with the removed capability
+(4 Desk command-refusal pairs, 1 Desk write-card render, 1 lowercase write
+action). Two replacement checks assert that `/newdoc` and `/editdoc` are
+unknown commands, make zero fetches and render no approval bar.
+Harness: **134 PASS / 0 FAIL** (138 − 6 + 2).
+
+**Scope.** `proposal.md` now records the owner-approved Gate B UI exception and
+keeps every other exclusion (hooks, DocTypes, patches, migrations, durable
+Frappe policy/executor, Docker, durable-write UI).
+`SECURITY.md`, `ARCHITECTURE.md` and `README.md` were reconciled: the legacy
+`ERPNEXT_WRITE_ENABLED` safeguard and RAM executor descriptions are retired and
+replaced with the draft-only, Frappe-side lifecycle.
+
+**Verification (offline, project `.venv`, dotenv and bytecode disabled).**
+- Focused Gate A/B suite (8 modules): **318 tests OK** (317 + the new route
+  test).
+- Full discovery: **989 tests OK (1 skipped)** — 998 − 14 removed with their
+  subject + 5 replacements.
+- Legacy harness: **134 PASS / 0 FAIL**; `node --check` clean on both files.
+- Strict OpenSpec: change valid; changes 3 passed / 0 failed; specs 18
+  passed / 0 failed.
+- `git diff --check` clean; secret scan clean.
+
+**Compiled assets.** No Vue build output is tracked: `public/preview/copilot.js`,
+`public/preview/copilot.css` and `public/dist/` are gitignored. The only tracked
+bundle is the legacy IIFE, which was edited directly and syntax-checked. A
+production `yarn build` was not run because `frappe_app/node_modules` is absent
+and installing is not authorized; a future build regenerates the gitignored
+preview assets from the updated Vue sources.
+
+**Skipped / not verified.** Vitest (dependencies absent), live Frappe
+permissions/transactions/rollback, audit durability, concurrent locking,
+migration preflight and any staging/production behavior. Production writes
+remain DENIED/PENDING; no write was executed.

@@ -274,7 +274,7 @@ function createFixture(preview, fetcher, seed, opts) {
   const ending = source.lastIndexOf("})();");
   if (ending < 0) throw new Error("Missing bundle closure");
   vm.runInContext(source.slice(0, ending) +
-    "globalThis.cardRenderers = { renderEditCard, renderWriteCard, formatHistoryDate, clampDrawerWidth, clampDrawerHeight };\n" +
+    "globalThis.cardRenderers = { renderEditCard, formatHistoryDate, clampDrawerWidth, clampDrawerHeight };\n" +
     source.slice(ending), context, { filename: BUNDLE });
   return {
     document: documentStub, store, calls, context, window: windowStub,
@@ -542,7 +542,7 @@ async function testDesk() {
       desk.q("#cp-messages").innerHTML.includes("Desk answer"));
   }
 
-  for (const command of ["/read", "/search", "/explain", "/edit", "/newdoc", "/editdoc"]) {
+  for (const command of ["/read", "/search", "/explain", "/edit"]) {
     for (const suffix of ["", " synthetic arguments"]) {
       const before = desk.calls.length;
       desk.send(command + suffix);
@@ -556,8 +556,6 @@ async function testDesk() {
   const beforeCards = desk.calls.length;
   for (const [renderer, proposal] of [
     ["renderEditCard", { path: "synthetic.py", diff: "-old\n+new", proposal_id: "stale-edit", expires_minutes: 15 }],
-    ["renderWriteCard", { action: "create", doctype: "Customer", name: "", env_label: "staging",
-      preview: { body: {} }, reason: "synthetic", proposal_id: "stale-write", expires_minutes: 15 }],
   ]) {
     const message = makeEl("div", {});
     desk.q("#cp-messages").appendChild(message);
@@ -1227,21 +1225,21 @@ async function testDesk() {
   check("approve adds sweep + committed ref",
     html3.includes("cp-sweep") && html3.includes("a1b2c3d"));
 
-  // 5. /newdoc title uses lowercase mono action, no toUpperCase
-  fetchImpl = (url, opts) => {
-    if (url.endsWith("/tools/erpnext_write/propose"))
-      return jsonResp({ proposal_id: "w1", action: "create",
-        doctype: "Customer", name: "", preview: { body: { a: 1 } },
-        reason: "r", expires_minutes: 15, env_label: "staging" });
-    return jsonResp({}, false, 500);
-  };
-  documentStub.body.querySelector("#cp-input").value =
-    '/newdoc Customer {"a": 1} :: reason here ok';
-  q("#cp-send").click();
-  await tick(30);
-  const html4 = q("#cp-messages").innerHTML;
-  check("write card shows lowercase mono action",
-    html4.includes("<code>create</code>") && !html4.includes("CREATE"));
+  // 5. Gate B: /newdoc and /editdoc are unknown and cannot reach a write route.
+  for (const [command, input] of [
+    ["/newdoc", '/newdoc Customer {"a": 1} :: reason here ok'],
+    ["/editdoc", '/editdoc Customer CUST-1 {"a": 1} :: reason here ok'],
+  ]) {
+    const before = preview.calls.length;
+    documentStub.body.querySelector("#cp-input").value = input;
+    q("#cp-send").click();
+    await tick(30);
+    const last5 = q("#cp-messages").lastElementChild.innerHTML;
+    check("preview treats " + command + " as an unknown command",
+      last5.includes("Unknown command") &&
+      !last5.includes("cp-approvebar") &&
+      preview.calls.length === before);
+  }
 
   // 6. server error renders server banner, not connectivity banner
   fetchImpl = () => jsonResp({ detail: "No such file inside the project: 'x'" }, false, 404);

@@ -334,17 +334,20 @@ class LegacyEndpointQuarantine(unittest.TestCase):
                       if getattr(r, "deprecated", False)}
         self.assertEqual(deprecated, set())
 
-    def test_12_3_read_client_retained_for_legacy_consumers(self):
-        """The client is retained only for the enumerated remaining consumers.
+    def test_12_3_read_client_retained_for_version_lookup(self):
+        """Gate B: the sole inference-side ERPNext consumer is version lookup.
 
-        After removal of the legacy routes the remaining inference-side
-        consumers are write propose validation, write propose/apply, and the
-        version lookup. `get_document` and `list_documents` had no consumer
-        outside the retired routes and are no longer required.
+        The legacy write transport is deleted, so the read client is retained
+        only for ``call_method`` (the orchestrator's version lookup). Its
+        credential helper therefore still resolves.
         """
         from tools import erpnext
-        for name in ("get_doctype_schema", "call_method"):
-            self.assertTrue(hasattr(erpnext, name), name)
+        self.assertTrue(hasattr(erpnext, "call_method"))
+        with mock.patch.dict(os.environ, {"ERPNEXT_BASE_URL": "http://x",
+                                          "ERPNEXT_API_KEY": "k",
+                                          "ERPNEXT_API_SECRET": "s"},
+                             clear=False):
+            self.assertEqual(erpnext._credentials(), ("http://x", "k", "s"))
 
     def test_12_4_version_lookup_still_resolves_credential(self):
         from tools import erpnext
@@ -352,18 +355,15 @@ class LegacyEndpointQuarantine(unittest.TestCase):
                                           "ERPNEXT_API_SECRET": "s"}, clear=False):
             self.assertEqual(erpnext._credentials(), ("http://x", "k", "s"))
 
-    def test_12_4_write_path_still_uses_retained_client(self):
-        from tools import erpnext_write
-        with mock.patch.dict(os.environ, {"ERPNEXT_BASE_URL": "http://x", "ERPNEXT_API_KEY": "k",
-                                          "ERPNEXT_API_SECRET": "s"}, clear=False):
-            self.assertEqual(erpnext_write._auth_headers()["Authorization"], "token k:s")
+    def test_12_4_legacy_write_transport_is_absent(self):
+        """Gate B deleted the inference-side RAM write executor entirely."""
+        self.assertIsNone(importlib.util.find_spec("tools.erpnext_write"))
 
-    def test_12_4_credential_consumer_set_unchanged_apart_from_reads(self):
-        from tools import erpnext_write
-        with mock.patch.dict(os.environ, {"ERPNEXT_BASE_URL": "http://x", "ERPNEXT_API_KEY": "k",
-                                          "ERPNEXT_API_SECRET": "s"}, clear=False):
-            # Only the enumerated temporary consumers still ask for credentials.
-            self.assertEqual(erpnext_write._base_url(), "http://x")
+    def test_12_4_service_holds_no_legacy_write_consumer(self):
+        """No inference route or module can reach a legacy business write."""
+        import service.main as service_main
+        self.assertFalse(hasattr(service_main, "erpnext_write_tool"))
+        self.assertFalse(hasattr(service_main, "erpnext_tool"))
 
     def test_12_2_deprecation_policy_is_stated(self):
         """Post-change: the deprecation markers are replaced by retirement markers.

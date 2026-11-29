@@ -50,20 +50,7 @@ export interface EditProposal {
   expires_minutes: number;
 }
 
-export interface WriteProposal {
-  proposal_id: string;
-  action: string;
-  doctype: string;
-  name?: string;
-  preview?: { body?: unknown };
-  reason?: string;
-  expires_minutes: number;
-  env_label?: string;
-}
-
-export type MessageCard =
-  | { kind: "edit"; proposal: EditProposal }
-  | { kind: "write"; proposal: WriteProposal };
+export type MessageCard = { kind: "edit"; proposal: EditProposal };
 
 export type MessageStatus =
   | "typing"
