@@ -1655,6 +1655,39 @@ def create_write_proposal(*, action, doctype, docname=None, fields, reason,
                 existing, action=action, doctype=doctype, docname=docname,
                 fields=fields, reason=reason, conversation_id=conversation_id,
                 policy_version=write_policy.POLICY_VERSION):
+            # A rejected/superseded/expired (or otherwise terminal) proposal is
+            # not a valid replay: a fresh request must be made, so an old
+            # decision can never be resurrected into a new turn.
+            if existing.get("status") not in ("pending", "approved", "executing",
+                                              "succeeded", "reconciled"):
+                raise ConflictingProposal(
+                    "conflicting",
+                    "A previous proposal for this request is already terminal",
+                )
+            # Recheck schema/permission against the live target before
+            # returning a replay. Policy is deliberately not re-applied here:
+            # an already-created owner/site-bound proposal must remain
+            # replayable after writes are disabled.
+            policy_now = write_policy.load_policy()
+            if policy_now is None:
+                # Cannot establish current schema/allowlist state: fail
+                # closed rather than returning a stale preview.
+                raise ConflictingProposal(
+                    "conflicting",
+                    "Replay cannot be revalidated against the current policy",
+                )
+            try:
+                erpnext_write.precheck(
+                    action=action, doctype=doctype, docname=docname,
+                    fields=fields,
+                    allowed_fields=write_policy.allowed_fields(
+                        policy_now, doctype, action))
+            except Exception as exc:
+                raise ConflictingProposal(
+                    "conflicting",
+                    "Replay no longer passes the current permission or "
+                    "schema checks",
+                ) from exc
             existing["idempotent_replay"] = True
             return existing
         raise ConflictingProposal(

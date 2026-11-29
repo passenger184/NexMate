@@ -369,10 +369,19 @@ def _conversational_result(subtype: str | None, question: str, how: str,
 
 
 def _capability_result(mode: str, how: str,
-                       gateway_attributed: bool = False) -> dict[str, Any]:
+                       gateway_attributed: bool = False,
+                       write_available: bool = False) -> dict[str, Any]:
+    if gateway_attributed:
+        answer = DESK_CHAT_CAPABILITIES
+        if write_available:
+            answer = answer + (" Draft business-write proposals are available "
+                               "for your approval; nothing is written until you "
+                               "approve it.")
+    else:
+        answer = capabilities.render_capability_answer(
+            mode, write_available=write_available)
     return {
-        "answer": (DESK_CHAT_CAPABILITIES if gateway_attributed
-                   else capabilities.render_capability_answer(mode)),
+        "answer": answer,
         "sources": [],
         "confidence": "high",
         "route": "capability",
@@ -1009,7 +1018,7 @@ def run_erpnext_branch(question: str,
 
 # --- entry point -------------------------------------------------------------
 
-def handle_question(
+def _route_question(
     question: str,
     conversation_id: str | None = None,
     history: list[dict[str, str]] | None = None,
@@ -1018,6 +1027,7 @@ def handle_question(
     gateway_attributed: bool = False,
     scope: dict[str, Any] | None = None,
     authorized_context: dict[str, Any] | None = None,
+    write_scope: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Route + execute + generate. Mirrors /ask's safety semantics.
 
@@ -1040,7 +1050,8 @@ def handle_question(
     out = _handle_question_inner(question, conversation_id, history, mode, tag,
                                  gateway_attributed,
                                  scope=scope,
-                                 authorized_context=authorized_context)
+                                 authorized_context=authorized_context,
+                                 write_scope=write_scope)
     out = dict(out)
     out.setdefault("nlu_kind", tag.get("nlu_kind"))
     out.setdefault("nlu_confidence", tag.get("nlu_confidence"))
@@ -1058,6 +1069,7 @@ def _handle_question_inner(
     gateway_attributed: bool = False,
     scope: dict[str, Any] | None = None,
     authorized_context: dict[str, Any] | None = None,
+    write_scope: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Body of handle_question; records its NLU verdict into tag.
 
@@ -1072,7 +1084,8 @@ def _handle_question_inner(
         tag.update(nlu_kind=f"exact:{exact}", nlu_confidence=1.0,
                    nlu_topic=None)
     if exact == "capability":
-        return _capability_result(mode, "heuristic", gateway_attributed)
+        return _capability_result(mode, "heuristic", gateway_attributed,
+                                     write_available=write_scope is not None)
     if exact is not None:
         return _conversational_result(exact, question, "heuristic",
                                       allow_llm=False, gateway_attributed=gateway_attributed)
@@ -1105,7 +1118,8 @@ def _handle_question_inner(
             return _conversational_result(
                 nlu.get("subtype"), question, "classifier", gateway_attributed=gateway_attributed)
         if kind == "capability":
-            return _capability_result(mode, "classifier", gateway_attributed)
+            return _capability_result(mode, "classifier", gateway_attributed,
+                                     write_available=write_scope is not None)
         if kind == "clarify":
             if _is_complete_question(question):
                 # Complete interrogative misjudged by NLU: attempt normal
@@ -1285,3 +1299,260 @@ def _handle_question_inner(
         "route": route,
         "route_how": how,
     }
+
+# ---------------------------------------------------------------------------
+# Phase 1B — bounded, non-executing write intent (task 6.2)
+# ---------------------------------------------------------------------------
+
+INTENT_SCHEMA_VERSION = 1
+MAX_INTENT_DOCTYPE = 140
+MAX_INTENT_DOCNAME = 140
+MAX_INTENT_FIELDS = 50
+MAX_INTENT_FIELD_NAME = 140
+MAX_INTENT_VALUE_BYTES = 4096
+MAX_INTENT_BYTES = 65536
+MAX_INTENT_REASON = 500
+#: Bounded request classifier: does the user ask to perform a write?
+#: It is deliberately small and deterministic. Information questions are
+#: rejected first; a write then needs an imperative, a modal request, "let's",
+#: or a first-person frame with an explicit verb or an indefinite object whose
+#: head noun is not a read-only artifact. The answer is never scanned.
+_WRITE_VERBS = (
+    "create|make|add|insert|save|store|register|update|change|set|correct|"
+    "modify|rename|edit|amend|assign"
+)
+_WRITE_GERUNDS = (
+    "creating|making|adding|inserting|saving|storing|registering|updating|"
+    "changing|setting|correcting|modifying|renaming|editing|amending|assigning"
+)
+_READ_ONLY_OBJECTS = frozenset({
+    "list", "lists", "count", "counts", "number", "numbers", "overview",
+    "summary", "summaries", "report", "reports", "information", "details",
+    "detail", "status", "history", "record", "records",
+})
+_INFO_START_RE = re.compile(
+    r"^\s*(?:how|what|why|where|when|which|who|is|are|was|were|do|does|did|"
+    r"can\s+i|could\s+i|should\s+i|may\s+i|would\s+i)\b",
+    re.IGNORECASE,
+)
+_IMPERATIVE_RE = re.compile(
+    rf"^\s*(?:please\s+|kindly\s+)?(?:{_WRITE_VERBS})\b", re.IGNORECASE)
+_MODAL_RE = re.compile(
+    rf"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\b.*"
+    rf"\b(?:{_WRITE_VERBS}|{_WRITE_GERUNDS})\b",
+    re.IGNORECASE,
+)
+_LETS_RE = re.compile(
+    rf"^\s*(?:let'?s|let\s+us)\s+(?:{_WRITE_VERBS})\b", re.IGNORECASE)
+_FRAME_RE = re.compile(
+    rf"^\s*(?:"
+    rf"(?:i|we)\s+(?:wish|want|need|would\s+like|would\s+love|will|"
+    rf"am\s+going\s+to|are\s+going\s+to)"
+    rf"|(?:i|we)'d\s+(?:like|love|want)"
+    rf"|i'm\s+going\s+to"
+    rf")\s+(?:you\s+)?(?:to\s+)?(?:{_WRITE_VERBS})\b",
+    re.IGNORECASE,
+)
+_INDEFINITE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:i|we)\s+(?:want|need|would\s+like|would\s+love)"
+    r"|(?:i|we)'d\s+(?:like|love|want)"
+    r")\s+(?:a|an|some|new)\s+(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _is_write_request(question: str) -> bool:
+    if not isinstance(question, str):
+        return False
+    text = question.replace("\u2019", "'").strip()
+    if not text or _INFO_START_RE.match(text):
+        return False
+    if _IMPERATIVE_RE.match(text) or _MODAL_RE.match(text):
+        return True
+    if _LETS_RE.match(text) or _FRAME_RE.match(text):
+        return True
+    match = _INDEFINITE_RE.match(text)
+    if match:
+        head = [word.strip(".,!?;:") for word in match.group(1).split()[:3]]
+        return not any(word.lower() in _READ_ONLY_OBJECTS for word in head)
+    return False
+
+
+_INTENT_KEYS = frozenset({
+    "schema_version", "action", "doctype", "docname",
+    "fields", "reason", "confidence",
+})
+
+_INTENT_PROMPT = (
+    "You extract a single ERPNext DRAFT write request from a support answer, "
+    "or nothing. Reply with exactly NONE unless the answer explicitly tells "
+    "the user to create or update one specific document with explicit field "
+    "values. Otherwise reply with strict JSON only:\n"
+    '{"schema_version": 1, "action": "create|update", "doctype": "...", '
+    '"docname": null or "...", "fields": {"fieldname": value}, '
+    '"reason": "...", "confidence": 0.0}\n'
+    "Rules: create requires docname null; update requires docname; fields "
+    "must be flat scalars; never invent field names or values; never include "
+    "permissions, site, user, policy or status/name/totals; confidence is "
+    "0..1 and reflects how explicit the answer is."
+)
+
+
+def validate_write_intent(raw: object) -> dict[str, Any] | None:
+    """Strict structural validation of a model-proposed write intent.
+
+    Returns a normalized intent or ``None``. This is never authorization:
+    the Frappe control plane re-evaluates policy, schema and permissions.
+    """
+    if not isinstance(raw, dict) or set(raw) != _INTENT_KEYS:
+        return None
+    version = raw.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    if version != INTENT_SCHEMA_VERSION:
+        return None
+    action = raw.get("action")
+    if action not in ("create", "update"):
+        return None
+    doctype = raw.get("doctype")
+    if (not isinstance(doctype, str) or not doctype.strip()
+            or len(doctype) > MAX_INTENT_DOCTYPE
+            or doctype != doctype.strip()):
+        return None
+    docname = raw.get("docname")
+    if action == "create":
+        if docname not in (None, ""):
+            return None
+        docname = None
+    else:
+        if (not isinstance(docname, str) or not docname.strip()
+                or len(docname) > MAX_INTENT_DOCNAME
+                or docname != docname.strip()):
+            return None
+    fields = raw.get("fields")
+    if not isinstance(fields, dict) or not fields or len(fields) > MAX_INTENT_FIELDS:
+        return None
+    normalized: dict[str, Any] = {}
+    for name, value in fields.items():
+        if (not isinstance(name, str) or not name
+                or len(name) > MAX_INTENT_FIELD_NAME
+                or name != name.strip()):
+            return None
+        if isinstance(value, (dict, list)):
+            return None
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            return None
+        try:
+            encoded = json.dumps(value)
+        except (TypeError, ValueError):
+            return None
+        if len(encoded.encode("utf-8")) > MAX_INTENT_VALUE_BYTES:
+            return None
+        normalized[name] = value
+    try:
+        total = json.dumps(normalized, sort_keys=True).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    if len(total) > MAX_INTENT_BYTES:
+        return None
+    reason = raw.get("reason")
+    if (not isinstance(reason, str) or not reason.strip()
+            or len(reason) > MAX_INTENT_REASON):
+        return None
+    confidence = raw.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        return None
+    try:
+        confidence_value = float(confidence)
+    except (OverflowError, ValueError):
+        return None
+    if not 0.0 <= confidence_value <= 1.0:
+        return None
+    return {
+        "schema_version": INTENT_SCHEMA_VERSION,
+        "action": action,
+        "doctype": doctype,
+        "docname": docname,
+        "fields": normalized,
+        "reason": reason.strip(),
+        "confidence": confidence_value,
+    }
+
+
+def _parse_intent_payload(text: object) -> dict[str, Any] | None:
+    if not isinstance(text, str):
+        return None
+    cleaned = text.strip()
+    if cleaned.upper().startswith("NONE"):
+        return None
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        return validate_write_intent(json.loads(cleaned))
+    except (ValueError, TypeError):
+        return None
+
+
+def extract_write_intent(question: str, answer: str) -> dict[str, Any] | None:
+    """One bounded extraction call; any failure yields no intent.
+
+    The model output is data, never authority. No write is executed here.
+    """
+    if not isinstance(question, str) or not isinstance(answer, str):
+        return None
+    if not _is_write_request(question):
+        return None
+    try:
+        raw = generator._complete(
+            [
+                {"role": "system", "content": _INTENT_PROMPT},
+                {"role": "user", "content": json.dumps({
+                    "question": question[:2000],
+                    "answer": answer[:4000],
+                })},
+            ],
+            timeout=20,
+            num_retries=0,
+            purpose="write_intent",
+            # The answer may quote company documents or live ERP data, so
+            # every applicable class is checked rather than prompt/history
+            # alone.
+            data_classes=("prompt", "history", "company_content", "live_result"),
+        )
+    except Exception:
+        return None
+    return _parse_intent_payload(raw)
+
+
+def handle_question(
+    question: str,
+    conversation_id: str | None = None,
+    history: list[dict[str, str]] | None = None,
+    mode: str = "developer",
+    *,
+    gateway_attributed: bool = False,
+    scope: dict[str, Any] | None = None,
+    authorized_context: dict[str, Any] | None = None,
+    write_scope: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Route, answer, then optionally attach a bounded write intent.
+
+    The intent is attached only when the gateway supplied a validated
+    ``write_scope`` and the route produced a substantive answer. It is never
+    executed here and never carries identity, site or policy authority.
+    """
+    result = _route_question(
+        question, conversation_id, history, mode,
+        gateway_attributed=gateway_attributed, scope=scope,
+        authorized_context=authorized_context, write_scope=write_scope,
+    )
+    if (write_scope is not None
+            and result.get("route") in ("rag", "erpnext")
+            and result.get("confidence") == "high"):
+        intent = extract_write_intent(question, result.get("answer", ""))
+        if intent is not None:
+            result = dict(result)
+            result["write_intent"] = intent
+    return result

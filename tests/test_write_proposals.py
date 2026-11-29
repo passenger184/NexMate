@@ -239,6 +239,23 @@ class ProposalTestBase(unittest.TestCase):
 
     # -- idempotency -----------------------------------------------------
 
+    def test_replay_fails_closed_when_policy_is_unavailable(self):
+        record = self.create()
+        with mock.patch(
+                "erpnext_ai_copilot.write_policy.load_policy",
+                return_value=None):
+            with self.assertRaises(self.proposals.ConflictingProposal):
+                self.create()
+        self.assertEqual(record["status"], "pending")
+
+    def test_terminal_replay_does_not_resurrect_a_decision(self):
+        record = self.create()
+        self.proposals.decide_write_proposal(
+            record["name"], "reject", "no", actor="test-user",
+            site="test-site")
+        with self.assertRaises(self.proposals.ConflictingProposal):
+            self.create()
+
     def test_idempotent_replay_returns_the_existing_proposal(self):
         one = self.create(idempotency_key="key-1", conversation_id="NM-1")
         two = self.create(idempotency_key="key-1", conversation_id="NM-1")

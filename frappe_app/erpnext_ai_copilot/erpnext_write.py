@@ -25,6 +25,7 @@ The module is a pure executor: policy admission and proposal lifecycle belong to
 
 import datetime
 import decimal
+import json
 from dataclasses import dataclass, field as _dc_field
 
 try:  # pragma: no cover - exercised only inside a real Frappe process
@@ -42,6 +43,11 @@ SUPPORTED_ACTIONS = ("create", "update")
 # cannot write it in Phase 1, while under-blocking a controller-owned value
 # would corrupt accounting or workflow state.
 # ---------------------------------------------------------------------------
+
+#: A preview never echoes an unbounded existing value. Larger values are
+#: omitted from the diff and the whole preview is bounded before persistence.
+MAX_PREVIEW_VALUE_BYTES = 4096
+MAX_PREVIEW_BYTES = 65536
 
 PROTECTED_SYSTEM_FIELDS = frozenset({
     "name", "owner", "creation", "modified", "modified_by", "docstatus", "idx",
@@ -357,11 +363,38 @@ def validate_fields(meta, doctype: str, action: str, fields: dict,
                 allowed_level = False
             if not allowed_level:
                 raise PermissionDenied("permission_level_denied")
+        # 5. The diff may only echo an existing value the caller can READ.
+        # A write-permitted but read-restricted field must not leak its value.
+        from_value = None
+        if action == "update":
+            readable = True
+            if permlevel > 0:
+                try:
+                    readable = bool(
+                        doc.has_permlevel_access_to(fieldname, df, "read"))
+                except Exception:
+                    readable = False
+            if readable:
+                from_value = _json_value(doc.get(fieldname))
+                try:
+                    if len(json.dumps(from_value).encode("utf-8")) > MAX_PREVIEW_VALUE_BYTES:
+                        from_value = None
+                except (TypeError, ValueError):
+                    from_value = None
         diff.append({
             "fieldname": fieldname,
-            "from": _json_value(doc.get(fieldname)) if action == "update" else None,
+            "from": from_value,
             "to": _json_value(value),
         })
+    if action == "update":
+        # Only an update echoes existing values, so only its diff can exceed
+        # the create payload bound. Creates are bounded by the policy's
+        # canonical field-byte limit before this point.
+        try:
+            if len(json.dumps(diff).encode("utf-8")) > MAX_PREVIEW_BYTES:
+                raise InvalidRequest("preview_too_large")
+        except (TypeError, ValueError):
+            raise InvalidRequest("preview_invalid")
     return diff
 
 

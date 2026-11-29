@@ -220,6 +220,10 @@ class OrchestrateRequest(BaseModel):
     # `generation_config` and the wire field keeps the gateway name.
     generation_config: dict[str, Any] | None = Field(
         default=None, alias="model_config")
+    # Server-derived presence signal from the Frappe gateway. Only
+    # schema_version/policy_version; its presence means writes are enabled
+    # on the site and grants nothing (validated in service.auth).
+    write_scope: dict[str, Any] | None = None
 
     @field_validator("question")
     @classmethod
@@ -261,6 +265,7 @@ class OrchestrateResponse(BaseModel):
     conversation_id: str | None = None
     turn_count: int | None = None
     condensed_question: str | None = None
+    write_intent: dict[str, Any] | None = None
 
 
 class ErpnextWriteProposeRequest(BaseModel):
@@ -708,7 +713,8 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
                 result = orchestrator.handle_question(
                     search_question, conversation_id, history, mode=req.mode,
                     gateway_attributed=is_attributed, scope=req.scope,
-                    authorized_context=req.authorized_context)
+                    authorized_context=req.authorized_context,
+                    write_scope=req.write_scope)
             finally:
                 generator._STREAM_SINK.reset(token)
                 generator._MODEL_CONFIG.reset(model_token)
@@ -803,6 +809,7 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             conversation_id=conversation_id,
             turn_count=turn_count,
             condensed_question=condensed,
+            write_intent=result.get("write_intent"),
         )
         if sink.replaced:
             yield _ndjson_line({"kind": "replace", "text": response.answer})
@@ -893,7 +900,8 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         lambda: orchestrator.handle_question(
             search_question, conversation_id, history, mode=req.mode,
             gateway_attributed=is_attributed, scope=req.scope,
-            authorized_context=req.authorized_context))
+            authorized_context=req.authorized_context,
+            write_scope=req.write_scope))
 
     # Exchanges so far (prior pairs) plus this one; None when stateless.
     turn_count: int | None = None
@@ -974,6 +982,7 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         conversation_id=conversation_id,
         turn_count=turn_count,
         condensed_question=condensed,
+        write_intent=result.get("write_intent"),
     )
 
 

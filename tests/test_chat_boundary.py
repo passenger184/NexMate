@@ -356,7 +356,7 @@ class ChatBoundaryTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             handle.assert_called_once_with(
                 "help", None, [], mode="employee", gateway_attributed=True, scope=scope,
-                authorized_context=None)
+                authorized_context=None, write_scope=None)
             self.assertEqual(response.json()["route"], "capability")
 
     def test_authz_scope_none_is_stateless(self) -> None:
@@ -402,7 +402,7 @@ class ChatBoundaryTest(unittest.TestCase):
             response = self.post({"question": "help", "mode": "developer"})
             self.assertEqual(response.status_code, 200)
             handle.assert_called_once_with("help", None, [], mode="developer", gateway_attributed=False,
-                                               scope=None, authorized_context=None)
+                                               scope=None, authorized_context=None, write_scope=None)
             versions.assert_called_once_with()
         self.assertIn("Authorized ERPNext records", response.json()["answer"])
 

@@ -128,18 +128,28 @@ commit or push is part of Phase 0.
 
 ## 6. Phase 1B-Backend — intent and capability
 
-- [ ] 6.1 Add the server-derived `write_scope` presence signal
+- [x] 6.1 Add the server-derived `write_scope` presence signal
       (`schema_version`, `policy_version` only) to the gateway envelope and
       validate it structurally; omission means writes off, and it carries no
       DocType/field list, mode, limit or enable flag and grants nothing.
-- [ ] 6.2 Add optional bounded `write_intent` to `/orchestrate` final response;
+- [x] 6.2 Add optional bounded `write_intent` to `/orchestrate` final response;
       no execution.
-- [ ] 6.3 In `api.ask()`, validate intent, apply policy/schema/permission,
+- [x] 6.3 In `api.ask()`, validate intent, apply policy/schema/permission,
       create proposal, replace intent with `write_proposal`; never execute.
-- [ ] 6.4 Add dynamic write capability to `capabilities.py` only when
+- [x] 6.4 Add dynamic write capability to `capabilities.py` only when
       `write_scope` is present; keep the capability reply truthful.
-- [ ] 6.5 Add tests for intent bounds, rejection, projection, no-execution and
+- [x] 6.5 Add tests for intent bounds, rejection, projection, no-execution and
       unavailable/disabled capability.
+
+Evidence (2026-11-29, Gate A, uncommitted): `service/auth.py` validates the
+exact two-key scope and refuses it on unattributed requests; `orchestrator.py`
+adds `validate_write_intent`/`extract_write_intent` with strict bounds and
+attaches an intent only when the scope is present; `api.py` builds the scope
+from live policy, independent-validates the intent, re-runs policy/precheck and
+creates a proposal, returning the design §5 projection (never executing);
+`capabilities.render_capability_answer(..., write_available=)` advertises writes
+only with the scope. `tests/test_write_intent.py` covers the contract. No live
+Bench, migration or execution.
 
 ## 7. Phase 1B-Backend — retire legacy write bypasses
 

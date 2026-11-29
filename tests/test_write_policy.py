@@ -29,13 +29,18 @@ class WritePolicyTest(unittest.TestCase):
     def setUp(self):
         self.frappe = FakeFrappe()
         package = types.ModuleType("erpnext_ai_copilot")
+        sys.modules["erpnext_ai_copilot"] = package
         self.limits = load_module(
             "erpnext_ai_copilot.policy_limits", APP / "policy_limits.py",
+            self.frappe, package=package)
+        self.erpnext_write = load_module(
+            "erpnext_ai_copilot.erpnext_write", APP / "erpnext_write.py",
             self.frappe, package=package)
         self.policy = load_module(
             "erpnext_ai_copilot.write_policy", APP / "write_policy.py",
             self.frappe, package=package,
-            siblings={"policy_limits": self.limits})
+            siblings={"policy_limits": self.limits,
+                      "erpnext_write": self.erpnext_write})
 
     # -- helpers ---------------------------------------------------------
 
@@ -86,6 +91,30 @@ class WritePolicyTest(unittest.TestCase):
         _, decision = self.decide(settings=self.staging(), conf=self.staging_conf())
         self.assertEqual((decision.decision, decision.code), ("ask", "ask"))
         self.assertEqual(decision.rule_id, "Customer:create")
+
+    def test_protected_only_allowlist_is_not_actionable(self):
+        self.frappe.add_meta("Customer", [
+            FakeField("customer_name"), FakeField("status")])
+        policy, _ = self.decide(
+            settings=self.staging(create_fields=("status",),
+                                  update_fields=("status",)),
+            conf=self.staging_conf())
+        self.assertFalse(policy.has_actionable_rule())
+
+    def test_update_only_set_once_field_is_not_actionable(self):
+        self.frappe.add_meta("Customer", [
+            FakeField("legal_name", set_only_once=1)])
+        policy, _ = self.decide(
+            settings=self.staging(create_fields=(), update_fields=("legal_name",),
+                                  allow_create=False, allow_update=True),
+            conf=self.staging_conf())
+        self.assertFalse(policy.has_actionable_rule())
+
+    def test_actionable_allowlist_is_reported(self):
+        self.frappe.add_meta("Customer", [
+            FakeField("customer_name"), FakeField("status")])
+        policy, _ = self.decide(settings=self.staging(), conf=self.staging_conf())
+        self.assertTrue(policy.has_actionable_rule())
 
     def test_read_only_mode_denies(self):
         settings = self.staging(mode="read_only")

@@ -434,6 +434,8 @@ def validate_gateway_envelope(payload: dict, supplied: set[str],
         validate_authorized_context(payload["authorized_context"])
     if "model_config" in supplied and payload.get("model_config") is not None:
         validate_model_config_payload(payload["model_config"])
+    if "write_scope" in supplied and payload.get("write_scope") is not None:
+        validate_write_scope(payload["write_scope"])
     return True
 
 
@@ -443,4 +445,36 @@ def validate_gateway_envelope(payload: dict, supplied: set[str],
 #: a Frappe session (task 5.3-5.5, design D10).
 AUTHORIZATION_BEARING_FIELDS = frozenset({
     "authorized_context", "scope", "conversation", "model_config",
+    "write_scope",
 })
+
+#: Exact, bounded shape of the server-derived write-scope presence signal.
+#: It carries protocol versions only: no DocType or field list, no mode, no
+#: limit and no enable flag. Its presence means "writes are enabled on this
+#: site"; it grants nothing.
+WRITE_SCOPE_FIELDS = frozenset({"schema_version", "policy_version"})
+WRITE_SCOPE_SCHEMA_VERSION = 1
+MAX_POLICY_VERSION_CHARS = 64
+
+
+def validate_write_scope(scope: object) -> dict:
+    """Validate the write-scope presence signal structurally (D22/D23).
+
+    Rejects unknown keys, non-integer or unsupported schema versions, empty or
+    over-long policy versions, and any attempt to smuggle configuration.
+    """
+    if not isinstance(scope, dict):
+        raise HTTPException(status_code=422, detail="invalid_write_scope")
+    if set(scope) != WRITE_SCOPE_FIELDS:
+        raise HTTPException(status_code=422, detail="invalid_write_scope")
+    schema_version = scope.get("schema_version")
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+        raise HTTPException(status_code=422, detail="invalid_write_scope")
+    if schema_version != WRITE_SCOPE_SCHEMA_VERSION:
+        raise HTTPException(status_code=422, detail="invalid_write_scope")
+    policy_version = scope.get("policy_version")
+    if (not isinstance(policy_version, str) or not policy_version
+            or len(policy_version) > MAX_POLICY_VERSION_CHARS
+            or policy_version != policy_version.strip()):
+        raise HTTPException(status_code=422, detail="invalid_write_scope")
+    return {"schema_version": schema_version, "policy_version": policy_version}

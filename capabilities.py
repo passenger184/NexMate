@@ -89,13 +89,25 @@ def for_mode(mode: str) -> list[dict[str, Any]]:
     return [c for c in CAPABILITIES if mode in c["modes"]]
 
 
-def render_capability_answer(mode: str = "developer") -> str:
-    """Deterministic capability summary built only from the registry."""
+def render_capability_answer(mode: str = "developer",
+                             write_available: bool = False) -> str:
+    """Deterministic capability summary built only from the registry.
+
+    ``write_available`` reflects only the presence of the server-derived
+    write scope. It adds a truthful "can prepare a draft proposal" entry and
+    never discloses policy configuration, allowlists or limits.
+    """
     lines = ["Here's what I can help with:", ""]
     for cap in for_mode(mode):
         lines.append(
             f"- **{cap['label']}** — {cap['description']} "
             f"Try asking: \"{cap['example']}\""
+        )
+    if write_available:
+        lines.append(
+            "- **Draft business writes** — Prepare a draft create or update "
+            "proposal for your explicit approval; nothing is written until "
+            "you approve it. Try asking: \"Create a customer named Acme\""
         )
     return "\n".join(lines)
 

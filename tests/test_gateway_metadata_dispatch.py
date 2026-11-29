@@ -238,7 +238,8 @@ class EnvelopeValidatorTest(_Shared):
     def test_all_authorization_channels_are_named_constants(self):
         self.assertEqual(self.auth.AUTHORIZATION_BEARING_FIELDS,
                          frozenset({"authorized_context", "scope",
-                                    "conversation", "model_config"}))
+                                    "conversation", "model_config",
+                                    "write_scope"}))
 
     def test_partial_envelope_still_refuses(self):
         HTTPException = self.auth.HTTPException
@@ -885,7 +886,8 @@ class GatewayDispatchTest(_Shared):
         with mock.patch.object(self.doctype_meta, "attempt_metadata",
                                return_value=projection):
             out = self.api.ask("What fields does Customer have?")
-        self.assertEqual(set(out) <= set(self.api.RESPONSE_FIELDS), True)
+        self.assertEqual(
+            set(out) <= (set(self.api.RESPONSE_FIELDS) | {"write_proposal"}), True)
         self.assertNotIn("authorized_context", out)
         self.assertNotIn("fields", out)
 

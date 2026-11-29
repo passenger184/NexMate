@@ -226,6 +226,14 @@ def _validate_final(data: dict, key: str, envelope: dict) -> dict | str:
             or result["conversation_id"] != expected_id
             or not isinstance(result["version_info"], dict)):
         return "gateway_upstream_protocol_error"
+    # The intent is upstream-only and never forwarded to the browser. It is
+    # strict-validated in ask() before any proposal is created.
+    intent = data.get("write_intent")
+    if isinstance(intent, dict):
+        result["_write_intent"] = intent
+    # Scan the COMPLETE payload, including intent fields and reason, after
+    # attaching it: a credential placed in the intent must not reach the
+    # projection, audit details or a persisted proposal.
     serialized = json.dumps(result).lower()
     if key.lower() in serialized or "x-nexmate-key" in serialized:
         return "gateway_upstream_protocol_error"
@@ -875,6 +883,10 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
     }
     envelope["scope"] = _authz_scope(
         user, site, envelope["mode"], roles)
+    # Presence signal only: schema/policy versions, no lists or flags.
+    write_scope = _write_scope_signal()
+    if write_scope is not None:
+        envelope["write_scope"] = write_scope
     # BYOK: the active model configuration is server-derived; the browser
     # never supplies it. The key stays in this server-to-server envelope and
     # is never part of the response or telemetry.
@@ -968,12 +980,224 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
         # Exhausted the bounded round trips without a final answer.
         logger.warning("gateway_read_round_limit")
         frappe.throw("gateway_upstream_protocol_error")
+    result = _attach_write_proposal(
+        result, envelope.get("write_scope"), user, site,
+        (envelope.get("conversation") or {}).get("id"))
     if conversation_id is not None:
         _owned(conversations.append_turn, name, "assistant", result["answer"])
         if streamed_final and not stream_interrupted:
             # Terminal event only after the turn is durably persisted, so
             # the marker never precedes the transcript.
             _publish_stream_event(user, {"conversation_id": name, "kind": "done"})
+    return result
+
+
+# --- Phase 1B: write scope and bounded intent (tasks 6.1, 6.3) ------------
+
+WRITE_SCOPE_SCHEMA_VERSION = 1
+MAX_INTENT_DOCTYPE = 140
+MAX_INTENT_DOCNAME = 140
+MAX_INTENT_FIELDS = 50
+MAX_INTENT_FIELD_NAME = 140
+MAX_INTENT_VALUE_BYTES = 4096
+MAX_INTENT_BYTES = 65536
+MAX_INTENT_REASON = 500
+_INTENT_KEYS = frozenset({
+    "schema_version", "action", "doctype", "docname",
+    "fields", "reason", "confidence",
+})
+
+#: Refusals raised before any proposal row is written. Anything else
+#: (audit, persistence, projection) must propagate so the request rolls back.
+_PRE_PERSISTENCE_REFUSALS = frozenset({
+    "bad_request", "write_denied", "conflicting", "payload_changed",
+    "not_found", "not_owned", "not_authorized", "expired_proposal",
+    "unsupported_proposal", "stale_target", "permission_denied",
+    "permission_level_denied", "field_not_allowed", "protected_field",
+    # erpnext_write.WriteRefusal codes
+    "protected_field", "field_not_allowed", "field_read_only",
+    "field_set_only_once", "child_table_not_supported",
+    "field_type_not_allowed", "unsupported_action", "stale_target",
+    "preview_too_large", "preview_invalid", "not_found",
+})
+
+
+def _write_scope_signal():
+    """Server-derived presence signal, or None when writes are unavailable.
+
+    Never accepts a client value: it is built here from the live policy.
+    """
+    try:
+        from . import write_policy
+        policy = write_policy.load_policy()
+    except Exception:
+        return None
+    if policy is None:
+        return None
+    if not (policy.is_staging and policy.enabled
+            and policy.mode == write_policy.MODE_ASK):
+        return None
+    if not policy.has_actionable_rule():
+        # An enabled site with an empty or non-actionable allowlist cannot
+        # produce a proposal, so writes are unavailable.
+        return None
+    return {
+        "schema_version": WRITE_SCOPE_SCHEMA_VERSION,
+        "policy_version": write_policy.POLICY_VERSION,
+    }
+
+
+def _scope_is_current(write_scope) -> bool:
+    try:
+        from . import write_policy
+        current_version = write_policy.POLICY_VERSION
+    except Exception:
+        return False
+    if not isinstance(write_scope, dict):
+        return False
+    if set(write_scope) != {"schema_version", "policy_version"}:
+        return False
+    version = write_scope.get("schema_version")
+    if (isinstance(version, bool) or not isinstance(version, int)
+            or version != WRITE_SCOPE_SCHEMA_VERSION):
+        return False
+    return write_scope.get("policy_version") == current_version
+
+
+def _validate_write_intent_app(raw):
+    """Independent strict validation at the Frappe trust boundary."""
+    if not isinstance(raw, dict) or set(raw) != _INTENT_KEYS:
+        return None
+    version = raw.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        return None
+    action = raw.get("action")
+    if action not in ("create", "update"):
+        return None
+    doctype = raw.get("doctype")
+    if (not isinstance(doctype, str) or not doctype.strip()
+            or len(doctype) > MAX_INTENT_DOCTYPE
+            or doctype != doctype.strip()):
+        return None
+    docname = raw.get("docname")
+    if action == "create":
+        if docname not in (None, ""):
+            return None
+        docname = None
+    else:
+        if (not isinstance(docname, str) or not docname.strip()
+                or len(docname) > MAX_INTENT_DOCNAME
+                or docname != docname.strip()):
+            return None
+    fields = raw.get("fields")
+    if not isinstance(fields, dict) or not fields or len(fields) > MAX_INTENT_FIELDS:
+        return None
+    clean = {}
+    for name, value in fields.items():
+        if (not isinstance(name, str) or not name
+                or len(name) > MAX_INTENT_FIELD_NAME
+                or name != name.strip()):
+            return None
+        if isinstance(value, (dict, list)):
+            return None
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            return None
+        try:
+            encoded = json.dumps(value)
+        except (TypeError, ValueError):
+            return None
+        if len(encoded.encode("utf-8")) > MAX_INTENT_VALUE_BYTES:
+            return None
+        clean[name] = value
+    try:
+        total = json.dumps(clean, sort_keys=True).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    if len(total) > MAX_INTENT_BYTES:
+        return None
+    reason = raw.get("reason")
+    if (not isinstance(reason, str) or not reason.strip()
+            or len(reason) > MAX_INTENT_REASON):
+        return None
+    confidence = raw.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        return None
+    try:
+        confidence_value = float(confidence)
+    except (OverflowError, ValueError):
+        return None
+    if not 0.0 <= confidence_value <= 1.0:
+        return None
+    return {
+        "schema_version": 1,
+        "action": action,
+        "doctype": doctype,
+        "docname": docname,
+        "fields": clean,
+        "reason": reason.strip(),
+        "confidence": confidence_value,
+    }
+
+
+def _propose_from_intent(intent, user, site, conversation_id):
+    """Re-evaluate policy and create one durable proposal; never execute."""
+    try:
+        from . import erpnext_write, proposals, write_policy
+        policy = write_policy.load_policy()
+    except Exception:
+        return None
+    if policy is None:
+        return None
+    decision = write_policy.decide_write(
+        policy, action=intent["action"], doctype=intent["doctype"],
+        docname=intent["docname"], fields=intent["fields"],
+        actor=user, site=site)
+    if decision.decision != write_policy.DECISION_ASK:
+        return None
+    # The lifecycle derives a stable key from the canonical intent (and the
+    # conversation): a lost-response retry replays the same proposal, while a
+    # terminal row is never resurrected (see proposals replay guard). No
+    # history-length or client-supplied identity is used.
+    try:
+        record = proposals.create_write_proposal(
+            action=intent["action"], doctype=intent["doctype"],
+            docname=intent["docname"], fields=intent["fields"],
+            reason=intent["reason"], conversation_id=conversation_id or None,
+            actor=user, site=site)
+    except erpnext_write.WriteRefusal:
+        # Every WriteRefusal is raised by the read-only precheck, which runs
+        # before any row is inserted. All of them are safe pre-persistence
+        # refusals (permission, stale/submitted target, schema, bounds).
+        return None
+    except proposals.ProposalError as exc:
+        # A refusal before any row was written may fail closed quietly.
+        code = getattr(exc, "category", "") or getattr(exc, "code", "")
+        if code in _PRE_PERSISTENCE_REFUSALS:
+            return None
+        # Post-insert/audit failures must propagate so Frappe rolls back:
+        # returning null here could commit an unaudited proposal.
+        raise
+    # A projection failure is a contract error after persistence; propagate.
+    return proposals.write_proposal_projection(record)
+
+
+def _attach_write_proposal(result, write_scope, user, site, conversation_id):
+    """Replace upstream intent with the bounded public projection.
+
+    Failures never break the answer: the response simply carries
+    ``write_proposal: null``. No business document is touched.
+    """
+    result.pop("write_intent", None)
+    raw_intent = result.pop("_write_intent", None)
+    result["write_proposal"] = None
+    if raw_intent is None or not _scope_is_current(write_scope):
+        return result
+    intent = _validate_write_intent_app(raw_intent)
+    if intent is None:
+        return result
+    projection = _propose_from_intent(intent, user, site, conversation_id)
+    if projection is not None:
+        result["write_proposal"] = projection
     return result
 
 

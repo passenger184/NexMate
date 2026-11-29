@@ -203,6 +203,27 @@ class ServiceStreamTest(unittest.TestCase):
         self.assertEqual(events[-1]["mode"], "employee")
         self.assertIsNone(events[-1]["conversation_id"])
 
+    def test_final_event_carries_write_intent_when_offered(self):
+        intent = {"schema_version": 1, "action": "create", "doctype": "Customer",
+                  "docname": None, "fields": {"customer_name": "Acme"},
+                  "reason": "create the customer", "confidence": 0.9}
+
+        def handle(*args, **kwargs):
+            result = self._result()
+            result["write_intent"] = dict(intent)
+            return result
+
+        events = self._run(
+            self._req(mode="employee",
+                      write_scope={"schema_version": 1, "policy_version": "x"}),
+            handle)
+        self.assertEqual(events[-1]["write_intent"], intent)
+        self.assertNotIn("write_proposal", events[-1])
+
+    def test_final_event_has_null_intent_when_absent(self):
+        events = self._run(self._req(mode="employee"), lambda *a, **k: self._result())
+        self.assertIsNone(events[-1]["write_intent"])
+
     def test_replace_emitted_when_generation_rewrote(self):
         def handle(*args, **kwargs):
             sink = generator._STREAM_SINK.get()

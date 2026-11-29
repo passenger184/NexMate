@@ -72,7 +72,8 @@ def default_generation_grants() -> frozenset:
     if provider:
         for data_class in ("prompt", "history", "company_content",
                            "live_result"):
-            for purpose in ("answer", "retry", "nlu", "condense"):
+            for purpose in ("answer", "retry", "nlu", "condense",
+                            "write_intent"):
                 grants.add((data_class, provider, purpose))
     return frozenset(grants)
 

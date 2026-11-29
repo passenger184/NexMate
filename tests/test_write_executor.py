@@ -186,6 +186,37 @@ class ExecutorTest(unittest.TestCase):
             fields={"level_one": "secret"}, expected_modified=doc.modified.isoformat())
         self.assertEqual(outcome.code, "permission_level_denied")
 
+    def test_near_limit_create_is_not_rejected_by_preview_cap(self):
+        frappe = FakeFrappe()
+        names = [f"f{i}" for i in range(50)]
+        frappe.add_meta("Customer", [FakeField(n) for n in names])
+        executor = load_module(
+            "erpnext_ai_copilot.erpnext_write", APP / "erpnext_write.py", frappe)
+        fields = {name: "x" * 1200 for name in names}
+        # A 60 KB create payload is inside the declared intent bound and must
+        # not be rejected by the update-only preview cap.
+        result = executor.precheck(
+            action="create", doctype="Customer", docname="",
+            fields=fields, allowed_fields=frozenset(names))
+        self.assertEqual(result.diff, ())
+
+    def test_read_restricted_existing_value_is_not_echoed(self):
+        doc = self.frappe.add_document(
+            "Customer", "CUST-0001", {"level_one": "SENSITIVE-OLD"},
+            permlevel_access={"write": {1}, "read": set()})
+        result = self.precheck(
+            action="update", docname="CUST-0001",
+            fields={"level_one": "new"})
+        self.assertIsNone(result.diff[0]["from"])
+
+    def test_oversized_existing_value_is_not_echoed(self):
+        doc = self.frappe.add_document(
+            "Customer", "CUST-0001", {"customer_name": "x" * 5000})
+        result = self.precheck(
+            action="update", docname="CUST-0001",
+            fields={"customer_name": "y"})
+        self.assertIsNone(result.diff[0]["from"])
+
     def test_permlevel_field_allowed_with_explicit_access(self):
         doc = self.frappe.add_document(
             "Customer", "CUST-0001", {}, permlevel_access={"write": {1}})

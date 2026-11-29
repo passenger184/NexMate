@@ -268,6 +268,6 @@ GENERATION_KEEP_PRIOR = 1  # prior generations retained for rollback
 EGRESS_DATA_CLASSES = ("prompt", "history", "company_content", "live_result",
                        "embedding", "telemetry", "debug", "eval")
 EGRESS_PURPOSES = ("answer", "retry", "nlu", "condense", "embed",
-                   "evaluate", "health")
+                   "evaluate", "health", "write_intent")
 EGRESS_LOCAL_PROVIDER = "local"
 EGRESS_MARKER_PREFIX = "NXM4MARK"

@@ -215,7 +215,8 @@ class FrappeGatewayTest(unittest.TestCase):
         self.session.assert_not_called()
 
     def test_server_constructed_envelope_and_transport(self) -> None:
-        self.assertEqual(self.api.ask("help"), self.body)
+        self.assertEqual(self.api.ask("help"),
+                         {**self.body, "write_proposal": None})
         self.client.post.assert_called_once_with(
             "http://inference.invalid:8000/orchestrate",
             json={"question": "help",
@@ -452,7 +453,8 @@ class FrappeGatewayTest(unittest.TestCase):
     def test_response_has_only_allowed_fields(self) -> None:
         self.body.update(headers={"X-NexMate-Key": KEY}, internal="not for browser")
         result = self.api.ask("help")
-        self.assertEqual(set(result), set(self.api.RESPONSE_FIELDS))
+        self.assertEqual(set(result),
+                         set(self.api.RESPONSE_FIELDS) | {"write_proposal"})
         self.assertNotIn(KEY, json.dumps(result))
         self.assertEqual(result["version_info"]["status"], "unavailable")
 
@@ -995,7 +997,8 @@ class AuthorizedReadSeamTest(FrappeGatewayTest):
                                              "row_count": 1,
                                              "data": [{"name": "SECRET-CUSTOMER"}]}):
             out = self.api.ask("how many customers?")
-        self.assertEqual(set(out), set(self.api.RESPONSE_FIELDS))
+        self.assertEqual(set(out),
+                         set(self.api.RESPONSE_FIELDS) | {"write_proposal"})
         self.assertNotIn("authorized_context", out)
         self.assertNotIn("SECRET-CUSTOMER", json.dumps(out))
 

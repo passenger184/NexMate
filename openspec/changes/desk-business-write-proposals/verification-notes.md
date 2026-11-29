@@ -307,3 +307,147 @@ Live activation remains separately gated (tasks 9.4–9.7).
 dynamic capability and tasks 7.1–7.7 are unimplemented. The audit's rebase
 analysis is recorded separately in the freeze commit; the three documentation
 conflicts against `cb2aafd` are resolved by preserving both histories.
+
+## Phase 1B Gate A — intent and capability (2026-11-29, uncommitted)
+
+Tasks 6.1–6.5 implemented offline; no live Bench, migration, staging
+activation or business write.
+
+- **6.1 `write_scope`** — `api._write_scope_signal()` builds the signal from
+  the live policy only when the site is staging, writes are enabled and the
+  mode is `ask`; otherwise the envelope omits it. `service/auth.py`
+  `validate_write_scope` requires exactly `schema_version` (int 1) and
+  `policy_version` (non-empty, ≤64 chars) and rejects extra keys;
+  `write_scope` is in `AUTHORIZATION_BEARING_FIELDS`, so an unattributed
+  request that supplies it is refused before validation.
+- **6.2 `write_intent`** — `OrchestrateRequest.write_scope` and
+  `OrchestrateResponse.write_intent` declared under `extra="forbid"`;
+  `orchestrator.validate_write_intent` enforces the exact seven keys, action,
+  create/update docname rules, ≤50 flat scalar fields, ≤4 KiB per value,
+  ≤64 KiB total, ≤500-char reason and 0..1 confidence. `extract_write_intent`
+  makes one bounded completion call and returns `None` on any failure; the
+  model never supplies identity, site, permissions or policy.
+- **6.3 `ask()`** — the final payload's intent is captured privately by
+  `_validate_final` and stripped before the response; `_attach_write_proposal`
+  requires a current scope, independently re-validates, re-runs `decide_write`
+  and calls `create_write_proposal`, then replaces the intent with the design
+  §5 projection (all keys, `write_proposal: null` when none). Pre-persistence
+  refusals (policy, permission, stale target, protected field, schema) yield
+  `null` and preserve the answer; post-insert/audit/projection failures
+  propagate so the Frappe request rolls back rather than committing an
+  unaudited proposal. No execution path exists in `ask()`.
+- **6.4 capability** — `render_capability_answer(mode, write_available=...)`
+  adds the draft-write entry only when the scope is present and leaks no
+  policy values.
+- **6.5 tests** — `tests/test_write_intent.py` (32 tests) plus updated gateway
+  and boundary assertions (`write_proposal` is the only new response key;
+  `write_scope` is threaded as a keyword).
+
+Transaction finding: `ask()` commits the user turn before inference, so a
+pre-persistence refusal leaves the user turn persisted with no proposal and no
+duplicate. Post-persistence/audit failures raise (request rollback) rather than
+returning a false "no proposal". Covered by the attach tests.
+
+Not started: tasks 7.1–7.7, 8.x finalisation, 9.1–9.7, 10.x.
+
+### Gate A — independent audit remediation (2026-11-29)
+
+The first independent audit returned FAIL with twelve blockers. Each was
+reproduced in source and corrected; the suite is now 990 OK (1 skipped).
+
+| ID | Defect | Fix |
+|---|---|---|
+| 1 | `write_intent` was not an admitted egress purpose, so extraction always failed closed | `config.EGRESS_PURPOSES` and the default grant table now include `write_intent` |
+| 2 | The NDJSON final event omitted `write_intent` (Streaming Desk path) | `service/main.py` streaming response now carries it; parity test added |
+| 3 | Post-insert/audit/projection failures were converted to `null`, allowing an unaudited proposal to commit | `_propose_from_intent` catches only pre-persistence refusals; audit/persistence/projection errors propagate so Frappe rolls back |
+| 4 | The reflected-secret scan ran before the intent was attached | `_validate_final` attaches the intent first, then scans the complete payload |
+| 5 | `preview.diff.from` echoed values the caller cannot read at the field's Permission Level | read access is now required before an existing value is included |
+| 6 | Extraction declared only `prompt`/`history` while the answer may carry company/live data | `company_content` and `live_result` are now checked as well |
+| 7 | An extra completion on every scoped turn, with a 60 s timeout and a retry | extraction is gated on a write cue and a high-confidence answer, with a 20 s timeout and no retry |
+| 8 | `write_scope` was emitted with an empty/non-actionable allowlist | `write_policy.has_actionable_rule()` is required |
+| 9 | A huge JSON integer for `confidence` raised `OverflowError` | overflow-safe conversion in both validators |
+| 10 | Terminal proposals were replayed across turns | replay is status-aware and rechecks schema/permission; rejected/superseded/expired rows are never resurrected (a turn-scoped key was tried and removed as unstable) |
+| 11 | Existing `from` values were unbounded | per-value 4 KiB cap and a 64 KiB preview bound before persistence |
+| 12 | The authenticated Desk capability text ignored the scope | the write sentence is appended only when the trusted scope is present; output is byte-identical otherwise |
+
+Advisories also applied: the internal Frappe validator now requires an actual
+integer `schema_version`.
+
+New regressions: real-egress admission (transport mocked only), streaming
+parity, secret-in-intent rejection, read-restricted and oversized existing
+values, empty-allowlist scope, huge-int confidence, terminal replay, and
+post-persistence error propagation.
+
+Still unverified: real Frappe rollback, controller hook timing, live
+`permlevel`/Role Permissions, concurrent locks, real provider latency, and
+Desk/Socket.IO delivery. No write was executed.
+
+
+### Gate A — second audit remediation (2026-11-29)
+
+The second review found seven regressions; all corrected. Focused 317 OK, full
+997 OK (1 skipped).
+
+| ID | Defect | Fix |
+|---|---|---|
+| R1 | Real `erpnext_write.WriteRefusal` denials escaped and aborted the answer | caught alongside `ProposalError`; their codes are in the safe pre-persistence set |
+| R2 | Cue regex missed "make/save/correct/register…" and matched read-only "draft" | vocabulary broadened, "draft" removed; synonym and negative tests |
+| R3 | Protected-only allowlists counted as actionable | `has_actionable_rule` filters protected fields and (when meta is available) read-only/unsupported types; fails closed without meta |
+| R4 | Turn-scoped idempotency used history length (unstable, saturating) | removed; the lifecycle derives a stable key from the canonical intent plus conversation |
+| R5 | Manual key could exceed the 128-char lifecycle limit | no manual key is built |
+| R6 | Replay recheck failed open when policy could not load | replay now raises `conflicting` when policy is unavailable |
+| R7 | The 64 KiB diff cap rejected valid near-limit creates | cap applies to updates only; creates are diff-empty and bounded by the payload policy |
+
+Replay remains status-aware: `pending`/`approved`/`executing`/`succeeded`/
+`reconciled` replay; `rejected`/`superseded`/`expired`/`failed`/`denied` raise.
+
+
+### Gate A — third audit remediation (2026-11-29)
+
+Third review: R4–R7 verified; R1–R3 corrected.
+
+- **R1** — every `erpnext_write.WriteRefusal` is raised by the read-only
+  precheck, before any row exists, so the bridge now treats the base class as
+  a safe refusal. `submitted_target`, `unknown_field`, `doctype_not_found`,
+  `invalid_target` no longer abort the answer.
+- **R2** — the cue is a bounded deterministic classifier, not a growing
+  regex: an information-question prefix is rejected first; a write then needs
+  a direct/polite imperative, a modal request ("can you (please) (kindly) (go
+  ahead and) (be able to) …"), "let's …", or a first-person frame with an
+  explicit verb ("I wish to", "I'm going to", "I will", "I want you to", "I'd
+  like to"). A first-person indefinite object ("a new customer") counts only
+  when none of its first three words is a read-only artifact (list, count,
+  overview, information, status, report, history, record). The answer is
+  never scanned. Tests cover twenty-four positive and sixteen negative
+  phrasings.
+- **R3** — field writability is action-aware: `set_only_once` is rejected for
+  update, so an update-only rule composed of such fields is not advertised.
+
+Focused 317+ OK; full suite re-run below.
+
+### Gate A — final judge verdict and non-blocking residuals (2026-11-29)
+
+Independent judge verdict: **PASS WITH NON-BLOCKING FINDINGS**, after seven
+rounds (five FAIL rounds corrected). Gate A is suitable to freeze and commit
+with the residuals below tracked as follow-up.
+
+Residual **LOW** findings — all cost at most one optional, non-executing
+extraction call, or a missed optional proposal for uncommon phrasing. None
+affects authorization, execution, secret handling or persistence:
+
+1. A modal question that contains a write verb later in the sentence ("can you
+   show me how to create a DocType?") still passes `_MODAL_RE` and triggers one
+   unnecessary extraction call; the prompt is expected to return `NONE`.
+2. The read-only artifact vocabulary for first-person indefinite objects does
+   not cover every noun ("a breakdown of sales", "a forecast of sales").
+3. A few request forms are not recognised ("Can we create…", "Help me
+   create…", "I'm looking to create…"); the user must rephrase to get a
+   proposal.
+
+Recommended future improvement: a bounded **semantic** intent classifier
+rather than further expansion of deterministic regex heuristics. Not
+implemented in this commit; classifier behaviour is frozen as audited.
+
+Still unverified (separate gates): real Frappe transaction/permission
+behaviour, controller hook timing, concurrent target locks and live provider
+latency. No write was executed.

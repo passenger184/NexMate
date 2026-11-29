@@ -135,6 +135,52 @@ class WritePolicy:
                 return rule
         return None
 
+    def has_actionable_rule(self) -> bool:
+        """True when at least one configured field can legally be proposed.
+
+        A rule whose fields are all protected, read-only or of an unsupported
+        type permits nothing, so it must not advertise the capability. The
+        check mirrors the executor's admission rules without exposing them.
+        """
+        from . import erpnext_write
+        for rule in self.rules:
+            if not rule.enabled:
+                continue
+            protected = erpnext_write.protected_fields(rule.doctype)
+            for action in (CREATE, UPDATE):
+                if not rule.permits_action(action):
+                    continue
+                for fieldname in rule.allowed_fields(action):
+                    if fieldname in protected:
+                        continue
+                    if not _field_is_writable(rule.doctype, fieldname, action):
+                        continue
+                    return True
+        return False
+
+
+def _field_is_writable(doctype: str, fieldname: str, action: str) -> bool:
+    """Best-effort meta admission, action-aware; unreadable meta is unusable."""
+    try:
+        from . import erpnext_write
+        meta = erpnext_write._meta(doctype)
+        df = erpnext_write._field_meta(meta, fieldname)
+    except Exception:
+        # Cannot establish writability: fail closed rather than advertise.
+        return False
+    fieldtype = getattr(df, "fieldtype", "") or ""
+    if fieldtype in erpnext_write.CHILD_TABLE_FIELDTYPES:
+        return False
+    if fieldtype in erpnext_write.FORBIDDEN_FIELDTYPES:
+        return False
+    if getattr(df, "read_only", 0):
+        return False
+    if action == UPDATE and getattr(df, "set_only_once", 0):
+        # The executor rejects set_only_once on update, so it cannot make a
+        # rule actionable for that action.
+        return False
+    return True
+
 
 def _deny(code: str, rule_id: str = "") -> WritePolicyDecision:
     return WritePolicyDecision(DECISION_DENY, code, rule_id)
