@@ -34,6 +34,7 @@ import type {
   Theme,
   Turn,
 } from "../lib/types";
+import { asWriteProposal } from "../lib/writeProposal";
 import {
   DESK_UNAVAILABLE,
   chatRequest,
@@ -767,6 +768,12 @@ export function createChatStore(): ChatStore {
         },
         { question },
       );
+      // A durable proposal is display-only here: the server owns its state and
+      // this card has no decision or execution control.
+      const proposal = asWriteProposal(response.write_proposal);
+      if (proposal) {
+        message.card = { kind: "write_proposal", proposal };
+      }
     } catch (err) {
       if (conversationToken !== state.conversationToken) return;
       // A delta may still be buffered behind the rAF/100 ms timer. Flush it

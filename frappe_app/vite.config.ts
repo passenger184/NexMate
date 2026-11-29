@@ -18,7 +18,7 @@ import {
   mergeAssetsManifest,
   readManifest,
   writeJsonAtomic,
-} from "./build/frappe-assets";
+} from "./build/frappe-assets.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const frontendRoot = resolve(appRoot, "frontend");
@@ -118,7 +118,9 @@ export default defineConfig({
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true,
+        // Vite sets codeSplitting:false for a single-entry IIFE build, which
+        // already inlines dynamic imports; setting inlineDynamicImports too
+        // only produces a build warning.
         entryFileNames: "copilot.bundle.[hash].js",
         assetFileNames: "copilot.bundle.[hash][extname]",
       },

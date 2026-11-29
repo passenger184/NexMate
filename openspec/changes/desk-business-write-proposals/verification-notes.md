@@ -222,12 +222,16 @@ run **180 OK**, strict OpenSpec valid, `git diff --check` clean.
 - **Phase 1B is not implemented**: no `write_scope`, no `_write_intent`, no
   `ask()` proposal creation/projection, no `/tools/erpnext_write/*` route
   removal, no preview write-card disablement, no `capabilities.py` change.
-  The inference-side direct write routes and raw `create_proposal`
-  business-write callers remain until tasks 7.1–7.5 are approved and done.
+  The paragraph above records the Phase 1A handoff state only. **Phase 1B was
+  delivered afterwards** (Gate A `b4519df`, Gate B `957fe67`): `write_scope`,
+  bounded `write_intent`, `ask()` proposal creation/projection, the retired
+  `/tools/erpnext_write/*` routes, preview write-card removal and the
+  `capabilities.py` entry are all in `main`.
 - **Create uncertainty**: a create whose result name is unknown stays
-  `uncertain`; there is no automated reconciliation and no manual
-  reconciliation entry point in this phase (task 9.7). Its target lock is
-  held until the bounded TTL.
+  `uncertain`; there is no automatic reconciliation, and `reconcile_proposal`
+  is the manual entry point (read-back is mandatory before `succeeded`; see
+  task 9.7 and the `DEVELOPMENT.md` runbook). Its target lock is held until the
+  bounded TTL.
 - **Protected-field coverage** is an explicit vocabulary plus per-DocType map,
   not meta-derived computed-field detection. Custom/third-party DocTypes with
   unfamiliar computed fields are not automatically known; an administrator
@@ -533,3 +537,67 @@ preview assets from the updated Vue sources.
 permissions/transactions/rollback, audit durability, concurrent locking,
 migration preflight and any staging/production behavior. Production writes
 remain DENIED/PENDING; no write was executed.
+
+### Phase 1B-UI — read-only durable proposal card (2026-11-29)
+
+Owner-authorized milestone: proposal **visibility** only. Decision/execution
+controls, a proposal list endpoint and `cur_frm` integration remain later gates.
+
+**Contract.** The card renders exactly the `ask()` `write_proposal` projection
+documented in design §5 (`proposal_id`, `conversation_id`, `schema_version`,
+`policy_version`, `status`, `action`, `doctype`, `docname`, `reason`,
+`expires_at`, `preview.fields|diff|validation`, `decision`,
+`decision_reason`, `can_decide`, `can_execute`). No field is invented; absent
+or malformed projections render no card.
+
+**Implementation.**
+- `frontend/src/components/WriteProposalCard.vue` — read-only: status label,
+  target, notice, fields, update diff, warnings, reason, expiry, decision and
+  proposal id. Hostile values are text-interpolated; there is no `v-html`, no
+  button, no form and no fetch.
+- `frontend/src/lib/writeProposal.ts` — strict shape guard, expiry derivation
+  for an undecided proposal, and display formatting.
+- `frontend/src/services/chatStore.ts` — after the authoritative final answer,
+  attaches the card only when the guard accepts `write_proposal`.
+- `frontend/src/lib/types.ts`, `Message.vue`, `styles/copilot.css` — typed
+  projection, card branch and scoped card styles.
+- Code-edit cards (`EditCard`/`ApprovalBar`/`DiffViewer`) are unchanged.
+
+**Verification (offline).**
+- Vitest: **178 tests / 16 files PASS**, including
+  `write-proposal-card.spec.ts` (pending, approved, rejected, superseded,
+  derived expiry, hostile values, malformed projection, no controls, store
+  integration, `role="group"` label).
+- `vue-tsc --noEmit` PASS.
+- Production build: `yarn 1.22.22` from `yarn.lock`, Vite 8.4.0, 44 modules;
+  `copilot.bundle.B1i12-wg.js` (145.53 kB) + `copilot.bundle.B8dweg5d.css`
+  (26.52 kB); preview copies identical; hook-manifest assertion passed; the
+  bundle contains the new card and no retired `/newdoc`/`erpnext_write`
+  strings. Build output is gitignored.
+- Build-config warning removal: `inlineDynamicImports` is redundant under
+  Vite's single-entry IIFE `codeSplitting: false`; removed from `vite.config.ts`
+  and the IIFE test config, and the config-loader extension warning fixed with
+  an explicit `.ts` import. The build is warning-free.
+
+**Real-Frappe integration suite (prepared, not run).**
+`frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py` covers owner
+and site binding, real role/DocType permission denial, audit-failure rollback,
+request rollback after a post-write failure, idempotent replay, concurrent
+execution of one proposal, target-lock serialization, uncertain reconciliation
+and audit append-only enforcement. It is skipped unless
+`NEXMATE_LIVE_FRAPPE=1 NEXMATE_LIVE_SITE=<site>` is set inside a Bench, and it
+refuses a site without the staging write policy instead of reconfiguring it.
+**Not run:** the standing milestone authorization forbids migration and
+service restart, and no disposable site is already migrated and configured.
+This is an infrastructure gap, not an application result.
+
+**OpenSpec.** `fix-metadata-projection-null-contract` was fully checked and
+verified (189 focused tests: `test_doctype_schema_policy`, `test_gateway_metadata_dispatch`, `test_u5_read_boundary`, `test_erpnext_read_adapter`) and archived with its spec deltas applied.
+`migrate-desk-ui-to-vue` task 0.13 (pre-approval STOP) is annotated as
+superseded; 2.15 legacy-IIFE removal remains deliberately deferred.
+`desk-business-write-proposals` 8.x, 9.1–9.3, 9.7 and 10.1–10.3 are closed with
+evidence; 9.4–9.6 remain blocked and 10.4 remains a separate lifecycle.
+
+**Residual risk:** real Frappe permissions, DB concurrency, transaction
+rollback and audit durability are **not verified** by this milestone. The
+prepared suite is the next step once a disposable migrated site is authorized.

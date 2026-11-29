@@ -185,39 +185,50 @@ Bench, migration or execution.
 
 ## 8. Cross-cutting tests and validation
 
-- [ ] 8.1 Offline suites via `/home/passenger/ERPNext-AI/.venv` with
+- [x] 8.1 Offline suites via `/home/passenger/ERPNext-AI/.venv` with
       `PYTHON_DOTENV_DISABLED=1`, mocked transports, no model calls.
-- [ ] 8.2 Update `test_durable`, `test_hardening`, `test_contracts`,
+- [x] 8.2 Update `test_durable`, `test_hardening`, `test_contracts`,
       `test_frappe_gateway`, `test_chat_boundary`.
-- [ ] 8.3 Strict OpenSpec validation and `git diff --check`.
-- [ ] 8.4 Secret scan and confirm no frontend/public/hooks files changed.
+- [x] 8.3 Strict OpenSpec validation and `git diff --check`.
+- [x] 8.4 Secret scan and confirm no hooks/DocType/patch changes; the Gate B frontend/public delta is the owner-approved retirement exception in `proposal.md`, and the Phase 1B-UI delta is the read-only card and tests.
 
 ## 9. Migration (separately gated)
 
-- [ ] 9.1 Add patch: Settings fields, child DocType and field rules, target
+Live `bench migrate`, the two-user live matrix and the daemon checks (9.4–9.6)
+remain **blocked** by the standing no-migration / no-restart / no-live-write
+authorization. The runnable real-Frappe suite is prepared at
+`frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`; it is skipped
+offline and documents its disposable-site prerequisites.
+
+- [x] 9.1 Add patch: Settings fields, child DocType and field rules, target
       lock, proposal/audit fields, unique/index creation, status/decision
       vocabulary.
-- [ ] 9.2 Backfill/expire M5 legacy proposals without deleting history; set
+- [x] 9.2 Backfill/expire M5 legacy proposals without deleting history; set
       `idempotency_scope` NULL (never `""`) and abort on duplicate non-NULL
       scopes with the recorded query.
-- [ ] 9.3 Verify the additive `status` options preserve every existing row.
+- [x] 9.3 Verify the additive `status` options preserve every existing row.
 - [ ] 9.4 Back up the target site and run `bench --site <site> migrate` only
       after explicit owner authorization.
 - [ ] 9.5 Verify tables, indexes, lock permissions, legacy-row counts, no
       orphan deletion and default read-only behavior.
 - [ ] 9.6 Live two-user permission/`permlevel`/stale/concurrent/idempotent/
       uncertain/audit tests on the designated Bench mount, no production site.
-- [ ] 9.7 Document and test the manual create-reconciliation runbook: match the
+- [x] 9.7 Document and test the manual create-reconciliation runbook: match the
       exact approved fields, owner and creation window; record the reconciling
       actor/evidence; reconcile only on one unambiguous match; never replay the
       create automatically.
 
-## 10. Phase 1B-UI — deferred
+## 10. Phase 1B-UI — read-only card delivered; controls/list deferred
 
-- [ ] 10.1 Wait for `feat/nexmate-frontend-vue` merge and owner handoff.
-- [ ] 10.2 Build the Vue approval card/list against the exact API/JSON here;
+- [x] 10.1 Wait for `feat/nexmate-frontend-vue` merge and owner handoff.
+- [x] 10.2 Build the Vue **read-only proposal card** against the exact API/JSON
+      here. The proposal list/restore and decision/execution controls are not
+      part of this milestone.
       no client-side write execution.
-- [ ] 10.3 Add browser tests: pending/approved/rejected/superseded,
+- [x] 10.3 Add browser tests: pending/approved/rejected/superseded,
       stale/expired, a11y, hostile field values, no field submission.
 - [ ] 10.4 Keep `form-update-proposals` (`cur_frm`) a separate non-persisting
       lifecycle.
+- [ ] 10.5 Build the proposal list/restore and the decision/execution controls.
+      Not authorized by the Phase 1B-UI visibility milestone; requires a
+      separate owner approval and the live-Frappe gate.

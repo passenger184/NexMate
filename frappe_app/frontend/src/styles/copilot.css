@@ -558,6 +558,37 @@
 }
 #cp-root .cp-memorynote { font-size: 11px; color: var(--nx-text-muted); margin-top: 6px; }
 
+/* durable proposal card (read-only: no decision or execution controls) */
+#cp-root .cp-proposal { border-left: 3px solid var(--nx-accent); }
+#cp-root .cp-proposal[data-tone="ok"] { border-left-color: var(--nx-success); }
+#cp-root .cp-proposal[data-tone="danger"] { border-left-color: var(--nx-danger); }
+#cp-root .cp-proposal[data-tone="warn"] { border-left-color: var(--nx-warning); }
+#cp-root .cp-proposal[data-tone="muted"] { border-left-color: var(--nx-border); }
+#cp-root .cp-proposal-target { font-size: 13px; margin-bottom: 4px; word-break: break-word; }
+#cp-root .cp-proposal-target code { font-family: var(--nx-font-mono); }
+#cp-root .cp-proposal-fields {
+  display: grid; grid-template-columns: minmax(90px, auto) 1fr;
+  gap: 2px 10px; margin: 8px 0; font-size: 12px;
+}
+#cp-root .cp-proposal-fields dt {
+  color: var(--nx-text-muted); font-family: var(--nx-font-mono);
+  overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-fields dd {
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-diff { display: grid; gap: 2px; margin: 8px 0; font-size: 11.5px; }
+#cp-root .cp-proposal-diffrow { display: flex; gap: 8px; flex-wrap: wrap; font-family: var(--nx-font-mono); }
+#cp-root .cp-proposal-diffrow .cp-diff-del,
+#cp-root .cp-proposal-diffrow .cp-diff-add { padding: 0 4px; overflow-wrap: anywhere; }
+#cp-root .cp-proposal-warnings {
+  font-size: 12px; color: var(--nx-warning); white-space: pre-wrap; margin: 6px 0;
+}
+#cp-root .cp-proposal-note {
+  font-size: 11.5px; color: var(--nx-text-muted); margin-top: 8px;
+  border-top: 1px solid var(--nx-border); padding-top: 6px;
+}
+
 /* errors: danger family only */
 #cp-root .cp-error-banner {
   background: color-mix(in srgb, var(--nx-danger) 10%, transparent);

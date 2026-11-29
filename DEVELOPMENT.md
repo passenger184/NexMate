@@ -492,6 +492,33 @@ per-edit atomic commit for exactly the approved diff); inference never
 acquires ambient write authority. No production grants, MCP, Workbench, or
 search-engine changes are part of this cutover.
 
+### Uncertain create reconciliation (Phase 1A, manual)
+
+An update reconciles automatically by read-back. A create whose result name is
+unknown stays `uncertain` and its target lock is held for the bounded TTL. Do
+not re-run it.
+
+1. Fetch the owned proposal and read the exact approved fields, owner (`actor`),
+   site, expiry and approval snapshot.
+2. Search the target DocType for a draft matching **every** approved field
+   value, the owner and the creation window. Treat zero or multiple matches as
+   inconclusive.
+3. Reconcile with evidence; never replay:
+
+```python
+from erpnext_ai_copilot import proposals
+proposals.reconcile_proposal(
+    proposal_id,
+    outcome="succeeded",          # or "failed"
+    details={"actor": "...", "evidence": "..."},
+    read_back_fn=lambda record: (exactly_one_match, {"docname": name}),
+)
+```
+
+`succeeded` is refused without read-back, and a read-back that does not confirm
+leaves the proposal `uncertain` — it is never silently promoted. `failed`
+records an explicit failure. Every reconciliation is audited.
+
 Per explicit user acceptance, task 6.1 is complete with these four checks
 reported as **not configured**, not passed. Do not invent/install a tooling
 stack or request commands again for this acceptance. Syntax checks are not

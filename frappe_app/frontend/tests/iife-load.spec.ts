@@ -40,7 +40,7 @@ describe("single-IIFE production artifact", () => {
         },
         rollupOptions: {
           output: {
-            inlineDynamicImports: true,
+            // Vite's single-entry IIFE build already inlines dynamic imports.
             entryFileNames: "copilot.bundle.[hash].js",
             assetFileNames: "copilot.bundle.[hash][extname]",
           },

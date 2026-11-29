@@ -15,7 +15,9 @@
 - [x] 0.11 Separate the project-local agent workflow files (`opencode.json`, `.gitignore`, `.opencode/agents/lead.md`, `.opencode/agents/judge.md`, `.opencode/commands/phase.md`, `.opencode/commands/judge.md`, the updated `/next`/`/review` commands, and the workflow entries in `progress/CURRENT.md`/`progress/JOURNAL.md`) from the Vue migration change; commit them separately before Phase 1, with owner approval. Completed as `d5f199b` before Phase 1.
 - [x] 0.12 Obtain explicit owner approval for Option A, the core dependencies plus Yarn 1 `yarn.lock`, the shared assets volume/`--hard-link` topology, and the no-polish scope.
       - 2026-11-29: owner approved the shared assets volume/`--hard-link` topology and Phase 1. After the Phase 1 judge PASS, the owner’s standing instruction is to continue on PASS without another approval prompt; Phase 2 Option A, the listed core dependencies/Yarn 1 lockfile and the no-polish scope are therefore authorized for implementation.
-- [ ] 0.13 **STOP.** Do not install packages, move assets, edit source, build, migrate, commit, push, archive, or open a PR before approval.
+- [x] 0.13 **STOP.** Do not install packages, move assets, edit source, build, migrate, commit, push, archive, or open a PR before approval.
+      - 2026-11-29: superseded by the 0.12 owner authorization and the completed
+        Phase 1/2 implementation; no pre-approval stop remains.
 
 ## 1. Phase 1 — packaging fix only, zero UI behavior changes
 

@@ -32,6 +32,41 @@ export interface Turn {
   content: string;
 }
 
+export interface WriteProposalFieldDiff {
+  fieldname?: string;
+  from?: unknown;
+  to?: unknown;
+}
+
+export interface WriteProposalPreview {
+  fields?: Record<string, unknown>;
+  diff?: WriteProposalFieldDiff[];
+  validation?: {
+    draft_only?: boolean;
+    field_count?: number;
+    warnings?: string[];
+  };
+}
+
+/** The exact read-only `write_proposal` projection returned by `ask()`. */
+export interface WriteProposalProjection {
+  proposal_id: string;
+  conversation_id?: string | null;
+  schema_version?: number;
+  policy_version?: string;
+  status: string;
+  action: string;
+  doctype: string;
+  docname?: string | null;
+  reason?: string;
+  expires_at?: string | null;
+  preview?: WriteProposalPreview;
+  decision?: string | null;
+  decision_reason?: string | null;
+  can_decide?: boolean;
+  can_execute?: boolean;
+}
+
 export interface AskResponse {
   answer: string;
   conversation_id?: string;
@@ -41,6 +76,7 @@ export interface AskResponse {
   route_how?: string;
   sources?: SourceRef[];
   version_info?: VersionInfo;
+  write_proposal?: WriteProposalProjection | null;
 }
 
 export interface EditProposal {
@@ -50,7 +86,9 @@ export interface EditProposal {
   expires_minutes: number;
 }
 
-export type MessageCard = { kind: "edit"; proposal: EditProposal };
+export type MessageCard =
+  | { kind: "edit"; proposal: EditProposal }
+  | { kind: "write_proposal"; proposal: WriteProposalProjection };
 
 export type MessageStatus =
   | "typing"

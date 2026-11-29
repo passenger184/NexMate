@@ -82,12 +82,14 @@ Deliverables, no Desk UI:
   `/newdoc`/`/editdoc` approval cards are disabled in the same phase those
   routes are removed so no dead control remains.
 
-### Phase 1B-UI — deferred
+### Phase 1B-UI — read-only visibility delivered
 
-The Vue/Desk approval card, proposal list/restore and decision controls are
-deferred until `feat/nexmate-frontend-vue` merges. This change defines the API
-and JSON contract only; it does not modify `specs/nexmate-chat-ui/spec.md` or
-any frontend file.
+The merged Vue UI renders the exact `ask()` `write_proposal` projection in a
+read-only card (owner-authorized visibility milestone). The card has no
+decision/execution control, no proposal list/restore and no `cur_frm`
+integration; those remain deferred. This change does not modify
+`specs/nexmate-chat-ui/spec.md`; the card touches only the files listed in the
+Phase 1B-UI task.
 
 ## 2. Write policy (`write_policy.py`)
 

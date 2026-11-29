@@ -5,9 +5,18 @@ import { useChatStore } from "../services/chatStore";
 import EditCard from "./EditCard.vue";
 import MarkdownBody from "./MarkdownBody.vue";
 import StreamStatus from "./StreamStatus.vue";
+import WriteProposalCard from "./WriteProposalCard.vue";
 
 const props = defineProps<{ message: ChatMessage }>();
 const store = useChatStore();
+const editCard = computed(() =>
+  props.message.card?.kind === "edit" ? props.message.card.proposal : null,
+);
+const writeProposal = computed(() =>
+  props.message.card?.kind === "write_proposal"
+    ? props.message.card.proposal
+    : null,
+);
 const copyLabel = ref("Copy");
 
 const isAssistant = computed(() => props.message.role === "assistant");
@@ -131,14 +140,14 @@ function regenerate(): void {
       <span /><span /><span />
     </div>
 
-    <template v-else-if="message.card">
+    <template v-else-if="editCard">
       <div v-if="message.meta?.route" class="cp-meta-row">
         <span class="cp-route">
           {{ message.meta.route }}, one-shot, expires in
           {{ message.meta.expiresMinutes }} min
         </span>
       </div>
-      <EditCard :proposal="message.card.proposal" />
+      <EditCard :proposal="editCard" />
     </template>
 
     <template v-else>
@@ -189,6 +198,8 @@ function regenerate(): void {
         live: Frappe {{ message.meta?.versions?.frappe }}, ERPNext
         {{ message.meta?.versions?.erpnext }}
       </div>
+
+      <WriteProposalCard v-if="writeProposal" :proposal="writeProposal" />
 
       <div v-if="message.actions" class="cp-actionrow">
         <button

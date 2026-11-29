@@ -29,9 +29,10 @@ their proposal. There is no approved contract for a safe Desk write.
 This change defines Phase 1 only: **draft `create`/`update` proposals with an
 explicit owner-bound Allow/Deny, executed through the Frappe session user and
 native ORM**. It does not add submit, cancel, workflow transitions, delete,
-automatic approval, or a browser write path. The Phase 1B frontend card is
-deferred until `feat/nexmate-frontend-vue` merges; this change delivers the
-backend contract that frontend can build against.
+automatic approval, or a browser write path. Phase 1B delivers a **read-only**
+proposal card in the merged Vue UI (visibility only, owner-authorized);
+decision/execution controls, a proposal list and `cur_frm` integration remain
+deferred.
 
 The approved direction is an authenticated Frappe control plane owning
 identity, proposals, approvals, execution authority and audit. Inference may
@@ -160,7 +161,9 @@ credential that can execute one, and never decides authorization.
   frontend.
 - **Still not touched:** `frappe_app/erpnext_ai_copilot/hooks.py`, DocTypes,
   patches, migrations, durable Frappe proposal/policy/executor code, Docker,
-  and the durable business-write UI (a separate future milestone).
+  and the durable write decision/execution UI, proposal list and `cur_frm`
+  integration (a separate future milestone). The read-only proposal card is
+  included in Phase 1B.
 - No runtime code, schema, test, commit, push, migration or model call in
   Phase 0.
 
@@ -169,6 +172,8 @@ credential that can execute one, and never decides authorization.
 Submit, cancel, workflow transitions, delete, automatic approval, auto-approve
 all, guest approval, Administrator bypass (Administrator is subject to the same
 policy and session path, not exempt and not specially allowed), child-table
-writes, arbitrary SQL/Python, attachments, and the Phase 1B UI.
+writes, arbitrary SQL/Python, attachments, and Phase 1B decision/execution
+controls, the proposal list and `cur_frm` integration. The read-only proposal
+card is in scope.
 `form-update-proposals` (`cur_frm`) remains a separate non-persisting lifecycle
 after the frontend migration.
