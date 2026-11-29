@@ -601,3 +601,117 @@ evidence; 9.4–9.6 remain blocked and 10.4 remains a separate lifecycle.
 **Residual risk:** real Frappe permissions, DB concurrency, transaction
 rollback and audit durability are **not verified** by this milestone. The
 prepared suite is the next step once a disposable migrated site is authorized.
+
+### Live Frappe verification (2026-11-29) — disposable site
+
+Environment: dedicated Docker Compose project `nexmate_live_verify`, site
+`nexmate-live.localhost`, Frappe 16.31.0 / ERPNext 16.33.0, MariaDB 11.8,
+app 0.1.0 from this working tree, port 8099. Dedicated volumes, network and
+credentials; no production/staging site or data was touched. Test users:
+`nexmate.it.owner` (Sales User, proposal owner), `nexmate.it.other` (no
+business role), `nexmate.it.writeonly` (temporary custom role with write but
+no read, used by the read-denial test), plus a temporary permlevel-1 probe
+field on Customer. Administrator is used only for fixtures. All fixtures,
+users, role, DocPerm, custom field, Customers and locks are removed after the
+run.
+
+**Defects found by live execution and fixed**
+
+1. **Nested child table unsupported.** `NexMate Write DocType Rule.write_fields`
+   was a child table inside a child table. Frappe 16 explicitly forbids this
+   (`TABLE_DOCTYPES_FOR_CHILD_TABLES = {}`), so the policy never saw field
+   rules and every proposal was denied. Field rules are now a direct child of
+   `NexMate Settings` (`business_write_field_rules`) with their own
+   `target_doctype`; `write_policy._build_rules`, `validate_rule_config`, the
+   Settings controller, schema tests and the live fixture were updated. The
+   old nested field is removed. This is a storage-shape fix; policy precedence,
+   allowlisting semantics and authorization are unchanged.
+2. **Wrong permission keyword and opt-in read check.** `erpnext_write` called
+   `frappe.has_permission(..., docname=...)`; Frappe's keyword is `doc`, so the
+   update precheck always raised `permission_denied`. A second live finding was
+   that Frappe 16's `get_doc` only checks read permission when
+   `check_permission` is supplied, so a write-allowed/read-denied user could
+   see existing values in the diff. All three update paths now call
+   `get_doc(..., check_permission="read")` and check write with `doc=doc`; the
+   fake models the opt-in exactly. Regressions cover read-denied/write-allowed
+   precheck and execution (no existing value in the refusal) and a revoked-read
+   reconciliation result.
+3. **Fresh-site Desk loop (environment, not app).** The new site's
+   `desktop:home_page` was `setup-wizard`, so `/desk` bounced between the
+   wizard and the desk. Set to `desk`; the real Desk then loaded. This was a
+   disposable-site setup defect, not a NexMate behavior.
+
+**Live lifecycle suite — 11/11 PASS**
+
+`frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`, run from
+the Bench with `NEXMATE_LIVE_FRAPPE=1`:
+owner/site binding on read and decision (including a wrong-site value); role
+permission denial before a write; read-denied/write-allowed denial with no
+existing value in the refusal; permlevel field denial for the owner role (custom
+permlevel-1 probe field, allowlisted, refused with `permission_level_denied`);
+audit-failure rollback of
+proposal creation; post-write rollback leaving no Customer and an approved
+proposal; idempotent replay (one Customer); two concurrent callers on one
+proposal (both safe `succeeded` responses, exactly one Customer and one
+`execution_attempt` audit row); target-lock serialization of two updates (one
+`succeeded`, one `denied`, one document); uncertain outcome then explicit
+reconciliation; audit entries append-only (delete refused).
+
+**HTTP boundary — 22/22 PASS** (host script against the same site):
+Administrator session login; owned conversation; `ask()` returns a real
+`write_proposal` (`pending`, `create`, `Customer`, fields, no `write_intent`);
+missing-CSRF POST refused; GET refused; foreign logged-in user refused on
+`get_write_proposal`; approve; idempotent replay projects `approved`; a second
+intent rejects and projects `rejected`.
+
+**Browser — real Desk with the built bundle**
+- Logged-in Desk loaded on `http://nexmate-live.localhost:8099/desk`; the
+  NexMate drawer is the real Vue bundle from `sites/assets/erpnext_ai_copilot`.
+- Asked “create a customer named NexMate Browser Acme”: answer and card
+  rendered (`pending`, `create Customer`, `customer_name`, reason, expiry,
+  `NMTP-…`), zero buttons and zero forms inside the card, answer visible.
+- Approved the proposal in Frappe and replayed the same intent: the card
+  projected `approved`, with decision and the same proposal id, still zero
+  controls.
+- Hostile value `<img src=x onerror=window.pwned=1>` rendered escaped
+  (`&lt;img`), no `img` element, `window.pwned` undefined.
+- Screenshots retained at
+  `/home/passenger/copilot/nexmate_live_verify/artifacts/` (`desk-proposal.png`,
+  `desk-approved.png`, `desk-replay-after-reject.png`; the latter shows the
+  stale pre-decision card plus the correctly card-less replay).
+- Terminal states are **not replayable by design**: after rejecting
+  `NMTP-16374`, the same intent returned `write_proposal: null` (the gateway
+  refuses to resurrect a terminal decision), so the browser correctly showed a
+  new answer without a card. Rejected/superseded/expired rendering is covered
+  by the Vitest card tests; pending and approved are live-rendered. A stale
+  card is not live-updated after a decision made on another surface — decision
+  controls/list refresh remain deferred (task 10.5).
+- Console/network: the app itself reported no NexMate JS errors. The fresh
+  Desk site still requests `/undefined` as an image (Frappe Desk cosmetic) and
+  socket.io fails origin/auth (`Unauthorized: fetch failed`); chat falls back
+  to the buffered response, so the answer and card work. **Realtime delivery is
+  not verified on this site.**
+
+**Evidence bounds (explicit).** The rollback tests call `frappe.db.rollback()`
+in the test after the app raises; they prove no write/executing transition is
+committed and that the surviving proposal is approved, but Frappe's real
+request-wrapper rollback is not itself exercised. The uncertain test injects an
+`uncertain` executor outcome rather than producing an ambiguous network/
+controller failure. Audit append-only is proven through the ORM controller;
+raw DB writes/`frappe.db.delete` remain the documented bypass. The concurrency
+test is two real threads with separate connections, not a multi-process Bench
+worker test. Inference was a deterministic stub, so NLU/generation is not
+claimed. Realtime delivery on 8099 failed socket.io origin/auth and the chat
+used the buffered fallback; that is not a NexMate claim.
+
+**Migration and schema.** `bench --site nexmate-live.localhost migrate` exited
+0 on the **newly created** disposable site (no pre-existing data, so no
+pre-migration backup applied; task 9.4 stays open for any existing site). All
+NexMate DocTypes exist; the proposal `idempotency_scope` unique index is
+present; no production/staging migration was run. The existing 8081 test Bench
+was not migrated or modified.
+
+**Not evidence.** The inference side was a deterministic stub returning a
+bounded `write_intent` for a create-customer question (Ollama was unreachable
+and LiteLLM returned 401). This proves the real Frappe gateway/control plane,
+policy, executor, proposal and card, not NLU or generated-answer quality.

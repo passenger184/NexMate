@@ -564,7 +564,7 @@
 #cp-root .cp-proposal[data-tone="danger"] { border-left-color: var(--nx-danger); }
 #cp-root .cp-proposal[data-tone="warn"] { border-left-color: var(--nx-warning); }
 #cp-root .cp-proposal[data-tone="muted"] { border-left-color: var(--nx-border); }
-#cp-root .cp-proposal-target { font-size: 13px; margin-bottom: 4px; word-break: break-word; }
+#cp-root .cp-proposal-target { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; font-size: 13px; margin-bottom: 4px; word-break: break-word; }
 #cp-root .cp-proposal-target code { font-family: var(--nx-font-mono); }
 #cp-root .cp-proposal-fields {
   display: grid; grid-template-columns: minmax(90px, auto) 1fr;

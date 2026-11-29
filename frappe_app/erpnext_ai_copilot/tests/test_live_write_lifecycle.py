@@ -72,9 +72,11 @@ class LiveWriteLifecycleTest(unittest.TestCase):
         frappe.set_user("Administrator")
         cls.owner = PREFIX + "owner@example.invalid"
         cls.other = PREFIX + "other@example.invalid"
-        cls._ensure_user(cls.owner, roles=("System Manager",))
-        cls._ensure_user(cls.other, roles=())
+        # Clean first: the cleanup deletes the fixture users, so creating them
+        # before cleaning left the suite running as Guest.
         cls._clean_fixtures()
+        cls._ensure_user(cls.owner, roles=("Sales User",))
+        cls._ensure_user(cls.other, roles=())
 
     @classmethod
     def tearDownClass(cls):
@@ -136,16 +138,24 @@ class LiveWriteLifecycleTest(unittest.TestCase):
         from .. import proposals
 
         actor = actor or self.owner
+        # Create under the real session user so Frappe's permission checks are
+        # exercised for the actor, not for whoever ran the previous step.
+        self.frappe.set_user(actor)
         fields = fields or {"customer_name": CUSTOMER_PREFIX + "Acme"}
-        return proposals.create_write_proposal(
+        record = proposals.create_write_proposal(
             action=action, doctype="Customer", docname=docname, fields=fields,
             reason=reason, actor=actor, site=self.frappe.local.site,
         )
+        # The control-plane record is keyed by `name`; expose the id the way
+        # the public projection does so the assertions read naturally.
+        record["proposal_id"] = record.get("proposal_id") or record.get("name")
+        return record
 
     def _approved(self, **kwargs):
         from .. import proposals
 
         record = self._proposal(**kwargs)
+        self.frappe.set_user(record["actor"])
         proposals.decide_write_proposal(
             record["proposal_id"], "approve",
             actor=record["actor"], site=self.frappe.local.site)
@@ -192,6 +202,10 @@ class LiveWriteLifecycleTest(unittest.TestCase):
             proposals.decide_write_proposal(
                 record["proposal_id"], "approve", actor=self.other,
                 site=self.frappe.local.site)
+        with self.assertRaises(proposals.NotOwnedProposal):
+            proposals.get_write_proposal(
+                record["proposal_id"], actor=self.owner,
+                site="another-site.invalid")
 
     def test_permission_is_enforced_before_a_write(self):
         from .. import erpnext_write, proposals
@@ -352,6 +366,135 @@ class LiveWriteLifecycleTest(unittest.TestCase):
             record["proposal_id"], outcome="failed",
             details={"evidence": "live integration check"})
         self.assertEqual(reconciled["status"], "failed")
+
+    def test_permlevel_field_is_denied_for_the_owner_role(self):
+        """A field at permlevel 1 without write access is refused live."""
+        from .. import erpnext_write, proposals
+
+        fieldname = "nexmate_permlevel_probe"
+        self.frappe.set_user("Administrator")
+        target = self.frappe.get_doc({
+            "doctype": "Customer", "customer_name": CUSTOMER_PREFIX + "Permlevel",
+        }).insert()
+        self.frappe.db.commit()
+        if not self.frappe.db.exists("Custom Field", f"Customer-{fieldname}"):
+            self.frappe.get_doc({
+                "doctype": "Custom Field", "dt": "Customer",
+                "fieldname": fieldname, "label": "NexMate Permlevel Probe",
+                "fieldtype": "Data", "permlevel": 1,
+            }).insert(ignore_permissions=True)
+            self.frappe.db.commit()
+            self.frappe.clear_cache(doctype="Customer")
+        self.addCleanup(self._drop_permlevel_probe)
+        self.frappe.set_user("Administrator")
+        settings = self.frappe.get_single("NexMate Settings")
+        settings.append("business_write_field_rules", {
+            "target_doctype": "Customer", "fieldname": fieldname,
+            "allow_create": 0, "allow_update": 1, "enabled": 1,
+        })
+        settings.save(ignore_permissions=True)
+        self.frappe.db.commit()
+        self.addCleanup(self._drop_probe_field_rule, fieldname)
+        self.frappe.set_user(self.owner)
+        with self.assertRaises(erpnext_write.WriteRefusal) as caught:
+            proposals.create_write_proposal(
+                action="update", doctype="Customer", docname=target.name,
+                fields={fieldname: "x"}, reason="permlevel denial probe",
+                actor=self.owner, site=self.frappe.local.site)
+        self.assertEqual(caught.exception.code, "permission_level_denied")
+
+    def _drop_probe_field_rule(self, fieldname: str):
+        self.frappe.set_user("Administrator")
+        settings = self.frappe.get_single("NexMate Settings")
+        keep = [r for r in settings.business_write_field_rules
+                if not (r.target_doctype == "Customer" and r.fieldname == fieldname)]
+        settings.set("business_write_field_rules", [])
+        for row in keep:
+            settings.append("business_write_field_rules", {
+                "target_doctype": row.target_doctype, "fieldname": row.fieldname,
+                "allow_create": row.allow_create, "allow_update": row.allow_update,
+                "enabled": row.enabled,
+            })
+        settings.save(ignore_permissions=True)
+        self.frappe.db.commit()
+
+    def _drop_permlevel_probe(self):
+        self.frappe.set_user("Administrator")
+        name = "Customer-nexmate_permlevel_probe"
+        if self.frappe.db.exists("Custom Field", name):
+            self.frappe.delete_doc("Custom Field", name, force=True,
+                                   ignore_permissions=True)
+            self.frappe.db.commit()
+            self.frappe.clear_cache(doctype="Customer")
+
+    def test_read_denied_write_allowed_does_not_leak_the_target(self):
+        """A write-but-no-read user is refused before any existing value."""
+        role = "NexMate Write No Read"
+        email = PREFIX + "writeonly@example.invalid"
+        self.frappe.set_user("Administrator")
+        if not self.frappe.db.exists("Role", role):
+            self.frappe.get_doc({
+                "doctype": "Role", "role_name": role, "desk_access": 1,
+            }).insert(ignore_permissions=True)
+        if not self.frappe.db.exists("Custom DocPerm", {"parent": "Customer", "role": role}):
+            self.frappe.get_doc({
+                "doctype": "Custom DocPerm", "parent": "Customer",
+                "parenttype": "DocType", "parentfield": "permissions",
+                "role": role, "permlevel": 0, "read": 0, "write": 1,
+                "create": 0, "submit": 0, "cancel": 0, "delete": 0,
+                "amend": 0, "report": 0, "export": 0, "import": 0,
+                "share": 1, "print": 1, "email": 1,
+            }).insert(ignore_permissions=True)
+        if not self.frappe.db.exists("User", email):
+            self.frappe.get_doc({
+                "doctype": "User", "email": email, "first_name": "writeonly",
+                "send_welcome_email": 0, "enabled": 1,
+            }).insert(ignore_permissions=True)
+        user = self.frappe.get_doc("User", email)
+        if role not in [r.role for r in user.roles]:
+            user.append("roles", {"role": role})
+            user.save(ignore_permissions=True)
+        self.frappe.db.commit()
+        self.frappe.clear_cache(doctype="Customer")
+        self.addCleanup(self._drop_write_only_fixture, role, email)
+
+        secret = CUSTOMER_PREFIX + "ReadDeniedSecret"
+        target = self.frappe.get_doc({
+            "doctype": "Customer", "customer_name": secret,
+        }).insert()
+        self.frappe.db.commit()
+        self.frappe.set_user(email)
+        from .. import erpnext_write, proposals
+        with self.assertRaises(erpnext_write.WriteRefusal) as caught:
+            proposals.create_write_proposal(
+                action="update", doctype="Customer", docname=target.name,
+                fields={"customer_name": "Changed"}, reason="read denial probe",
+                actor=email, site=self.frappe.local.site)
+        self.assertEqual(caught.exception.code, "permission_denied")
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertNotIn(secret, repr(getattr(caught.exception, "__dict__", {})))
+        self.frappe.set_user("Administrator")
+        self.assertEqual(
+            self.frappe.db.get_value("Customer", target.name, "customer_name"),
+            secret,
+            "the refused read must not change the target",
+        )
+
+    def _drop_write_only_fixture(self, role: str, email: str):
+        self.frappe.set_user("Administrator")
+        for name in self.frappe.get_all(
+                "Custom DocPerm", filters={"parent": "Customer", "role": role},
+                pluck="name"):
+            self.frappe.delete_doc("Custom DocPerm", name, force=True,
+                                   ignore_permissions=True)
+        if self.frappe.db.exists("User", email):
+            self.frappe.delete_doc("User", email, force=True,
+                                   ignore_permissions=True)
+        if self.frappe.db.exists("Role", role):
+            self.frappe.delete_doc("Role", role, force=True,
+                                   ignore_permissions=True)
+        self.frappe.db.commit()
+        self.frappe.clear_cache(doctype="Customer")
 
     def test_audit_entries_are_append_only(self):
         from .. import proposals

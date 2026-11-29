@@ -129,11 +129,13 @@ class FakeDoc:
 
 
 class FakeFieldRule:
-    def __init__(self, fieldname, allow_create=0, allow_update=0, enabled=1):
+    def __init__(self, fieldname, allow_create=0, allow_update=0, enabled=1,
+                 target_doctype=None):
         self.fieldname = fieldname
         self.allow_create = allow_create
         self.allow_update = allow_update
         self.enabled = enabled
+        self.target_doctype = target_doctype
 
     def get(self, key, default=None):
         return getattr(self, key, default)
@@ -152,11 +154,24 @@ class FakeDocTypeRule:
         return getattr(self, key, default)
 
 
+def field_rows_for(rules):
+    """Flatten a test rule's convenience ``write_fields`` into Settings rows."""
+    rows = []
+    for rule in rules or []:
+        for field_row in getattr(rule, "write_fields", ()):
+            if not getattr(field_row, "target_doctype", None):
+                field_row.target_doctype = rule.target_doctype
+            rows.append(field_row)
+    return rows
+
+
 class FakeSettings:
-    def __init__(self, enabled=0, mode="read_only", doctype_rules=(), **numeric):
+    def __init__(self, enabled=0, mode="read_only", doctype_rules=(),
+                 field_rules=None, **numeric):
         self.enable_business_writes = enabled
         self.business_write_mode = mode
         self._rules = list(doctype_rules)
+        self._field_rules = None if field_rules is None else list(field_rules)
         self.metadata_access_mode = numeric.pop("metadata_access_mode", None)
         self._numeric = numeric
         for key, value in numeric.items():
@@ -165,6 +180,10 @@ class FakeSettings:
     def get(self, key, default=None):
         if key == "business_write_doctype_rules":
             return self._rules
+        if key == "business_write_field_rules":
+            if self._field_rules is not None:
+                return self._field_rules
+            return field_rows_for(self._rules)
         return getattr(self, key, default)
 
 
@@ -241,7 +260,7 @@ class FakeFrappe(types.ModuleType):
             raise FakeDoesNotExist(f"no meta for {doctype}")
         return self.metas[doctype]
 
-    def get_doc(self, doctype, name=None, **kwargs):
+    def get_doc(self, doctype, name=None, check_permission=None, **kwargs):
         if doctype == "NexMate Settings":
             if self.settings is None:
                 raise FakeDoesNotExist("settings not configured")
@@ -251,7 +270,12 @@ class FakeFrappe(types.ModuleType):
         key = (doctype, name)
         if key not in self.documents:
             raise FakeDoesNotExist(f"no document {doctype} {name}")
-        return self.documents[key]
+        doc = self.documents[key]
+        # Frappe 16 checks document permission only when check_permission is
+        # truthy; model the opt-in exactly so a missing check is observable.
+        if check_permission and not self.has_permission(doctype, "read", doc=doc):
+            raise FakePermissionError(f"read denied for {doctype} {name}")
+        return doc
 
     def new_doc(self, doctype, *args, **kwargs):
         if doctype == "NexMate Write Target Lock":
@@ -262,7 +286,9 @@ class FakeFrappe(types.ModuleType):
         self.created.append(doc)
         return doc
 
-    def has_permission(self, doctype, ptype="read", docname=None, **kwargs):
+    def has_permission(self, doctype, ptype="read", doc=None, docname=None,
+                       **kwargs):
+        docname = docname or getattr(doc, "name", None)
         key = (doctype, ptype, docname)
         if key in self.permission_overrides:
             return self.permission_overrides[key]

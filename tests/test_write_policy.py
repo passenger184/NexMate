@@ -21,7 +21,7 @@ import types  # noqa: E402
 
 from write_fakes import (  # noqa: E402
     FakeDocTypeRule, FakeField, FakeFieldRule, FakeFrappe, FakeMeta,
-    FakeSettings, FakeSettingsPackage, load_module,
+    FakeSettings, FakeSettingsPackage, field_rows_for, load_module,
 )
 
 
@@ -172,6 +172,16 @@ class WritePolicyTest(unittest.TestCase):
             write_fields=[FakeFieldRule("customer_name", allow_create=1)])
         settings = UnreadableSettings(
             enabled=1, mode="ask", doctype_rules=[rule])
+        self.assertIsNone(self.policy.load_policy(
+            settings_doc=settings, conf=self.staging_conf()))
+
+    def test_field_rule_for_unlisted_doctype_denies_policy(self):
+        orphan = FakeFieldRule("customer_name", allow_create=1,
+                               target_doctype="Ghost")
+        settings = FakeSettings(
+            enabled=1, mode="ask",
+            doctype_rules=[FakeDocTypeRule("Customer", allow_create=1)],
+            field_rules=[orphan])
         self.assertIsNone(self.policy.load_policy(
             settings_doc=settings, conf=self.staging_conf()))
 
@@ -436,23 +446,34 @@ class WritePolicyTest(unittest.TestCase):
             FakeFieldRule("customer_name"),
             FakeFieldRule("customer_name"),
         ])]
-        self.policy.validate_rule_config(rows, get_meta, thrown.append)
+        self.policy.validate_rule_config(
+            rows, field_rows_for(rows), get_meta, thrown.append)
         self.assertTrue(any("Duplicate write field" in message for message in thrown))
 
         thrown.clear()
         rows = [FakeDocTypeRule("Customer", write_fields=[FakeFieldRule("items")])]
-        self.policy.validate_rule_config(rows, get_meta, thrown.append)
+        self.policy.validate_rule_config(
+            rows, field_rows_for(rows), get_meta, thrown.append)
         self.assertTrue(any("Child-table" in message for message in thrown))
 
         thrown.clear()
         rows = [FakeDocTypeRule("Customer", write_fields=[FakeFieldRule("missing")])]
-        self.policy.validate_rule_config(rows, get_meta, thrown.append)
+        self.policy.validate_rule_config(
+            rows, field_rows_for(rows), get_meta, thrown.append)
         self.assertTrue(any("not a field" in message for message in thrown))
 
         thrown.clear()
         rows = [FakeDocTypeRule("Ghost")]
-        self.policy.validate_rule_config(rows, get_meta, thrown.append)
+        self.policy.validate_rule_config(
+            rows, field_rows_for(rows), get_meta, thrown.append)
         self.assertTrue(any("not a resolvable" in message for message in thrown))
+
+        thrown.clear()
+        rows = [FakeDocTypeRule("Customer", write_fields=[
+            FakeFieldRule("customer_name", target_doctype="Ghost")])]
+        self.policy.validate_rule_config(
+            rows, field_rows_for(rows), get_meta, thrown.append)
+        self.assertTrue(any("unlisted DocType" in message for message in thrown))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@
   "enable_business_writes",
   "business_write_mode",
   "business_write_doctype_rules",
+  "business_write_field_rules",
   "max_write_fields",
   "max_write_bytes",
   "business_write_ttl_minutes",
@@ -208,6 +209,13 @@
    "fieldtype": "Table",
    "label": "Permitted Write DocTypes",
    "options": "NexMate Write DocType Rule"
+  },
+  {
+   "description": "Exact writable fields per permitted DocType. Empty means nothing on that DocType is writable. Frappe does not support a child table inside a child table, so these rows are a direct child of Settings, keyed by Target DocType.",
+   "fieldname": "business_write_field_rules",
+   "fieldtype": "Table",
+   "label": "Writable Fields",
+   "options": "NexMate Write Field Rule"
   },
   {
    "default": "50",

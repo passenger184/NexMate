@@ -35,6 +35,9 @@ SCHEMA_VERSION = 1
 
 SETTINGS_DOCTYPE = "NexMate Settings"
 DOCTYPE_RULES_FIELD = "business_write_doctype_rules"
+#: Frappe does not support a child table inside a child table, so field rules
+#: are a direct child table of Settings, keyed by ``target_doctype``.
+FIELD_RULES_FIELD = "business_write_field_rules"
 ENVIRONMENT_KEY = "nexmate_write_environment"
 PRODUCTION_APPROVAL_KEY = "nexmate_production_writes_approved"
 
@@ -268,6 +271,27 @@ def _build_rules(settings_doc) -> tuple[WriteDocTypeRule, ...]:
         raise ValueError("doctype rules unreadable")
     if len(rows) > MAX_DOCTYPE_RULES:
         raise ValueError("too many doctype rules")
+    try:
+        field_rows_all = settings_doc.get(FIELD_RULES_FIELD) or []
+    except Exception:
+        raise ValueError("field rules unreadable")
+    if len(field_rows_all) > MAX_FIELD_RULES * MAX_DOCTYPE_RULES:
+        raise ValueError("too many field rules")
+
+    rule_targets = set()
+    for row in rows:
+        target = _text(_row_get(row, "target_doctype"))
+        if target:
+            rule_targets.add(target)
+    fields_by_target: dict[str, list] = {}
+    for field_row in field_rows_all:
+        target = _text(_row_get(field_row, "target_doctype"))
+        if not target:
+            raise ValueError("field rule is missing target_doctype")
+        if target not in rule_targets:
+            raise ValueError("field rule targets an unlisted doctype")
+        fields_by_target.setdefault(target, []).append(field_row)
+
     rules = []
     seen = set()
     for row in rows:
@@ -279,10 +303,7 @@ def _build_rules(settings_doc) -> tuple[WriteDocTypeRule, ...]:
         if doctype in seen:
             raise ValueError("duplicate doctype rule")
         seen.add(doctype)
-        try:
-            field_rows = row.get("write_fields") or []
-        except Exception:
-            raise ValueError("field rules unreadable")
+        field_rows = fields_by_target.get(doctype, [])
         if len(field_rows) > MAX_FIELD_RULES:
             raise ValueError("too many field rules")
         fields = []
@@ -470,14 +491,32 @@ def _valid_identity(value) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def validate_rule_config(rows, get_meta, throw) -> None:
+def validate_rule_config(rows, field_rows, get_meta, throw) -> None:
     """Refuse structurally unusable allowlist rows at Settings save time.
 
-    Protected fields are deliberately accepted here: the unconditional
-    protected-field policy in ``erpnext_write`` still denies them, and keeping
-    them storable is what lets a reviewer prove an enabled rule cannot override
-    it.
+    Field rows are a direct child of Settings (Frappe has no nested child
+    tables); each row carries its own ``target_doctype``. Protected fields are
+    deliberately accepted here: the unconditional protected-field policy in
+    ``erpnext_write`` still denies them, and keeping them storable is what lets
+    a reviewer prove an enabled rule cannot override it.
     """
+    rule_targets = set()
+    for row in rows or []:
+        doctype = _text(_row_get(row, "target_doctype"))
+        if doctype:
+            rule_targets.add(doctype)
+
+    fields_by_target: dict[str, list] = {}
+    for field_row in field_rows or []:
+        target = _text(_row_get(field_row, "target_doctype"))
+        if not target:
+            throw("A write field row is missing a Target DocType.")
+            continue
+        if target not in rule_targets:
+            throw(f"Write field row targets an unlisted DocType: {target}.")
+            continue
+        fields_by_target.setdefault(target, []).append(field_row)
+
     seen = set()
     for row in rows or []:
         doctype = _text(_row_get(row, "target_doctype"))
@@ -496,7 +535,7 @@ def validate_rule_config(rows, get_meta, throw) -> None:
             throw(f"{doctype} is not a business document type.")
             continue
         field_seen = set()
-        for field_row in _row_get(row, "write_fields", []) or []:
+        for field_row in fields_by_target.get(doctype, []):
             fieldname = _text(_row_get(field_row, "fieldname"), MAX_FIELD_NAME)
             if not fieldname:
                 continue

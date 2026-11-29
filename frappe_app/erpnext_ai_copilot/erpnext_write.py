@@ -406,11 +406,12 @@ def validate_fields(meta, doctype: str, action: str, fields: dict,
 def _load_for_update(doctype: str, docname: str):
     docname = _bounded_name(docname)
     try:
-        if not frappe.has_permission(doctype, ptype="read", docname=docname):
+        # Frappe 16 only checks document permission when `check_permission`
+        # is opt-in. Without it a write-allowed/read-denied user could see
+        # existing field values in the preview diff.
+        doc = frappe.get_doc(doctype, docname, check_permission="read")
+        if not frappe.has_permission(doctype, ptype="write", doc=doc):
             raise PermissionDenied("permission_denied")
-        if not frappe.has_permission(doctype, ptype="write", docname=docname):
-            raise PermissionDenied("permission_denied")
-        doc = frappe.get_doc(doctype, docname)
     except WriteRefusal:
         raise
     except Exception as exc:
@@ -540,11 +541,9 @@ def execute(*, action: str, doctype: str, docname, fields: dict, allowed_fields,
         # Update: read and re-check the exact target bound at approval time.
         docname = _bounded_name(docname)
         recheck["permission_checked"] = True
-        if not frappe.has_permission(doctype, ptype="read", docname=docname):
+        doc = frappe.get_doc(doctype, docname, check_permission="read")
+        if not frappe.has_permission(doctype, ptype="write", doc=doc):
             raise PermissionDenied("permission_denied")
-        if not frappe.has_permission(doctype, ptype="write", docname=docname):
-            raise PermissionDenied("permission_denied")
-        doc = frappe.get_doc(doctype, docname)
         if int(getattr(doc, "docstatus", 0) or 0) != 0 or int(expected_docstatus or 0) != 0:
             raise StaleTarget("submitted_target")
         if not _compare_modified(expected_modified, getattr(doc, "modified", "")):
@@ -670,10 +669,10 @@ def reconcile_update(doctype: str, docname: str, fields: dict,
     less remains uncertain.
     """
     try:
-        if not frappe.has_permission(doctype, ptype="read", docname=docname):
+        doc = frappe.get_doc(doctype, docname, check_permission="read")
+    except Exception as exc:
+        if _is_permission_exception(exc):
             return False, {"read_back": "permission_denied"}
-        doc = frappe.get_doc(doctype, docname)
-    except Exception:
         return False, {"read_back": "unavailable"}
     if int(getattr(doc, "docstatus", 0) or 0) != 0:
         return False, {"read_back": "not_draft"}

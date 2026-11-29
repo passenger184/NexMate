@@ -47,6 +47,9 @@ class DocTypeSchemaTest(unittest.TestCase):
         self.assertEqual(fields["business_write_doctype_rules"]["fieldtype"], "Table")
         self.assertEqual(fields["business_write_doctype_rules"]["options"],
                          "NexMate Write DocType Rule")
+        self.assertEqual(fields["business_write_field_rules"]["fieldtype"], "Table")
+        self.assertEqual(fields["business_write_field_rules"]["options"],
+                         "NexMate Write Field Rule")
         self.assertEqual(fields["max_write_fields"]["default"], "50")
         self.assertEqual(fields["max_write_bytes"]["default"], "65536")
         self.assertEqual(fields["business_write_ttl_minutes"]["default"], "15")
@@ -68,12 +71,16 @@ class DocTypeSchemaTest(unittest.TestCase):
         self.assertEqual(fields["allow_create"]["default"], "0")
         self.assertEqual(fields["allow_update"]["default"], "0")
         self.assertEqual(fields["enabled"]["default"], "1")
-        self.assertEqual(fields["write_fields"]["options"], "NexMate Write Field Rule")
+        # Frappe cannot nest a child table inside a child table, so the field
+        # rules are a direct child of Settings and keyed by target_doctype.
+        self.assertNotIn("write_fields", fields)
 
         field_rule = spec("nexmate_write_field_rule")
         self.assertEqual(field_rule["istable"], 1)
         self.assertEqual(field_rule["permissions"], [])
         fields = fields_by_name("nexmate_write_field_rule")
+        self.assertEqual(fields["target_doctype"]["fieldtype"], "Link")
+        self.assertEqual(fields["target_doctype"]["options"], "DocType")
         self.assertEqual(fields["fieldname"]["fieldtype"], "Data")
         self.assertEqual(fields["allow_create"]["default"], "0")
         self.assertEqual(fields["allow_update"]["default"], "0")

@@ -149,6 +149,36 @@ class ExecutorTest(unittest.TestCase):
                                expected_modified="2026-01-01T00:00:00+00:00")
         self.assertEqual(outcome.code, "permission_denied")
 
+    def test_read_denied_write_allowed_never_leaks_existing_values(self):
+        self.frappe.add_document(
+            "Customer", "CUST-0002", {"customer_name": "SECRET-EXISTING"})
+        self.frappe.set_permission(
+            "Customer", "write", docname="CUST-0002", allowed=True)
+        self.frappe.set_permission(
+            "Customer", "read", docname="CUST-0002", allowed=False)
+        with self.assertRaises(self.executor.PermissionDenied) as caught:
+            self.precheck(action="update", docname="CUST-0002",
+                          fields={"customer_name": "New"})
+        self.assertEqual(caught.exception.code, "permission_denied")
+        self.assertNotIn("SECRET-EXISTING", str(caught.exception))
+        outcome = self.execute(
+            action="update", docname="CUST-0002",
+            fields={"customer_name": "New"},
+            expected_modified="2026-01-01T00:00:00+00:00")
+        self.assertEqual(outcome.code, "permission_denied")
+        self.assertNotIn("SECRET-EXISTING", str(outcome.evidence))
+
+    def test_reconciliation_with_revoked_read_is_not_confirmed(self):
+        self.frappe.add_document(
+            "Customer", "CUST-0003", {"customer_name": "SECRET-EXISTING"})
+        self.frappe.set_permission(
+            "Customer", "read", docname="CUST-0003", allowed=False)
+        confirmed, evidence = self.executor.reconcile_update(
+            "Customer", "CUST-0003", {"customer_name": "New"}, None)
+        self.assertFalse(confirmed)
+        self.assertEqual(evidence["read_back"], "permission_denied")
+        self.assertNotIn("SECRET-EXISTING", str(evidence))
+
     def test_native_record_permission_matrix_is_honored_per_target(self):
         """User Permission / if_owner / DocShare are native outcomes per doc.
 

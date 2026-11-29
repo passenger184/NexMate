@@ -53,7 +53,8 @@ credential that can execute one, and never decides authorization.
   change that adds an independent production approver. An administrator cannot
   enable production writes from the Desk form.
 - **FIELD ALLOWLIST + PROTECTED FIELDS** — a new child
-  `NexMate Write Field Rule` lists the exact writable fieldnames per DocType
+  `NexMate Write Field Rule` (a direct `NexMate Settings` child, keyed by
+  `target_doctype`) lists the exact writable fieldnames per DocType
   with `create`/`update` flags, empty by default. Any field not explicitly
   listed is denied, and a separate unconditional protected-field policy denies
   `status`, `workflow_state`, `naming_series`, system/audit fields and
@@ -113,7 +114,8 @@ credential that can execute one, and never decides authorization.
   remains. Business writes execute only through the new session-authenticated
   ORM path.
 - **MIGRATION** — additive DocType fields, `NexMate Settings` controls, child
-  `NexMate Write DocType Rule`, child `NexMate Write Field Rule`,
+  `NexMate Write DocType Rule` and direct Settings child
+  `NexMate Write Field Rule`,
   `NexMate Write Target Lock`, indexes with NULL-safe legacy idempotency
   scopes, and a safe legacy-row policy. Live `bench migrate` remains
   separately gated.

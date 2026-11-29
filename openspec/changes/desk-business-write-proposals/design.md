@@ -130,13 +130,15 @@ New child `NexMate Write DocType Rule`:
 | `target_doctype` | Link → DocType | Exact allowed DocType. |
 | `allow_create` | Check, default `0` | Draft create permission. |
 | `allow_update` | Check, default `0` | Draft update permission. |
-| `write_fields` | Table → `NexMate Write Field Rule` | Exact writable fields. Empty → nothing writable. |
 | `enabled` | Check, default `1` | Per-row disable. |
 
-New child `NexMate Write Field Rule` (under each DocType rule):
+New child `NexMate Write Field Rule`, a **direct child of `NexMate Settings`**
+(Frappe 16 forbids a child table inside a child table), keyed by
+`target_doctype`:
 
 | Field | Type | Purpose |
 |---|---|---|
+| `target_doctype` | Link → DocType | The DocType rule these fields belong to. |
 | `fieldname` | Data (validated against meta) | Exact writable field. |
 | `allow_create` | Check, default `0` | Writable on draft create. |
 | `allow_update` | Check, default `0` | Writable on draft update. |
@@ -290,11 +292,15 @@ the same policy, field allowlist, `permlevel` and target checks as any other
 session user, so there is no Administrator bypass in either direction.
 
 1. `frappe.has_permission(doctype, ptype="create")` for create.
-2. `frappe.has_permission(doctype, ptype="write", docname=docname)` for update.
-3. `frappe.has_permission(doctype, ptype="read", docname=docname)` before
-   loading an update target.
-4. Load the target with the normal permission-aware API; no `set_user`,
-   `ignore_permissions`, raw SQL or shared HTTP client for business data.
+2. For update, `frappe.get_doc(doctype, docname, check_permission="read")`
+   **before any field value is read** — Frappe 16's read check is opt-in, so
+   it is requested explicitly — then `frappe.has_permission(doctype,
+   ptype="write", doc=doc)`.
+3. Reconciliation uses the same read-checked `get_doc` and returns
+   `permission_denied` rather than a confirmed result if read access was
+   revoked.
+4. No `set_user`, `ignore_permissions`, raw SQL or shared HTTP client for
+   business data.
 5. For every field:
    - reject it first if it is in the unconditional protected set (`name`,
      `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`,

@@ -194,11 +194,13 @@ Bench, migration or execution.
 
 ## 9. Migration (separately gated)
 
-Live `bench migrate`, the two-user live matrix and the daemon checks (9.4–9.6)
-remain **blocked** by the standing no-migration / no-restart / no-live-write
-authorization. The runnable real-Frappe suite is prepared at
-`frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`; it is skipped
-offline and documents its disposable-site prerequisites.
+Live verification ran on the dedicated disposable site
+`nexmate-live.localhost` (project `nexmate_live_verify`, port 8099): migrate
+exit 0, 11/11 lifecycle tests and 22/22 HTTP boundary checks. The runnable
+suite is `frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`
+(skipped offline; documents its disposable-site prerequisites). The existing
+8081 test Bench was not migrated or modified. Details in
+`verification-notes.md`, “Live Frappe verification”.
 
 - [x] 9.1 Add patch: Settings fields, child DocType and field rules, target
       lock, proposal/audit fields, unique/index creation, status/decision
@@ -209,9 +211,14 @@ offline and documents its disposable-site prerequisites.
 - [x] 9.3 Verify the additive `status` options preserve every existing row.
 - [ ] 9.4 Back up the target site and run `bench --site <site> migrate` only
       after explicit owner authorization.
-- [ ] 9.5 Verify tables, indexes, lock permissions, legacy-row counts, no
+      - 2026-11-29: the live run used a **newly created disposable site**
+        (`nexmate-live.localhost`) with no pre-existing data, so no
+        pre-migration backup was applicable; `bench migrate` ran only there.
+        The task stays open for any **existing** site, where a verified
+        backup and rollback evidence are still required.
+- [x] 9.5 Verify tables, indexes, lock permissions, legacy-row counts, no
       orphan deletion and default read-only behavior.
-- [ ] 9.6 Live two-user permission/`permlevel`/stale/concurrent/idempotent/
+- [x] 9.6 Live two-user permission/`permlevel`/stale/concurrent/idempotent/
       uncertain/audit tests on the designated Bench mount, no production site.
 - [x] 9.7 Document and test the manual create-reconciliation runbook: match the
       exact approved fields, owner and creation window; record the reconciling

@@ -85,6 +85,7 @@ class NexMateSettings(Document):
 
 		write_policy.validate_rule_config(
 			self.get("business_write_doctype_rules") or [],
+			self.get("business_write_field_rules") or [],
 			frappe.get_meta,
 			lambda message: frappe.throw(
 				message, title=_("Invalid NexMate Settings")),

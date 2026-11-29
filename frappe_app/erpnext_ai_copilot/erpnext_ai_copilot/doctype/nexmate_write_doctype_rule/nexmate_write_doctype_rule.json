@@ -8,8 +8,7 @@
   "target_doctype",
   "allow_create",
   "allow_update",
-  "enabled",
-  "write_fields"
+  "enabled"
  ],
  "fields": [
   {
@@ -40,13 +39,6 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Enabled"
-  },
-  {
-   "description": "Exact writable fields. Empty means nothing on this DocType is writable. System, workflow, naming and computed accounting fields remain denied even when listed.",
-   "fieldname": "write_fields",
-   "fieldtype": "Table",
-   "label": "Writable Fields",
-   "options": "NexMate Write Field Rule"
   }
  ],
  "index_web_pages_for_search": 0,
