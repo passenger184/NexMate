@@ -188,13 +188,17 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertNotIn("sk-synthetic", json.dumps(result))
 
     def test_whitelist_is_non_guest_and_guest_refused(self) -> None:
-        # M5 adds 7 durable/audit/Debug methods. The chat/history/provider
-        # surface adds 13 (ask, start/get/list/reset conversation, and
-        # get config plus connection/model save/delete/activate/test/sync):
-        # 20 total.
-        self.assertEqual(self.frappe.whitelist.call_count, 20)
+        # 20 pre-existing methods plus the four session write-proposal methods
+        # (get, decide, execute, repair). State-changing methods declare POST
+        # only because Frappe's CSRF check does not cover GET.
+        self.assertEqual(self.frappe.whitelist.call_count, 24)
+        post_only = 0
         for call in self.frappe.whitelist.call_args_list:
-            self.assertEqual(call, mock.call())
+            if call == mock.call(methods=["POST"]):
+                post_only += 1
+            else:
+                self.assertEqual(call, mock.call())
+        self.assertEqual(post_only, 4)
         self.frappe.session.user = "Guest"
         with self.assertRaises(GatewayPermissionError):
             self.api.ask("help")

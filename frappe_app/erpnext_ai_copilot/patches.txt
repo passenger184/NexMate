@@ -2,3 +2,4 @@
 
 [post_model_sync]
 erpnext_ai_copilot.patches.drop_legacy_model_config
+erpnext_ai_copilot.patches.retire_legacy_business_write_proposals

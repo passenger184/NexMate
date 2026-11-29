@@ -199,18 +199,28 @@ class AuditPendingRepairTest(unittest.TestCase):
         os.environ["NEXMATE_DURABLE_FALLBACK"] = "1"
         os.environ["NEXMATE_TEST_USER"] = "auditfix_user"
         os.environ["NEXMATE_TEST_SITE"] = "auditfix_site"
+        os.environ["NEXMATE_TEST_IS_MANAGER"] = "1"
         proposals.clear_fallback()
         audit.clear_fallback()
 
     def tearDown(self):
         proposals.clear_fallback()
         audit.clear_fallback()
+        os.environ.pop("NEXMATE_TEST_IS_MANAGER", None)
 
     def test_audit_failure_goes_pending_then_repair(self):
         p = proposals.create_proposal(operation="code_edit", target="ap.py", payload="x", reason="r")
         proposals.approve_proposal(p["proposal_id"])
-        # Inject audit failure on succeeded leg
-        with mock.patch("frappe_app.erpnext_ai_copilot.audit.record_audit", side_effect=RuntimeError("DB down")):
+
+        def fail_terminal_audit(**kwargs):
+            # The attempt audit is fail-closed before any write; only the
+            # post-write result leg fails here.
+            if kwargs.get("action") == "succeeded":
+                raise RuntimeError("DB down")
+            return {"name": "NMAU-test"}
+
+        with mock.patch("frappe_app.erpnext_ai_copilot.audit.record_audit",
+                        side_effect=fail_terminal_audit):
             with self.assertRaises(proposals.ProposalError) as ctx:
                 proposals.execute_proposal(p["proposal_id"], executor_fn=lambda pr: ("succeeded", {}))
             self.assertEqual(ctx.exception.category, "audit_pending")
@@ -220,9 +230,23 @@ class AuditPendingRepairTest(unittest.TestCase):
         # Repair should succeed (audit now works) and be idempotent
         repaired = proposals.repair_audit_pending(p["proposal_id"])
         self.assertEqual(repaired["status"], "reconciled")
-        # Duplicate repair should raise (not audit_pending anymore)
-        with self.assertRaises(proposals.ProposalError):
+        self.assertEqual(repaired["repair_status"], "repaired")
+        # Idempotent duplicate repair returns the repaired record, not a new one
+        again = proposals.repair_audit_pending(p["proposal_id"])
+        self.assertEqual(again["status"], "reconciled")
+        self.assertEqual(again["repair_status"], "repaired")
+
+    def test_repair_requires_system_manager(self):
+        p = proposals.create_proposal(operation="code_edit", target="sod.py", payload="x", reason="r")
+        proposals.approve_proposal(p["proposal_id"])
+        with mock.patch("frappe_app.erpnext_ai_copilot.audit.record_audit",
+                        side_effect=RuntimeError("DB down")):
+            with self.assertRaises(proposals.ProposalError):
+                proposals.execute_proposal(p["proposal_id"], executor_fn=lambda pr: ("succeeded", {}))
+        os.environ.pop("NEXMATE_TEST_IS_MANAGER", None)
+        with self.assertRaises(proposals.ProposalError) as ctx:
             proposals.repair_audit_pending(p["proposal_id"])
+        self.assertEqual(ctx.exception.category, "not_authorized")
 
 
 class ReconciliationReadbackTest(unittest.TestCase):
@@ -331,7 +355,7 @@ class BusinessWriteRealPathTest(unittest.TestCase):
         # service apply requires durable approval (covered by legacy test).
         from tools import erpnext_write as ew
         p = proposals.create_proposal(
-            operation="business_write", target="Customer:Hard", payload='{"x":1}', reason="r")
+            operation="code_edit", target="hard.py", payload="x", diff_preview="d", reason="r")
         self.assertNotIn(p["proposal_id"], ew._PROPOSALS)
 
     def test_writes_disabled_denied(self):

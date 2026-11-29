@@ -122,11 +122,14 @@ class FrappeIsolationTest(unittest.TestCase):
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         self.assertEqual(data["project"]["name"], "erpnext_ai_copilot")
         # All runtime modules present
-        for mod in ("api.py", "proposals.py", "audit.py", "debug.py", "conversations.py", "boot.py", "hooks.py"):
+        for mod in ("api.py", "proposals.py", "audit.py", "debug.py", "conversations.py",
+                    "write_policy.py", "erpnext_write.py", "boot.py", "hooks.py"):
             self.assertTrue((APP_DIR / mod).exists(), f"missing {mod}")
         # DocTypes present
         base = APP_DIR / "erpnext_ai_copilot" / "doctype"
-        for dt in ("nexmate_tool_proposal", "nexmate_audit_entry", "nexmate_conversation", "nexmate_conversation_turn"):
+        for dt in ("nexmate_tool_proposal", "nexmate_audit_entry", "nexmate_conversation",
+                   "nexmate_conversation_turn", "nexmate_write_doctype_rule",
+                   "nexmate_write_field_rule", "nexmate_write_target_lock"):
             self.assertTrue((base / dt / f"{dt}.json").exists())
 
     def test_inference_boundary_still_works(self):

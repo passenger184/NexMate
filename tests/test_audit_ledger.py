@@ -44,7 +44,7 @@ class AuditLedgerTest(unittest.TestCase):
             self.assertEqual(e["correlation"], corr)
 
     def test_denied_audited(self):
-        p = proposals.create_proposal(operation="business_write", target="Customer:1", payload='{}', reason="r")
+        p = proposals.create_proposal(operation="code_edit", target="legacy.py", payload="x", reason="r")
         proposals.reject_proposal(p["proposal_id"])
         corr = p["correlation"]
         entries = audit.query_by_correlation(corr)
@@ -110,7 +110,7 @@ class AuditLedgerTest(unittest.TestCase):
             self.assertNotIn(secret.lower(), str(e).lower())
 
     def test_uncertain_reconciled_audited(self):
-        p = proposals.create_proposal(operation="business_write", target="Uncertain:2", payload='{}', reason="r", preconditions={"force_uncertain": True})
+        p = proposals.create_proposal(operation="code_edit", target="uncertain.py", payload="x", reason="r", preconditions={"force_uncertain": True})
         corr = p["correlation"]
         proposals.approve_proposal(p["proposal_id"])
         proposals.execute_proposal(p["proposal_id"], executor_fn=lambda pr: ("uncertain", {}))

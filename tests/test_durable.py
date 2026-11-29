@@ -64,11 +64,44 @@ class DurableExecutionTest(unittest.TestCase):
 
     def test_rejected_not_executable(self):
         p = proposals.create_proposal(
-            operation="business_write", target="Customer:Test", payload='{"field":"x"}', reason="create")
+            operation="code_edit", target="reject.py", payload="x", reason="create")
         proposals.reject_proposal(p["proposal_id"], reason="no")
         with self.assertRaises(proposals.ProposalError) as ctx:
             proposals.execute_proposal(p["proposal_id"])
         self.assertIn("not approved", str(ctx.exception).lower())
+
+    def test_legacy_business_write_creation_is_refused(self):
+        """R4: the legacy entry point cannot create a business-write row."""
+        with self.assertRaises(proposals.ProposalError) as caught:
+            proposals.create_proposal(
+                operation="business_write", target="Customer:Legacy",
+                payload="{}", reason="legacy")
+        self.assertIn("unsupported operation", str(caught.exception).lower())
+
+    def test_legacy_business_write_lifecycle_is_refused(self):
+        """A pre-existing legacy row must never approve, reject or execute."""
+        legacy_id = "NMTP-LEGACY0001"
+        proposals._write_fallback(legacy_id, {
+            "name": legacy_id,
+            "proposal_id": legacy_id,
+            "actor": "test_user",
+            "site": "test_site",
+            "operation": "business_write",
+            "status": "pending",
+            "correlation": "NM-LEGACY",
+            "target": "Customer:Legacy",
+            "payload": "{}",
+            "payload_hash": "0" * 64,
+            "expiry_ts": time.time() + 3600,
+            "preconditions": {},
+        })
+        with self.assertRaises(proposals.ProposalError) as caught:
+            proposals.approve_proposal(legacy_id)
+        self.assertIn("write-proposal flow", str(caught.exception))
+        with self.assertRaises(proposals.ProposalError):
+            proposals.reject_proposal(legacy_id, reason="no")
+        with self.assertRaises(proposals.ProposalError):
+            proposals.execute_proposal(legacy_id)
 
     def test_permission_recheck_denied(self):
         """Simulate permission narrowing between approval and execution — recheck denies."""
@@ -118,7 +151,7 @@ class DurableExecutionTest(unittest.TestCase):
 
     def test_uncertain_not_blindly_replayed(self):
         p = proposals.create_proposal(
-            operation="business_write", target="Uncertain:1", payload='{"x":1}', reason="r",
+            operation="code_edit", target="uncertain.py", payload="x", reason="r",
             preconditions={"force_uncertain": True})
         proposals.approve_proposal(p["proposal_id"])
         # Executor that simulates timeout -> uncertain

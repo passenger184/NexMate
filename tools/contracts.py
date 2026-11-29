@@ -55,6 +55,7 @@ PROPOSAL_STATUSES = (
     "audit_pending",
     "conflicting",
     "expired",
+    "superseded",
 )
 
 # Locking: advisory key is the target string (DocType:Name or file path)

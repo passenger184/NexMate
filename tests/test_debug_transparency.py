@@ -63,7 +63,7 @@ class DebugTransparencyTest(unittest.TestCase):
         os.environ["NEXMATE_TEST_DEBUG_ALLOWED"] = "1"
 
     def test_field_minimization_exact(self):
-        p = proposals.create_proposal(operation="business_write", target="Customer:1", payload='{"a":1}', reason="r")
+        p = proposals.create_proposal(operation="code_edit", target="debug_fields.py", payload="x", diff_preview="d", reason="r")
         corr = p["correlation"]
         # Retrieval had 10 fields but only 3 were used
         audit.record_audit(correlation=corr, request_id="r1", action="retrieval", actor="debug_user", site="debug_site", target="Customer:1", outcome="success",

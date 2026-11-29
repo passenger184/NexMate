@@ -75,7 +75,7 @@ class ContractSuiteTest(unittest.TestCase):
         self.assertIn("payload_hash", PROPOSAL_FIELDS)
         self.assertIn("status", PROPOSAL_FIELDS)
         # Statuses must include all lifecycle states
-        for s in ("pending", "approved", "rejected", "executing", "succeeded", "failed", "denied", "uncertain", "reconciled", "audit_pending", "conflicting", "expired"):
+        for s in ("pending", "approved", "rejected", "executing", "succeeded", "failed", "denied", "uncertain", "reconciled", "audit_pending", "conflicting", "expired", "superseded"):
             self.assertIn(s, PROPOSAL_STATUSES)
 
     def test_no_sql_tool_introduced(self):

@@ -575,7 +575,10 @@ class SettingsAuditTest(unittest.TestCase):
         for prior in ("retrieval", "erpnext_read", "security_event",
                       "tool_call", "tool_denied", "proposal_created"):
             self.assertIn(prior, options)
-        self.assertEqual(options[-1], "doctype_schema")
+        # desk-business-write-proposals appends two actions; no prior action is
+        # renamed, removed or reordered.
+        self.assertEqual(options[-2:], ["superseded", "audit_repaired"])
+        self.assertLess(options.index("doctype_schema"), options.index("superseded"))
 
     def test_audit_outcome_vocabulary_is_unchanged(self):
         import json

@@ -42,6 +42,10 @@ READ_ROWS_CEILING = 100
 READ_FIELDS_CEILING = 50
 READ_BYTES_CEILING = 131072
 READ_ROUNDS_CEILING = 5
+WRITE_FIELDS_CEILING = 100
+WRITE_BYTES_CEILING = 131072
+WRITE_TTL_CEILING = 60
+WRITE_AUTO_APPROVE_CAP_CEILING = 10
 
 # ---------------------------------------------------------------------------
 # Defaults applied while a setting is unconfigured.
@@ -53,6 +57,10 @@ DEFAULT_READ_ROWS = 20
 DEFAULT_READ_FIELDS = 20
 DEFAULT_READ_BYTES = 65536
 DEFAULT_READ_ROUNDS = 3
+DEFAULT_WRITE_FIELDS = 50
+DEFAULT_WRITE_BYTES = 65536
+DEFAULT_WRITE_TTL_MINUTES = 15
+DEFAULT_WRITE_AUTO_APPROVE_CAP = 0
 
 # ---------------------------------------------------------------------------
 # Administrator-supported ranges: fieldname -> (minimum, administrator max).
@@ -67,6 +75,10 @@ NUMERIC_RANGES = {
 	"max_read_fields": (1, 50),
 	"max_read_bytes": (4096, 131072),
 	"max_read_rounds": (1, 5),
+	"max_write_fields": (1, 100),
+	"max_write_bytes": (4096, 131072),
+	"business_write_ttl_minutes": (1, 60),
+	"business_write_auto_approve_cap": (0, 10),
 }
 
 NUMERIC_DEFAULTS = {
@@ -76,6 +88,10 @@ NUMERIC_DEFAULTS = {
 	"max_read_fields": DEFAULT_READ_FIELDS,
 	"max_read_bytes": DEFAULT_READ_BYTES,
 	"max_read_rounds": DEFAULT_READ_ROUNDS,
+	"max_write_fields": DEFAULT_WRITE_FIELDS,
+	"max_write_bytes": DEFAULT_WRITE_BYTES,
+	"business_write_ttl_minutes": DEFAULT_WRITE_TTL_MINUTES,
+	"business_write_auto_approve_cap": DEFAULT_WRITE_AUTO_APPROVE_CAP,
 }
 
 NUMERIC_CEILINGS = {
@@ -85,6 +101,10 @@ NUMERIC_CEILINGS = {
 	"max_read_fields": READ_FIELDS_CEILING,
 	"max_read_bytes": READ_BYTES_CEILING,
 	"max_read_rounds": READ_ROUNDS_CEILING,
+	"max_write_fields": WRITE_FIELDS_CEILING,
+	"max_write_bytes": WRITE_BYTES_CEILING,
+	"business_write_ttl_minutes": WRITE_TTL_CEILING,
+	"business_write_auto_approve_cap": WRITE_AUTO_APPROVE_CAP_CEILING,
 }
 
 
@@ -192,6 +212,48 @@ def coerce_limit(value, default, minimum, ceiling):
 	return default
 
 
+def strict_write_limit(value, default, minimum, ceiling):
+	"""Resolve a write-security bound without widening on corrupt input.
+
+	Only a genuinely unconfigured value (``None``) may take the documented
+	default. A malformed, unreadable, non-integer or out-of-range value raises
+	so ``write_policy.load_policy`` resolves the whole policy to ``None``
+	(deny). Clamping a corrupt high value to the ceiling would silently widen
+	the policy above its default, which is exactly what this guard prevents.
+	"""
+	if value is None:
+		return default
+	if isinstance(value, bool):
+		raise ValueError("write bound must not be boolean")
+	if isinstance(value, int):
+		number = value
+	elif isinstance(value, str):
+		text = value.strip()
+		if not text.lstrip("+-").isdigit():
+			raise ValueError("write bound is not an integer")
+		number = int(text)
+	else:
+		raise ValueError("write bound is not an integer")
+	if number < minimum or number > ceiling:
+		raise ValueError("write bound is outside the supported range")
+	return number
+
+
+def _strict_field_value(doc, fieldname):
+	"""Read one security-bound field without converting errors to absence.
+
+	Only a genuinely missing attribute (``AttributeError``) is unconfigured.
+	An unreadable attribute raises so the caller denies the policy; silently
+	treating a read failure as ``None`` would apply the wider default.
+	"""
+	if doc is None:
+		return None
+	try:
+		return getattr(doc, fieldname)
+	except AttributeError:
+		return None
+
+
 def _field_value(doc, fieldname):
 	"""Read one settings field from a possibly-absent record."""
 	if doc is None:
@@ -249,6 +311,42 @@ def effective_rounds(doc=None):
 		_field_value(doc, "max_read_rounds"),
 		DEFAULT_READ_ROUNDS, 1, READ_ROUNDS_CEILING,
 	)
+
+
+def effective_write_bounds(doc=None):
+	"""Return ``(max_fields, max_bytes, ttl_minutes, auto_approve_cap)``.
+
+	Phase 1 never auto-approves regardless of the configured cap; the value is
+	resolved and bounded only so the reserved setting has one source of truth.
+	"""
+	if doc is None:
+		doc = read_settings_doc()
+	if doc is None:
+		# Genuinely unconfigured: the documented defaults still deny because
+		# the write kill switch is off in a never-saved Settings record.
+		return (
+			DEFAULT_WRITE_FIELDS, DEFAULT_WRITE_BYTES,
+			DEFAULT_WRITE_TTL_MINUTES, DEFAULT_WRITE_AUTO_APPROVE_CAP,
+		)
+	# Write bounds are security inputs: corrupt values must deny the policy,
+	# never quietly fall back to a wider default or clamp upward.
+	fields = strict_write_limit(
+		_strict_field_value(doc, "max_write_fields"),
+		DEFAULT_WRITE_FIELDS, 1, WRITE_FIELDS_CEILING,
+	)
+	size = strict_write_limit(
+		_strict_field_value(doc, "max_write_bytes"),
+		DEFAULT_WRITE_BYTES, 4096, WRITE_BYTES_CEILING,
+	)
+	ttl = strict_write_limit(
+		_strict_field_value(doc, "business_write_ttl_minutes"),
+		DEFAULT_WRITE_TTL_MINUTES, 1, WRITE_TTL_CEILING,
+	)
+	cap = strict_write_limit(
+		_strict_field_value(doc, "business_write_auto_approve_cap"),
+		DEFAULT_WRITE_AUTO_APPROVE_CAP, 0, WRITE_AUTO_APPROVE_CAP_CEILING,
+	)
+	return fields, size, ttl, cap
 
 
 def normalise_numeric_settings(getter, setter):

@@ -15,7 +15,14 @@
   "target",
   "outcome",
   "details",
-  "redacted"
+  "redacted",
+  "conversation_id",
+  "schema_version",
+  "approval_snapshot_hash",
+  "decision_reason",
+  "result_docname",
+  "result_docstatus",
+  "result_modified"
  ],
  "fields": [
   {
@@ -37,7 +44,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Action",
-    "options": "proposal_created\napproved\nrejected\nexpired\nrecheck\nrecheck_denied\nexecution_attempt\nsucceeded\nfailed\ndenied\nuncertain\nreconciled\naudit_pending\nconflicting\ndebug_view\nsecurity_event\nai_request\nretrieval\ntool_call\ntool_denied\nerpnext_read\ndoctype_schema",
+   "options": "proposal_created\napproved\nrejected\nexpired\nrecheck\nrecheck_denied\nexecution_attempt\nsucceeded\nfailed\ndenied\nuncertain\nreconciled\naudit_pending\nconflicting\ndebug_view\nsecurity_event\nai_request\nretrieval\ntool_call\ntool_denied\nerpnext_read\ndoctype_schema\nsuperseded\naudit_repaired",
    "reqd": 1
   },
   {
@@ -66,7 +73,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Outcome",
-    "options": "pending\nsuccess\ndenied\nfailed\nuncertain\nreconciled\naudit_pending\nconflicting\nnot_found\npermission_denied\ninvalid_request",
+   "options": "pending\nsuccess\ndenied\nfailed\nuncertain\nreconciled\naudit_pending\nconflicting\nnot_found\npermission_denied\ninvalid_request",
    "reqd": 1
   },
   {
@@ -81,6 +88,48 @@
    "fieldtype": "Check",
    "label": "Redacted",
    "reqd": 0
+  },
+  {
+   "fieldname": "conversation_id",
+   "fieldtype": "Data",
+   "label": "Conversation ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schema_version",
+   "fieldtype": "Int",
+   "label": "Schema Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_snapshot_hash",
+   "fieldtype": "Data",
+   "label": "Approval Snapshot Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_reason",
+   "fieldtype": "Small Text",
+   "label": "Decision Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_docname",
+   "fieldtype": "Data",
+   "label": "Result Docname",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_docstatus",
+   "fieldtype": "Int",
+   "label": "Result Docstatus",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_modified",
+   "fieldtype": "Datetime",
+   "label": "Result Modified",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,

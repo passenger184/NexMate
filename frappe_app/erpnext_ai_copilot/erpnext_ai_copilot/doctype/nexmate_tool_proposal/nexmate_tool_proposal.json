@@ -20,7 +20,34 @@
   "payload_hash",
   "status",
   "approver",
-  "executed_at"
+  "executed_at",
+  "proposal_schema_version",
+  "policy_version",
+  "policy_snapshot_hash",
+  "conversation_id",
+  "target_doctype",
+  "docname",
+  "action",
+  "field_payload",
+  "field_diff",
+  "validation_summary",
+  "expected_modified",
+  "expected_docstatus",
+  "permission_summary",
+  "decision",
+  "decision_reason",
+  "decided_at",
+  "idempotency_key",
+  "idempotency_scope",
+  "target_lock_key",
+  "approval_snapshot_hash",
+  "result_docname",
+  "result_docstatus",
+  "result_modified",
+  "repair_status",
+  "repair_reason",
+  "repaired_by",
+  "repaired_at"
  ],
  "fields": [
   {
@@ -106,7 +133,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "pending\napproved\nrejected\nexecuting\nsucceeded\nfailed\ndenied\nuncertain\nreconciled\naudit_pending\nconflicting\nexpired",
+   "options": "pending\napproved\nrejected\nexecuting\nsucceeded\nfailed\ndenied\nuncertain\nreconciled\naudit_pending\nconflicting\nexpired\nsuperseded",
    "reqd": 1
   },
   {
@@ -122,6 +149,175 @@
    "label": "Executed At",
    "read_only": 1,
    "reqd": 0
+  },
+  {
+   "default": "1",
+   "fieldname": "proposal_schema_version",
+   "fieldtype": "Int",
+   "label": "Proposal Schema Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "policy_version",
+   "fieldtype": "Data",
+   "label": "Policy Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "policy_snapshot_hash",
+   "fieldtype": "Data",
+   "label": "Policy Snapshot Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "conversation_id",
+   "fieldtype": "Data",
+   "label": "Conversation ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_doctype",
+   "fieldtype": "Data",
+   "label": "Target DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "docname",
+   "fieldtype": "Data",
+   "label": "Target Docname",
+   "read_only": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "\ncreate\nupdate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "field_payload",
+   "fieldtype": "Long Text",
+   "label": "Canonical Field Payload",
+   "read_only": 1
+  },
+  {
+   "fieldname": "field_diff",
+   "fieldtype": "Long Text",
+   "label": "Field Diff",
+   "read_only": 1
+  },
+  {
+   "fieldname": "validation_summary",
+   "fieldtype": "Long Text",
+   "label": "Validation Summary",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected_modified",
+   "fieldtype": "Datetime",
+   "label": "Expected Modified",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected_docstatus",
+   "fieldtype": "Int",
+   "label": "Expected Docstatus",
+   "read_only": 1
+  },
+  {
+   "fieldname": "permission_summary",
+   "fieldtype": "Long Text",
+   "label": "Permission Summary",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "options": "\napprove\nedit\nreject",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_reason",
+   "fieldtype": "Small Text",
+   "label": "Decision Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_at",
+   "fieldtype": "Datetime",
+   "label": "Decided At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "idempotency_key",
+   "fieldtype": "Data",
+   "label": "Idempotency Key",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "idempotency_scope",
+   "fieldtype": "Data",
+   "label": "Idempotency Scope",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "target_lock_key",
+   "fieldtype": "Data",
+   "label": "Target Lock Key",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "approval_snapshot_hash",
+   "fieldtype": "Data",
+   "label": "Approval Snapshot Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_docname",
+   "fieldtype": "Data",
+   "label": "Result Docname",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_docstatus",
+   "fieldtype": "Int",
+   "label": "Result Docstatus",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_modified",
+   "fieldtype": "Datetime",
+   "label": "Result Modified",
+   "read_only": 1
+  },
+  {
+   "fieldname": "repair_status",
+   "fieldtype": "Select",
+   "label": "Repair Status",
+   "options": "\npending\nrepaired\nfailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "repair_reason",
+   "fieldtype": "Small Text",
+   "label": "Repair Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "repaired_by",
+   "fieldtype": "Data",
+   "label": "Repaired By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "repaired_at",
+   "fieldtype": "Datetime",
+   "label": "Repaired At",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,

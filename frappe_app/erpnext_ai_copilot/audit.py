@@ -36,6 +36,7 @@ except Exception:
 AUDIT_DOCTYPE = "NexMate Audit Entry"
 _SECRET_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 _SENSITIVE_KEYS = {"password", "passwd", "secret", "token", "api_key", "authorization", "x-nexmate-key"}
+MAX_DECISION_REASON_CHARS = 500
 
 
 def _fallback_base_dir() -> Path:
@@ -151,6 +152,81 @@ def _redact_details(details: dict[str, Any] | None) -> tuple[dict[str, Any], boo
             out[k] = v
     return out, redacted
 
+def _control_insert(doc) -> None:
+    """Permission bypass limited to the audit ledger DocType."""
+    doctype = getattr(doc, "doctype", None)
+    if doctype != AUDIT_DOCTYPE:
+        raise AuditUnavailable(
+            "forbidden_doctype_bypass",
+            "ignore_permissions is limited to the NexMate audit ledger",
+        )
+    doc.insert(ignore_permissions=True)
+
+
+def _scrubbed_text(value: Any, limit: int) -> str:
+    """Bound and secret-scrub a dedicated text attribute."""
+    if value in (None, ""):
+        return ""
+    text = str(value)[:limit]
+    if _SECRET_RE.search(text) or "x-nexmate-key" in text.lower():
+        return "[REDACTED]"
+    for sec in (os.environ.get("NEXMATE_SERVICE_KEY", ""),
+                os.environ.get("ANTHROPIC_API_KEY", ""),
+                os.environ.get("OPENAI_API_KEY", "")):
+        if sec and sec.lower() in text.lower():
+            return "[REDACTED]"
+    return text
+
+
+def _result_modified_value(value):
+    """ISO string in the file entry, naive UTC datetime for the DocType."""
+    if value in (None, ""):
+        return "", None
+    if hasattr(value, "isoformat") and hasattr(value, "tzinfo"):
+        dt = value
+        if dt.tzinfo is None:
+            iso = dt.isoformat()
+            return iso, dt
+        import datetime
+        iso = dt.isoformat()
+        return iso, dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    text = str(value)
+    try:
+        import datetime
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return text, dt
+    except Exception:
+        return text, None
+
+
+def _timestamp_value(value) -> float:
+    """Sortable epoch seconds from a Frappe Datetime or ISO/string value."""
+    if value in (None, ""):
+        return 0.0
+    if hasattr(value, "timestamp") and hasattr(value, "tzinfo"):
+        import datetime
+        dt = value
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        try:
+            return float(dt.timestamp())
+        except Exception:
+            return 0.0
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    try:
+        import datetime
+        dt = datetime.datetime.fromisoformat(
+            str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return float(dt.timestamp())
+    except Exception:
+        return 0.0
+
+
 def record_audit(
     correlation: str,
     request_id: str,
@@ -160,13 +236,33 @@ def record_audit(
     target: str | None = None,
     outcome: str = "pending",
     details: dict[str, Any] | None = None,
+    conversation_id: str = "",
+    schema_version: int | None = None,
+    approval_snapshot_hash: str = "",
+    decision_reason: str = "",
+    result_docname: str = "",
+    result_docstatus: int | None = None,
+    result_modified=None,
 ) -> dict[str, Any]:
+    """Append one audit entry.
+
+    Fail-closed: in a Frappe-backed runtime an insert failure raises
+    :class:`AuditUnavailable` instead of silently writing a local file. The
+    local file is available only under the explicit
+    ``NEXMATE_DURABLE_FALLBACK=1`` dev/test opt-in, and even then the returned
+    entry carries ``audit_pending`` so callers cannot treat it as durable.
+    """
     _require_durable_store()
     actor = actor or _current_user()
     site = site or _current_site()
     if not correlation or not action:
         raise ValueError("correlation and action are required")
     details, was_redacted = _redact_details(details)
+    raw_reason = decision_reason
+    reason = _scrubbed_text(decision_reason, MAX_DECISION_REASON_CHARS)
+    if raw_reason and reason != str(raw_reason)[:MAX_DECISION_REASON_CHARS]:
+        was_redacted = True
+    result_iso, result_dt = _result_modified_value(result_modified)
     # Enforce secret exclusion: details must not contain raw secrets
     entry = {
         "correlation": correlation,
@@ -179,6 +275,13 @@ def record_audit(
         "details": details,
         "redacted": was_redacted,
         "timestamp": time.time(),
+        "conversation_id": conversation_id or "",
+        "schema_version": int(schema_version or 0),
+        "approval_snapshot_hash": approval_snapshot_hash or "",
+        "decision_reason": reason,
+        "result_docname": result_docname or "",
+        "result_docstatus": int(result_docstatus or 0),
+        "result_modified": result_iso,
     }
     if _should_use_frappe():
         try:
@@ -193,13 +296,25 @@ def record_audit(
                 "outcome": outcome,
                 "details": json.dumps(details),
                 "redacted": 1 if was_redacted else 0,
+                "conversation_id": conversation_id or "",
+                "schema_version": int(schema_version or 0),
+                "approval_snapshot_hash": approval_snapshot_hash or "",
+                "decision_reason": reason,
+                "result_docname": result_docname or "",
+                "result_docstatus": int(result_docstatus or 0),
+                "result_modified": result_dt,
             })
-            doc.insert(ignore_permissions=True)
+            _control_insert(doc)
             return {"name": doc.name, **entry}
-        except Exception:
-            # Fall through to file fallback on DB failure, but surface as audit_pending
+        except Exception as exc:
+            if not _fallback_explicitly_allowed():
+                raise AuditUnavailable(
+                    "frappe_audit_failed",
+                    "Audit insert failed; no local fallback in production",
+                ) from exc
+            # Explicit dev/test fallback only; never reported as durable.
             entry["audit_pending"] = True
-    # Fallback file
+    # Fallback file (explicit isolated dev/test, or Frappe unavailable)
     corr_dir = _fallback_dir() / correlation
     corr_dir.mkdir(parents=True, exist_ok=True)
     # Unique filename per action+request
@@ -248,14 +363,26 @@ def query_by_correlation(correlation: str, actor: str | None = None, site: str |
                     "outcome": doc.outcome,
                     "details": json.loads(doc.details) if doc.details else {},
                     "redacted": bool(doc.redacted),
-                    "timestamp": float(getattr(doc, "modified", 0) or 0),
+                    "timestamp": _timestamp_value(
+                        getattr(doc, "modified", None)),
+                    "conversation_id": getattr(doc, "conversation_id", "") or "",
+                    "schema_version": int(getattr(doc, "schema_version", 0) or 0),
+                    "approval_snapshot_hash": getattr(doc, "approval_snapshot_hash", "") or "",
+                    "decision_reason": getattr(doc, "decision_reason", "") or "",
+                    "result_docname": getattr(doc, "result_docname", "") or "",
+                    "result_docstatus": int(getattr(doc, "result_docstatus", 0) or 0),
+                    "result_modified": str(getattr(doc, "result_modified", "") or ""),
                 })
             return sorted(out, key=lambda x: x["timestamp"])
         except PermissionError:
             raise
-        except Exception:
-            # Fall through to file on DB error
-            pass
+        except Exception as exc:
+            if not _fallback_explicitly_allowed():
+                raise AuditUnavailable(
+                    "frappe_audit_unavailable",
+                    "Audit query failed; no local fallback in production",
+                ) from exc
+            # Explicit dev/test fallback only.
     # Fallback
     corr_dir = _fallback_dir() / correlation
     if not corr_dir.exists():
@@ -297,9 +424,14 @@ def clear_fallback() -> None:
             pass
 
 def count_entries() -> int:
+    _require_durable_store()
     if _should_use_frappe():
         try:
             return len(frappe.get_all(AUDIT_DOCTYPE, fields=["name"]))
-        except Exception:
-            pass
+        except Exception as exc:
+            if not _fallback_explicitly_allowed():
+                raise AuditUnavailable(
+                    "frappe_audit_unavailable",
+                    "Audit count failed; no local fallback in production",
+                ) from exc
     return sum(1 for _ in _fallback_dir().rglob("*.json"))

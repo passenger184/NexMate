@@ -1,0 +1,309 @@
+# Verification notes — desk-business-write-proposals (Phase 1A)
+
+Date: 2026-11-29
+Worktree: `/home/passenger/nexmate-write-capability`
+Branch / HEAD: `feat/nexmate-write-capability` at `56566c4`
+Scope: tasks 1.1–5.6 only (Phase 1A backend). No commit, push, archive, PR,
+migration, live Bench run, model call or production write.
+
+## What was implemented
+
+- **Policy and settings** — new `write_policy.py` (site switch, `read_only` /
+  `ask`, DocType and field allowlists, `deny > ask > allow`, policy version
+  `2026-11-29.1`, canonical policy snapshot hash, fail-closed evaluation),
+  site-config-only environment/production gate, new `NexMate Settings` fields,
+  child `NexMate Write DocType Rule` and `NexMate Write Field Rule`
+  (empty by default), and the four bounded write limits in `policy_limits.py`.
+- **Normalized proposal** — new fields on `NexMate Tool Proposal`
+  (schema/policy versions, normalized target/action, canonical field payload,
+  diff, validation/permission summaries, expected `modified`/`docstatus`,
+  decision/reason/timestamp, idempotency scope, target lock key, approval
+  snapshot hash, result and repair fields, `superseded` status), canonical
+  full-payload and approval-snapshot SHA256 binding, server-derived
+  idempotency scope, new `NexMate Write Target Lock` DocType (unique key,
+  control-plane-only permissions), and proposal/audit controller guards.
+- **Draft executor** — new `erpnext_write.py`: read-only precheck,
+  permission-aware load, explicit Permission Level denial, unconditional
+  protected-field policy ahead of the field allowlist, flat-scalar only
+  (child tables/attachments/passwords rejected), expected
+  `modified`/`docstatus` recheck, native ORM save without
+  `ignore_permissions`, update read-back reconciliation for `uncertain`,
+  create stays `uncertain`, and a guarded control-plane helper allowlist.
+- **Session API** — `get_write_proposal` (GET/POST), POST-only
+  `decide_write_proposal`, `execute_write_proposal` and `repair_audit_pending`;
+  `ask` is now POST-only. Session identity and `frappe.local.site` only, no
+  `_gateway_context` or service key; exact browser inputs and response shapes;
+  collapsed lookup errors.
+- **Audit** — conversation/snapshot/decision/result fields and actions
+  `superseded`/`audit_repaired`; required fail-closed recording on proposal,
+  decision and execution paths; production insert failure raises instead of
+  silently falling back to a file; append-only controllers; archive-only
+  retention (no prune path); System-Manager-only, idempotent
+  `repair_audit_pending` that may change only status and repair metadata.
+- **Reserved-name adjustment** — the proposal column is `target_doctype`, not
+  `doctype`, because assigning `doc.doctype` would change the proposal
+  document's own Frappe type. The internal/API contract and validation still
+  use `doctype`; the Frappe persistence branch is covered by
+  `test_frappe_persistence_branch_round_trips`.
+- **Patch artifact** — `patches/retire_legacy_business_write_proposals.py`
+  registered in `patches.txt`: duplicate-scope abort, `NULL` (never `""`)
+  idempotency backfill, legacy `proposal_schema_version=0`, pending/approved
+  legacy rows expired with the recorded reason, no deletion. The patch was
+  **not executed**; live migration remains gated by tasks 9.4–9.7.
+
+## Exact commands and results
+
+All commands run from `/home/passenger/nexmate-write-capability` with
+`PYTHON_DOTENV_DISABLED=1`, mocked transports, no model or network call.
+
+```text
+PYTHON_DOTENV_DISABLED=1 /home/passenger/ERPNext-AI/.venv/bin/python \
+  -m unittest tests.test_write_policy tests.test_write_executor \
+  tests.test_write_proposals tests.test_write_api tests.test_write_audit \
+  tests.test_write_schema tests.test_durable tests.test_audit_ledger
+Ran 180 tests in 0.991s
+OK
+```
+
+```text
+PYTHON_DOTENV_DISABLED=1 /home/passenger/ERPNext-AI/.venv/bin/python \
+  -m unittest discover -s tests
+Ran 955 tests in 6.572s (after the round-4 judge remediation)
+OK (skipped=1)
+```
+
+Pre-change baseline on this worktree: **792 tests** (`OK (skipped=1)`); the
+six new suites plus the judge-remediation regressions add 160 tests, and six
+existing test files plus the central limits/contracts modules were updated for
+the required behaviour changes (POST-only method list, new limit defaults, new
+audit actions, System-Manager repair, added modules/DocTypes).
+
+```text
+openspec validate desk-business-write-proposals --strict
+Change 'desk-business-write-proposals' is valid
+
+openspec validate --changes --strict
+Totals: 2 passed, 0 failed (2 items)
+
+openspec validate --specs --strict
+Totals: 18 passed, 0 failed (18 items)
+
+git diff --check
+(clean; no output)
+```
+
+Whitespace scan over every new file (`grep -nE ' +$'`) returned no matches.
+Secret scan over the changed/new source (`sk-ant-`, `ghp_`, private-key
+headers, API-key assignments) returned no matches. `git status` shows no
+change under `frappe_app/public/**`, `frappe_app/erpnext_ai_copilot/hooks.py`,
+the Vue worktree, `nexmate-chat-ui`, `ERPNext-AI`, Docker/Compose or `.env`.
+
+## Evidence per task
+
+| Task | Evidence |
+|---|---|
+| 1.1–1.2 | `tests/test_write_policy.py`; `tests/test_write_schema.py`; extended `tests/test_policy_limits.py` |
+| 1.3–1.4 | `tests/test_write_schema.py` (child-table fields/defaults, no default rows); `tests/test_write_executor.py` (unlisted and protected fields) |
+| 1.5 | `tests/test_write_policy.py` staging/production/missing/unknown/flag-set cases |
+| 1.6 | `tests/test_write_policy.py` (default deny, empty allowlists, mode/action, precedence, exception, bounds, cap 0) |
+| 2.1–2.3 | `tests/test_write_schema.py` (schema fields, unique key/index, statuses); `tests/test_write_proposals.py` (normalized creation, exact canonical key set, snapshot binding, approve/edit/reject, supersession) |
+| 2.4–2.5 | `tests/test_write_proposals.py` (stale lock reclaim, active-lock conflict, lock release, idempotent replay incl. retry after an update, conflicting same-key calls) |
+| 2.6 | `tests/test_write_schema.py` (business-field immutability, transition-owned lifecycle fields, terminal rewrite, repair scope, deletion) |
+| 3.1–3.4 | `tests/test_write_executor.py`, `tests/test_write_proposals.py` (create/update, protected categories, child/attachment/password, permlevel, stale, uncertain create/update, no blind replay, no `ignore_permissions` on the target) |
+| 3.5 | `tests/test_write_executor.py` (permission matrix modelled as native per-document decisions for User Permission/`if_owner`/DocShare, protected-field rules explicitly enabled, stale, nested values, guarded control writes) |
+| 4.1–4.4 | `tests/test_write_api.py` (no gateway context/service key, exact inputs and shapes, POST declarations, owner/site, collapsed errors, no browser creation method) |
+| 4.5 | `tests/test_write_api.py` (session, owner/site, extra-field refusal, GET-declaration assertions); CSRF itself is Frappe's framework check and was not exercised offline |
+| 5.1–5.4 | `tests/test_write_audit.py`, `tests/test_write_proposals.py` (new fields/actions, production insert failure raises, production query/count failure raises, explicit dev fallback marked pending, attempt-audit rollback before a write, result audit failure → `audit_pending` → repair **only in the explicit file fallback**; Frappe mode raises `audit_unavailable` and relies on request rollback, append-only controllers) |
+| 5.5 | Controller docstrings and this note record the direct-DB bypass, deferred DB trigger/constraint and deferred privileged retention prune; no such mechanism is claimed |
+| 5.6 | `tests/test_write_proposals.py`, `tests/test_write_api.py` (System-Manager-only, idempotent repair, immutable business fields, `audit_repaired`, repair releases the target lock) |
+
+## Judge remediation — round 1 (2026-11-29)
+
+The first Phase 1A judge verdict was FAIL with 13 blocking findings. Each was
+reproduced, fixed in source, and covered by an offline regression:
+
+| # | Finding | Fix and regression |
+|---|---|---|
+| 1 | Patch queried nonexistent `doctype` | Both predicates now use `target_doctype`; `test_patch_backfills_nulls_and_expires_legacy_rows` asserts the column and the absence of the old predicate |
+| 2 | `expected_modified` Datetime broke canonical hashing | Persist naive UTC and normalise to ISO on read; `test_frappe_datetime_expected_modified_round_trips` |
+| 3 | Row-lock failures were swallowed | `decide_write_proposal`/`execute_write_proposal` raise `lock_unavailable` and perform no transition/execution; `test_lock_failure_blocks_decision_and_execution` |
+| 4 | Stale-lock reclaim deleted unconditionally | Frappe path re-reads owner/expiry under `FOR UPDATE` and deletes only on an exact match; fallback uses a mutex plus owner/expiry compare; `test_stale_lock_reclaim_does_not_delete_a_replaced_lock` |
+| 5 | Missing `approved → superseded/conflicting`; approved edit refused | Controller transitions added; `decide_write_proposal` allows edit after approval without mutating the payload; controller helper + direct `validate` tests |
+| 6 | GET persisted expiry and audit | `get_write_proposal` is read-only; expiry is enforced only by POST decision/execution; `test_get_is_read_only_and_expiry_is_enforced_on_decision` |
+| 7 | Production audit query/count fell through to files | Raise `AuditUnavailable` unless the explicit dev/test fallback is enabled; `test_production_query_and_count_failures_raise` |
+| 8 | Post-write audit failure claimed repair state that rollback erased | Frappe mode raises `audit_unavailable` and does not enter `audit_pending`; the request rolls back cleanly. The explicit file fallback keeps its durable `audit_pending` repair state. `test_frappe_result_audit_failure_rolls_back_without_audit_pending`; API message distinguishes the two |
+| 9 | Result audit lacked decision reason and fresh recheck | `decision_reason` is passed and `details.permission_recheck` comes from the executor outcome; `test_result_audit_includes_decision_reason_and_recheck` |
+| 10 | Whitespace staging accepted; malformed/duplicate rules skipped | Exact `staging` match; enabled malformed/missing/duplicate doctype and field rows make the policy unavailable (deny); four new policy tests |
+| 11 | Policy evaluated before idempotency | Existing owner/site-bound scope is resolved and verified before policy; `test_idempotent_replay_survives_writes_being_disabled` |
+| 12 | Unknown post-mutation failures reported as `failed` | Mutation-start tracking; known validation/permission failures stay distinct, unknown post-mutation failures are `uncertain` (update read-back still runs); three executor tests |
+| 13 | Execution trusted `approved` status; replay skipped hash; controller allowed status-only approval | `_require_execution_approval` requires `decision=approve`, the owner as approver and `decided_at`; hash verification precedes replay; controller requires the matching decision fields. Three tests |
+
+After remediation: **940 Python tests OK (1 skipped)**, focused write/durable
+run **167 OK**, strict OpenSpec valid (change, 2 changes, 18 specs), `git diff
+--check` clean. No live Bench, migration, browser, container, model, network or
+production write was performed.
+
+## Judge remediation — round 2 (2026-11-29)
+
+The second verdict kept five findings open (1, 2, 4, 5, 7 in the round-1
+numbering). Fixed and regression-covered:
+
+| Finding | Fix and regression |
+|---|---|
+| Production audit query crashed on Datetime `modified` | `_timestamp_value()` accepts Frappe Datetime, ISO and numeric values; `test_frappe_datetime_modified_is_queryable` |
+| `count_entries()` bypassed the durable-store gate | `_require_durable_store()` at entry; `test_count_fails_closed_without_frappe_or_fallback` |
+| Malformed write bounds defaulted/clamped and could widen policy | `strict_write_limit()`: only `None` defaults; malformed, boolean, non-integer, below-minimum and above-ceiling values raise, so `load_policy` returns `None` (deny). `test_write_bounds_*` and `test_malformed_or_out_of_range_write_bounds_deny` |
+| `_release_target_lock()` deleted a replacement lock | Frappe release re-reads under `SELECT ... FOR UPDATE` and deletes only on exact owner match; fallback release holds the mutex and compares owner; `test_release_does_not_delete_a_replacement_lock` |
+| Post-mutation hook exceptions/submitted controllers reported clean `failed`/`denied` | Once `insert()`/`save()` is entered, every exception and non-draft postcondition goes through `_post_mutation_outcome()`: updates reconcile by read-back, creates stay `uncertain`. Applied-then-validation, applied-then-permission, controller-submitted and applied-update-reconcile tests |
+
+Round-2 evidence: **948 Python tests OK (1 skipped)**, focused write/durable
+run **174 OK**, strict OpenSpec valid, `git diff --check` clean. The fakes still
+do not model real Frappe request rollback or controller hook timing; that
+remains a live gate.
+
+## Judge remediation — round 3 (2026-11-29)
+
+The third verdict kept two findings open:
+
+| Finding | Fix and regression |
+|---|---|
+| Unreadable write-bound attributes were converted to `None` and widened to defaults | New `_strict_field_value()` treats only a missing attribute as unconfigured; any other read error propagates, so `load_policy` returns `None` (deny). `test_write_bounds_unreadable_field_denies` and `test_unreadable_write_bound_denies_policy` |
+| A known non-draft postcondition returned ordinary `uncertain`, allowing the API to return normally and potentially commit a submitted/cancelled document | New executor outcome `rollback_required` (`docstatus_not_draft`). `execute_write_proposal` raises typed `rollback_required`; the API converts it to `frappe.throw`, so the request rolls back. The explicit file fallback restores `approved` and releases the lock instead of pretending a rollback. Genuine unknown post-mutation outcomes remain `uncertain`. Create/update rollback-contract tests and a proposal-level test |
+
+Round-3 evidence: **952 Python tests OK (1 skipped)**, focused write/durable
+run **177 OK**, strict OpenSpec valid, `git diff --check` clean. The unused
+`_is_validation_exception` helper was removed.
+
+## Judge remediation — round 4 (2026-11-29)
+
+The fourth verdict kept one finding open: a controller that submits/cancels
+the document **and then raises** was classified as ordinary `uncertain`.
+
+Fix: the post-mutation exception path now checks the in-memory document's
+`docstatus` first; a non-draft value returns `rollback_required`
+(`docstatus_not_draft`) instead of `uncertain`. The update read-back path does
+the same when `reconcile_update` reports `read_back == "not_draft"`. Genuine
+unknown outcomes (no evidence of a non-draft state) remain `uncertain`.
+
+Regressions: `test_submit_then_raise_create_requires_rollback`,
+`test_submit_then_raise_update_requires_rollback`,
+`test_update_read_back_not_draft_requires_rollback`, plus the existing
+proposal-level rollback-required and API error-map tests.
+
+Round-4 evidence: **955 Python tests OK (1 skipped)**, focused write/durable
+run **180 OK**, strict OpenSpec valid, `git diff --check` clean.
+
+## Limitations and not implemented
+
+- **No live Bench/Frappe verification.** No `bench migrate`, no DocType
+  creation on a site, no browser, no two-user live matrix. All Frappe
+  behaviour is exercised against synthetic fakes. Task 9.6 remains open.
+- **Frappe transaction rollback is not modelled by the fakes.** The
+  post-write audit-failure contract is: raise `audit_unavailable`, let the
+  Frappe request roll back the business write and the proposal transition, and
+  never claim `audit_pending` in that branch. The explicit file fallback keeps
+  the durable `audit_pending` repair path. Proving the real rollback remains a
+  live gate.
+- **No migration executed.** The patch and DocType JSON are source artifacts
+  only. Task 9.1/9.2 checkboxes are deliberately left open because the
+  migration sequence (9.3–9.7) is separately gated; the patch has never run.
+- **CSRF** is delegated to Frappe (`@frappe.whitelist(methods=["POST"])`);
+  offline tests assert the declaration and session identity, not a forged
+  cross-site request.
+- **Focused legacy-guard run:** 71 tests OK across `tests.test_write_api`,
+  `tests.test_durable`, `tests.test_audit_ledger` and
+  `tests.test_write_proposals`.
+- **Phase 1A security prerequisite completed:** the session-reachable legacy
+  Frappe M5 write path is closed — `create_tool_proposal` refuses
+  `business_write`, `approve_proposal`/`reject_proposal` refuse retired
+  business-write proposals, the `execute_tool_proposal` business-write branch
+  is deleted, and `execute_proposal` refuses the retired operation. Negative
+  tests are in `tests/test_durable.py` and `tests/test_write_api.py`.
+- **Phase 1B is not implemented**: no `write_scope`, no `_write_intent`, no
+  `ask()` proposal creation/projection, no `/tools/erpnext_write/*` route
+  removal, no preview write-card disablement, no `capabilities.py` change.
+  The inference-side direct write routes and raw `create_proposal`
+  business-write callers remain until tasks 7.1–7.5 are approved and done.
+- **Create uncertainty**: a create whose result name is unknown stays
+  `uncertain`; there is no automated reconciliation and no manual
+  reconciliation entry point in this phase (task 9.7). Its target lock is
+  held until the bounded TTL.
+- **Protected-field coverage** is an explicit vocabulary plus per-DocType map,
+  not meta-derived computed-field detection. Custom/third-party DocTypes with
+  unfamiliar computed fields are not automatically known; an administrator
+  must still allowlist fields, so the residual risk is a deliberately listed
+  field on a custom DocType, not a broad default.
+- **Retention** is archive-only by absence of any prune path; no archive job
+  was added. Direct DB writes/`frappe.db.delete` bypass Python controllers; a
+  DB trigger/constraint is a separate approved change.
+- **No live model/LLM call, no cloud consent, no production write, no
+  release approval.** M7 remains closed and authoritative.
+
+## Independent Phase 1A audit — findings and resolution (2026-11-29)
+
+Read-only audit of the uncommitted Phase 1A tree on `56566c4`, with `main` at
+`cb2aafd`. Full suite 955 OK (1 skipped), focused write/durable 235 OK, strict
+OpenSpec valid, `git diff --check` clean.
+
+### R4 — legacy `business_write` creation (FIXED)
+
+`proposals.create_proposal()` accepted `operation="business_write"` and created
+a `pending` row that could never execute (`execute_proposal` refuses it, and
+`api.create_tool_proposal` already refused it). Dead-end control records only;
+no execution path existed.
+
+Resolution: `create_proposal` now accepts only `code_edit`
+(`proposals.py`, operation guard). Business writes exist only through the
+validated `create_write_proposal` lifecycle. Regression tests:
+`test_legacy_business_write_creation_is_refused` (creation raises) and
+`test_legacy_business_write_lifecycle_is_refused` (a pre-existing legacy row
+still refuses approve/reject/execute). Two tests that used a `business_write`
+proposal only to obtain a correlation id or to prove durable-vs-RAM separation
+now use a `code_edit` proposal; their assertions are unchanged.
+
+No compatibility bypass was added: the internal normalized lifecycle is
+untouched.
+
+### R1 — migration patch ordering (RECORDED, no code change)
+
+`retire_legacy_business_write_proposals` is registered under
+`[post_model_sync]`, so Frappe model sync creates the new columns **and the
+unique index on `idempotency_scope` before the patch runs**.
+
+- `idempotency_scope` is a new column, so every legacy row is `NULL`; MariaDB
+  permits multiple `NULL`s and index creation succeeds.
+- The patch's duplicate-scope abort can therefore only fire when a previous
+  partial migration already wrote values — in that case index creation fails
+  first with a raw database error, before the friendly message.
+- **Required pre-migration check** on any site with prior write rows: run the
+  duplicate query and the empty-string count manually, resolve them, then
+  migrate. The patch was **not** executed by this change.
+
+### R3 — controller immutability is ORM-only (RECORDED)
+
+`NexMate Tool Proposal` and `NexMate Audit Entry` controllers reject business
+field mutation, terminal rewrites and deletion through the ORM. `frappe.db.
+set_value`, `frappe.db.delete` and raw SQL bypass them; both controllers state
+this limitation. A database trigger/constraint and a privileged retention prune
+remain separate future changes.
+
+### R5 — real-Frappe verification still outstanding
+
+Proven only against offline fakes, and required before any staging activation:
+
+1. Frappe request rollback after a post-write audit failure.
+2. Controller hook timing (submit/cancel inside `validate`/`on_update`).
+3. Live `permlevel` and Role/User Permission semantics.
+4. True concurrent lock contention across workers.
+5. Uncertain-outcome reconciliation against a real target.
+6. Audit durability under rollback and restart.
+7. Forged-CSRF request rejection by the framework.
+
+Live activation remains separately gated (tasks 9.4–9.7).
+
+### Phase 1B status
+
+**Not started.** `write_scope`, `_write_intent`, the `ask()` projection, the
+dynamic capability and tasks 7.1–7.7 are unimplemented. The audit's rebase
+analysis is recorded separately in the freeze commit; the three documentation
+conflicts against `cb2aafd` are resolved by preserving both histories.

@@ -32,6 +32,7 @@ class NexMateSettings(Document):
 		self._validate_no_duplicate_rules()
 		self._validate_rules_are_inspectable()
 		self._validate_numeric_limits()
+		self._validate_write_rules()
 
 	def _validate_metadata_access_mode(self):
 		mode = (self.metadata_access_mode or "").strip()
@@ -69,6 +70,22 @@ class NexMateSettings(Document):
 		)
 		validate_numeric_settings(
 			lambda name: getattr(self, name, None),
+			lambda message: frappe.throw(
+				message, title=_("Invalid NexMate Settings")),
+		)
+
+	def _validate_write_rules(self):
+		"""Refuse structurally unusable write allowlist rows at save time.
+
+		This is configuration hygiene, not authorization: an unlisted DocType or
+		field, or a protected field that sneaks through here, is still denied at
+		proposal and execution time. The runtime policy fails closed regardless.
+		"""
+		from erpnext_ai_copilot import write_policy
+
+		write_policy.validate_rule_config(
+			self.get("business_write_doctype_rules") or [],
+			frappe.get_meta,
 			lambda message: frappe.throw(
 				message, title=_("Invalid NexMate Settings")),
 		)

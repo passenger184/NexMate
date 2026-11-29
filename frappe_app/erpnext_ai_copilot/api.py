@@ -854,7 +854,7 @@ def sync_provider_models(config_id: str) -> dict:
     return _probe_provider(config_id, "/provider/models")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def ask(question: str, conversation_id: str | None = None) -> dict:
     user, site, key, url, read_timeout = _gateway_context_for_ask()
     if not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION_CHARS:
@@ -1015,8 +1015,14 @@ def _validate_bounded_inputs_app(operation: str, payload: dict) -> None:
 
 @frappe.whitelist()
 def create_tool_proposal(operation: str, target: str, reason: str, payload: str = "", diff_preview: str = "", preconditions: str | None = None, expiry_minutes: int | None = None, correlation: str | None = None) -> dict:
-    """Create a durable, immutable proposal (Frappe-owned)."""
+    """Create a durable, immutable code-edit proposal (Frappe-owned).
+
+    Business writes must use the Phase 1 normalized proposal flow; the legacy
+    M5 business-write branch is retired from this session-reachable method.
+    """
     _refuse_extra_fields(ALLOWED_PROPOSAL_FIELDS)
+    if operation == "business_write":
+        frappe.throw("Business writes must use the NexMate write-proposal flow.")
     user, site, _key, _url, _timeout = _gateway_context()
     # Validate bounded inputs via app-local contract (no tools/ import)
     try:
@@ -1211,67 +1217,6 @@ def execute_tool_proposal(proposal_id: str) -> dict:
                 if "timeout" in str(e).lower():
                     return "uncertain", {"error": str(e)}
                 return "failed", {"error": str(e)}
-        elif op == "business_write":
-            # Frappe-native business-write path (no HTTP, no shared keys).
-            # Uses frappe ORM directly (frappe.new_doc/get_doc) with permission
-            # recheck (in execute_proposal plus here). Exact approved payload
-            # enforced via hash. Inference never writes directly. No hardcoded
-            # localhost, IPs, or container names.
-            try:
-                import json
-                pre = proposal.get("preconditions") or {}
-                if pre.get("force_uncertain"):
-                    return "uncertain", {"reason": "simulated timeout"}
-                # Frappe-native payload: JSON {action,doctype,name?,fields}
-                # Service-style preview {preview:{method,url,body}} is NOT
-                # accepted here — re-propose via Frappe (explicit, not silent).
-                try:
-                    stored = json.loads(proposal.get("payload") or "{}")
-                except Exception as e:
-                    return "failed", {"error": f"invalid payload JSON: {e}"}
-                if "preview" in stored and "fields" not in stored:
-                    return "failed", {"error": "service-style preview payload requires re-propose via Frappe (no silent HTTP path)"}
-                action = stored.get("action") or "create"
-                doctype = stored.get("doctype") or ""
-                name = stored.get("name") or ""
-                fields = stored.get("fields") or stored.get("body") or {}
-                if action not in ("create", "update"):
-                    return "failed", {"error": f"unsupported action {action!r} (DELETE absent)"}
-                if not isinstance(doctype, str) or not doctype.strip():
-                    return "failed", {"error": "missing doctype in approved payload"}
-                if not isinstance(fields, dict) or not fields:
-                    return "failed", {"error": "approved fields must be non-empty object"}
-                if action == "update" and (not isinstance(name, str) or not name.strip()):
-                    return "failed", {"error": "update requires name in approved payload"}
-                # Permission recheck via Frappe (in addition to execute_proposal recheck)
-                try:
-                    if action == "create":
-                        if not frappe.has_permission(doctype, ptype="create"):
-                            return "denied", {"error": f"no create permission on {doctype}"}
-                    else:
-                        if not frappe.has_permission(doctype, ptype="write", docname=name.strip()):
-                            return "denied", {"error": f"no write permission on {doctype} {name}"}
-                except Exception as e:
-                    # has_permission failure is loud denied, not silent pass
-                    return "denied", {"error": str(e)}
-                # Controlled execution via Frappe ORM (no HTTP)
-                try:
-                    if action == "create":
-                        doc = frappe.new_doc(doctype)
-                        doc.update(fields)
-                        doc.insert()
-                        return "succeeded", {"name": doc.name, "doctype": doctype}
-                    else:
-                        doc = frappe.get_doc(doctype, name.strip())
-                        doc.update(fields)
-                        doc.save()
-                        return "succeeded", {"name": doc.name, "doctype": doctype}
-                except Exception as e:
-                    if "timeout" in str(e).lower() or "uncertain" in str(e).lower():
-                        return "uncertain", {"error": str(e)}
-                    return "failed", {"error": str(e)}
-            except Exception as e:
-                return "failed", {"error": str(e)}
         return "failed", {"error": "unknown operation"}
 
     try:
@@ -1281,6 +1226,165 @@ def execute_tool_proposal(proposal_id: str) -> dict:
             frappe.throw(f"{exc.category}: {exc.detail}")  # type: ignore
         frappe.throw(str(exc))
     return result
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 session-authenticated write proposals
+#
+# These methods use the standard Frappe session and CSRF only. They never call
+# `_gateway_context`, never read `nexmate_service_key`, and never accept an
+# actor, site, field payload, snapshot or validation summary from the browser.
+# ---------------------------------------------------------------------------
+
+WRITE_PROPOSAL_READ_FIELDS = frozenset({"cmd", "proposal_id"})
+WRITE_PROPOSAL_DECIDE_FIELDS = frozenset({"cmd", "proposal_id", "decision", "reason"})
+WRITE_PROPOSAL_ID = re.compile(r"NMTP-[A-Za-z0-9]{1,32}")
+
+#: One collapsed lookup denial: a foreign, missing or malformed identifier is
+#: caller-indistinguishable.
+WRITE_PROPOSAL_COLLAPSED = "Proposal not found."
+
+
+def _write_identity() -> tuple[str, str]:
+    user = _authenticated_user()
+    site = getattr(frappe.local, "site", None)
+    if not _valid_identity(site):
+        frappe.throw("NexMate write configuration error.")
+    return user, site
+
+
+def _write_proposal_id(value: object) -> str:
+    if not isinstance(value, str) or not WRITE_PROPOSAL_ID.fullmatch(value.strip()):
+        frappe.throw(WRITE_PROPOSAL_COLLAPSED)
+    return value.strip()
+
+
+def _throw_write_error(exc: Exception, action: str) -> None:
+    """Map an internal proposal error to a bounded, non-disclosing message."""
+    category = getattr(exc, "category", "")
+    if category in ("unknown_proposal", "not_owned", "unsupported_proposal",
+                    "payload_changed", "site_mismatch"):
+        frappe.throw(WRITE_PROPOSAL_COLLAPSED)
+    if category == "expired_proposal":
+        frappe.throw("Proposal expired.")
+    if category == "uncertain_outcome":
+        frappe.throw("Outcome is uncertain; reconciliation is required.")
+    if category == "audit_pending":
+        frappe.throw("Audit persistence failed; repair is required.")
+    if category == "audit_unavailable":
+        frappe.throw("Audit persistence failed; the request was rolled back.")
+    if category == "rollback_required":
+        frappe.throw("The write was rolled back: the target is no longer a draft.")
+    if category in ("write_denied", "conflicting", "not_authorized"):
+        frappe.throw("Proposal is not allowed.")
+    if category == "bad_request":
+        frappe.throw("Invalid proposal input.")
+    if category == "bad_status":
+        frappe.throw("Proposal cannot be executed in its current state."
+                     if action == "execute" else "Proposal is not pending.")
+    frappe.throw(WRITE_PROPOSAL_COLLAPSED)
+
+
+def _result_shape(record: dict) -> dict:
+    return {
+        "docname": record.get("result_docname") or "",
+        "docstatus": int(record.get("result_docstatus") or 0),
+        "modified": record.get("result_modified") or "",
+    }
+
+
+@frappe.whitelist()
+def get_write_proposal(proposal_id: str) -> dict:
+    """Owner/site-checked read of one normalized proposal (GET or POST)."""
+    _refuse_extra_fields(WRITE_PROPOSAL_READ_FIELDS)
+    user, site = _write_identity()
+    proposal_id = _write_proposal_id(proposal_id)
+    from .proposals import get_write_proposal as _get, write_proposal_projection
+    try:
+        record = _get(proposal_id, actor=user, site=site)
+    except Exception as exc:
+        _throw_write_error(exc, "read")
+    projection = write_proposal_projection(record)
+    return {
+        **projection,
+        "decided_at": record.get("decided_at") or None,
+        "result": _result_shape(record),
+        "audit_correlation": record.get("correlation") or "",
+        "repair_status": record.get("repair_status") or None,
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def decide_write_proposal(proposal_id: str, decision: str,
+                          reason: str | None = None) -> dict:
+    """Apply the owner's explicit approve/edit/reject decision. POST only."""
+    _refuse_extra_fields(WRITE_PROPOSAL_DECIDE_FIELDS)
+    user, site = _write_identity()
+    proposal_id = _write_proposal_id(proposal_id)
+    if not isinstance(decision, str) or decision.strip() not in ("approve", "edit", "reject"):
+        frappe.throw("Invalid decision.")
+    from .proposals import decide_write_proposal as _decide, write_proposal_projection
+    try:
+        record = _decide(proposal_id, decision.strip(), reason, actor=user, site=site)
+    except Exception as exc:
+        _throw_write_error(exc, "decide")
+    projection = write_proposal_projection(record)
+    return {
+        "proposal_id": projection["proposal_id"],
+        "status": projection["status"],
+        "decision": projection["decision"],
+        "decided_at": record.get("decided_at") or None,
+        "can_execute": projection["can_execute"],
+        "feedback": (projection["decision_reason"] or "")
+        if projection["decision"] in ("reject", "edit") else "",
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def execute_write_proposal(proposal_id: str) -> dict:
+    """Execute one approved proposal after every fresh recheck. POST only."""
+    _refuse_extra_fields(WRITE_PROPOSAL_READ_FIELDS)
+    user, site = _write_identity()
+    proposal_id = _write_proposal_id(proposal_id)
+    from .proposals import execute_write_proposal as _execute
+    try:
+        outcome = _execute(proposal_id, actor=user, site=site)
+    except Exception as exc:
+        _throw_write_error(exc, "execute")
+    return {
+        "proposal_id": outcome["proposal_id"],
+        "status": outcome["status"],
+        "result": {
+            "docname": outcome["result"].get("docname") or "",
+            "docstatus": int(outcome["result"].get("docstatus") or 0),
+            "modified": outcome["result"].get("modified") or "",
+        },
+        "audit_correlation": outcome.get("audit_correlation") or "",
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def repair_audit_pending(proposal_id: str) -> dict:
+    """System-Manager-only repair of an `audit_pending` proposal. POST only."""
+    _refuse_extra_fields(WRITE_PROPOSAL_READ_FIELDS)
+    user, site = _write_identity()
+    try:
+        roles = set(frappe.get_roles(user) or [])
+    except Exception:
+        roles = set()
+    if "System Manager" not in roles:
+        frappe.throw("Not permitted.", frappe.PermissionError)
+    proposal_id = _write_proposal_id(proposal_id)
+    from .proposals import repair_audit_pending as _repair
+    try:
+        record = _repair(proposal_id, actor=user, site=site)
+    except Exception as exc:
+        _throw_write_error(exc, "repair")
+    return {
+        "proposal_id": record.get("name") or proposal_id,
+        "status": record.get("status") or "",
+        "repair_status": record.get("repair_status") or "",
+    }
 
 
 @frappe.whitelist()

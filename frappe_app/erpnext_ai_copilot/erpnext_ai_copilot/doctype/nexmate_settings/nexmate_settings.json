@@ -25,7 +25,15 @@
   "ollama_base_url",
   "lm_studio_base_url",
   "litellm_proxy_base_url",
-  "custom_openai_base_url"
+  "custom_openai_base_url",
+  "section_business_writes",
+  "enable_business_writes",
+  "business_write_mode",
+  "business_write_doctype_rules",
+  "max_write_fields",
+  "max_write_bytes",
+  "business_write_ttl_minutes",
+  "business_write_auto_approve_cap"
  ],
  "fields": [
   {
@@ -173,6 +181,61 @@
    "fieldtype": "Data",
    "label": "Custom OpenAI-compatible Base URL",
    "length": 500
+  },
+  {
+   "fieldname": "section_business_writes",
+   "fieldtype": "Section Break",
+   "label": "Business Write Proposals"
+  },
+  {
+   "default": "0",
+   "description": "Site kill switch for ERPNext business-write proposals. Default off. Even when on, no DocType or field is writable until an allowlist row exists. Phase 1 is staging-only; this switch cannot enable production writes.",
+   "fieldname": "enable_business_writes",
+   "fieldtype": "Check",
+   "label": "Enable Business Write Proposals"
+  },
+  {
+   "default": "read_only",
+   "description": "Phase 1 supports read_only and ask only. ask requires an explicit owner decision for every proposal; there is no automatic approval mode.",
+   "fieldname": "business_write_mode",
+   "fieldtype": "Select",
+   "label": "Business Write Mode",
+   "options": "read_only\nask"
+  },
+  {
+   "description": "DocTypes that may be proposed. Empty by default: nothing is writable. Each DocType lists its exact writable fields; protected system, workflow, naming and computed accounting fields remain denied even when listed.",
+   "fieldname": "business_write_doctype_rules",
+   "fieldtype": "Table",
+   "label": "Permitted Write DocTypes",
+   "options": "NexMate Write DocType Rule"
+  },
+  {
+   "default": "50",
+   "description": "Maximum fields in one canonical write payload. Supported range 1 to 100; the immutable service ceiling of 100 always applies at runtime.",
+   "fieldname": "max_write_fields",
+   "fieldtype": "Int",
+   "label": "Max Write Fields"
+  },
+  {
+   "default": "65536",
+   "description": "Maximum canonical write payload size in bytes. Supported range 4096 to 131072; the immutable service ceiling of 131072 always applies at runtime.",
+   "fieldname": "max_write_bytes",
+   "fieldtype": "Int",
+   "label": "Max Write Payload Size (bytes)"
+  },
+  {
+   "default": "15",
+   "description": "Minutes a pending write proposal remains decidable. Supported range 1 to 60.",
+   "fieldname": "business_write_ttl_minutes",
+   "fieldtype": "Int",
+   "label": "Write Proposal TTL (minutes)"
+  },
+  {
+   "default": "0",
+   "description": "Reserved for a future approved auto-approval change. Phase 1 never auto-approves; a configured value has no effect.",
+   "fieldname": "business_write_auto_approve_cap",
+   "fieldtype": "Int",
+   "label": "Future Auto-Approval Cap"
   }
  ],
  "index_web_pages_for_search": 0,

@@ -100,6 +100,15 @@ class PolicyLimitsTest(unittest.TestCase):
             (self.pl.DEFAULT_READ_BYTES, self.pl.READ_BYTES_CEILING), (65536, 131072))
         self.assertEqual(
             (self.pl.DEFAULT_READ_ROUNDS, self.pl.READ_ROUNDS_CEILING), (3, 5))
+        self.assertEqual(
+            (self.pl.DEFAULT_WRITE_FIELDS, self.pl.WRITE_FIELDS_CEILING), (50, 100))
+        self.assertEqual(
+            (self.pl.DEFAULT_WRITE_BYTES, self.pl.WRITE_BYTES_CEILING), (65536, 131072))
+        self.assertEqual(
+            (self.pl.DEFAULT_WRITE_TTL_MINUTES, self.pl.WRITE_TTL_CEILING), (15, 60))
+        self.assertEqual(
+            (self.pl.DEFAULT_WRITE_AUTO_APPROVE_CAP,
+             self.pl.WRITE_AUTO_APPROVE_CAP_CEILING), (0, 10))
 
     # --- save-time validation --------------------------------------------
 
@@ -215,12 +224,18 @@ class PolicyLimitsTest(unittest.TestCase):
         self.assertEqual(written, {
             "max_schema_fields": 300, "max_schema_bytes": 65536,
             "max_read_rows": 20, "max_read_fields": 20,
-            "max_read_bytes": 65536, "max_read_rounds": 3})
+            "max_read_bytes": 65536, "max_read_rounds": 3,
+            "max_write_fields": 50, "max_write_bytes": 65536,
+            "business_write_ttl_minutes": 15,
+            "business_write_auto_approve_cap": 0})
 
     def test_blank_fields_normalise_but_configured_ones_are_untouched(self):
         values = {"max_schema_fields": 300, "max_schema_bytes": "",
                   "max_read_rows": None, "max_read_fields": 45,
-                  "max_read_bytes": 65536, "max_read_rounds": "  "}
+                  "max_read_bytes": 65536, "max_read_rounds": "  ",
+                  "max_write_fields": 50, "max_write_bytes": 65536,
+                  "business_write_ttl_minutes": 15,
+                  "business_write_auto_approve_cap": 0}
         state = dict(values)
         written = self.pl.normalise_numeric_settings(
             lambda name: state.get(name),
@@ -261,6 +276,45 @@ class PolicyLimitsTest(unittest.TestCase):
         self.assertEqual(
             self.pl.effective_metadata_bounds(None), (300, 65536))
         self.assertEqual(self.pl.effective_rounds(None), 3)
+        self.assertEqual(
+            self.pl.effective_write_bounds(None), (50, 65536, 15, 0))
+
+    def test_write_bounds_take_defaults_only_when_unset(self):
+        doc = FakeDoc({"business_write_auto_approve_cap": None})
+        self.assertEqual(
+            self.pl.effective_write_bounds(doc), (50, 65536, 15, 0))
+
+    def test_write_bounds_unreadable_field_denies(self):
+        class Unreadable(FakeDoc):
+            @property
+            def max_write_fields(self):
+                raise RuntimeError("unreadable bound")
+
+        with self.assertRaises(RuntimeError):
+            self.pl.effective_write_bounds(Unreadable())
+
+    def test_write_bounds_reject_out_of_range_values(self):
+        for values in (
+            {"max_write_fields": 1000},
+            {"max_write_bytes": 10 ** 9},
+            {"business_write_ttl_minutes": 1000},
+            {"business_write_auto_approve_cap": 1000},
+            {"max_write_fields": 0},
+        ):
+            with self.subTest(values=values):
+                with self.assertRaises(ValueError):
+                    self.pl.effective_write_bounds(FakeDoc(values))
+
+    def test_write_bounds_reject_malformed_values(self):
+        for values in (
+            {"max_write_fields": "many"},
+            {"max_write_bytes": 2.5},
+            {"business_write_ttl_minutes": True},
+            {"business_write_auto_approve_cap": ""},
+        ):
+            with self.subTest(values=values):
+                with self.assertRaises(ValueError):
+                    self.pl.effective_write_bounds(FakeDoc(values))
 
     # --- developer-role precedence -----------------------------------------
 
