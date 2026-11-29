@@ -186,14 +186,17 @@ needs its own separately approved OpenSpec change and a controlled environment.
 - **Provider conformance matrix — MISSING.** One LiteLLM path exercised; no
   per-provider request/output/error/timeout/locality evidence.
 - **M5 live concurrency stress, second actor and uncertain-outcome
-  reconciliation — MISSING.** Offline-tested only; live business-write
-  execution was not performed.
+  reconciliation — PARTIALLY RESOLVED 2026-11-29.** A disposable site passed
+  two-thread one-winner, target-lock serialization, a second-user negative and
+  uncertain reconciliation; multi-process workers and request-wrapper rollback
+  remain untested.
 - **Docker custom-image build — MISSING.** Guardrail-blocked in M6; never run.
   Same-source Bench/Docker install-and-update parity is therefore unevidenced.
 - **Version matrix/policy, patches/upgrade, backup/restore, rollback —
-  MISSING.** Dynamic `0.1.0` and the Frappe `>=15` declaration remain
-  unvalidated against a v16 product scope (U8).
-- **CI tests/lint — NOT CONFIGURED.** Recorded as not-configured, not as passed.
+  MISSING.** Dynamic `0.1.0` and the Frappe `>=16` declaration remain
+  unvalidated across a supported v16 matrix (U8).
+- **CI tests/lint — CONFIGURED 2026-11-29, NOT YET RUN ON GITHUB.** Python lint
+  and typecheck remain unconfigured; the workflow does not claim them.
 - **Full intra-site ACL parity — PARTIALLY RESOLVED (U5).** ERPNext
   business-record reads (`document`, `list`) are now authorized in the Frappe
   request process against the authenticated user (U5 change, 2026-09-27).

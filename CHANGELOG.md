@@ -7,6 +7,40 @@ Entries record historical changes, not a production-readiness certificate.
 Test totals and live checks retain their original scope; see `progress/`
 for evidence and `ARCHITECTURE.md` for the sole canonical current/target HLD.
 
+## [2026-11-29] — Live verification, proposal card and open-source cleanup
+
+### Added
+- Read-only durable proposal card in the Vue Desk UI: status, action,
+  DocType/document, reason, expiry, field preview, update diff, validation
+  warnings, decision and proposal id; no approval/execution controls. The
+  exact `ask()` `write_proposal` projection is shape-validated before render.
+- Real-Frappe lifecycle suite (`frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`):
+  owner/site and wrong-site binding, role/read/permlevel denial, audit-failure
+  rollback, post-write rollback, idempotent replay, one-winner concurrency,
+  target-lock serialization, uncertain reconciliation and audit append-only.
+  11/11 passed on a dedicated disposable Frappe 16.31.0 / ERPNext 16.33.0 site.
+- Repository open-source metadata: README rewrite, architecture diagrams,
+  CONTRIBUTING, Code of Conduct, issue/PR templates, Dependabot and a
+  GitHub Actions CI workflow (Python, frontend, legacy harness, OpenSpec).
+- Live Desk screenshots under `docs/assets/screenshots/`.
+
+### Fixed
+- Write field rules were a child table inside a child table, which Frappe 16
+  does not support; field rules are now a direct `NexMate Settings` child
+  (`business_write_field_rules`) keyed by `target_doctype`.
+- Update prechecks, execution and reconciliation now request read permission
+  explicitly (`get_doc(..., check_permission="read")`) because Frappe 16's
+  document read check is opt-in; a write-allowed/read-denied user can no
+  longer see existing values in a preview or reconciliation.
+- Proposal card target spacing (`create Customer` no longer runs together).
+
+### Changed
+- Documentation reconciles the live evidence, keeps task 9.4 open for any
+  existing-site migration, and records realtime, NLU, request-wrapper
+  rollback, multi-process concurrency and existing-site migration as
+  unverified. Business writes remain draft-only, staging-gated and
+  production-denied.
+
 ## [Unreleased]
 
 ### Added

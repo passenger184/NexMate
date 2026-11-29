@@ -130,6 +130,23 @@ an application regression. Retain per-question failures for independent
 review and use held-out cases; RAGAS does not evaluate full orchestration,
 authorization or UI behavior. No artifact was regenerated here.
 
+## Recorded live evidence — 2026-11-29 (disposable site)
+
+A dedicated disposable Frappe 16.31.0 / ERPNext 16.33.0 site ran the durable
+proposal lifecycle: 11/11 live tests (owner/site and wrong-site binding, role,
+read-denied/write-allowed and permlevel denial, audit-failure rollback,
+post-write rollback, idempotent replay, two-thread one-winner, target-lock
+serialization, uncertain reconciliation, audit append-only) and 22/22 HTTP
+checks (CSRF refusal, GET refusal, foreign-user denial, approve/replay/reject).
+The read-only proposal card rendered in real Desk.
+
+**This does not pass any future gate.** It is single-site, two-thread,
+draft-only evidence; multi-process concurrency, Frappe request-wrapper
+rollback, process-restart retrieval, a second real site, NLU quality,
+realtime delivery and existing-site migration were not exercised. Production
+writes remain denied and cloud consent is not granted. The existing 8081
+Bench was not migrated.
+
 ## Future production acceptance gates — planned, not passed
 
 These methods correspond in order to M1–M7 in `ROADMAP.md` and the HLD's
@@ -240,7 +257,7 @@ monorepo packaging path, packaged assets, hooks/boot injection and real Desk
 behavior; a filesystem-served preview does not pass. Validate selected app,
 Frappe/ERPNext v16, Python, inference-service and index compatibility,
 versioning policy, normal Frappe patches/migrate and CI tests/lint checks.
-Current dynamic package versioning and Frappe `>=15` metadata are not a
+Current dynamic package versioning and Frappe `>=16` metadata are not a
 tested v16 support matrix (`frappe_app/pyproject.toml:9`, `:16`).
 
 Record backup/restore, upgrade/index migration and rollback artifacts and

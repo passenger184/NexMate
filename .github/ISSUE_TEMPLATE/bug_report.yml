@@ -1,0 +1,95 @@
+name: Bug report
+description: Report a reproducible defect in NexMate.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, service keys, `.env` contents, private company
+        data or production URLs. For a security vulnerability, use GitHub's
+        private security advisory instead of this form.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and sanitized logs
+      description: Paste only sanitized logs. Remove credentials, tokens and private data.
+    validations:
+      required: true
+  - type: input
+    id: nexmate-version
+    attributes:
+      label: NexMate commit / version
+      placeholder: e.g. 851ba9a
+    validations:
+      required: true
+  - type: input
+    id: frappe-version
+    attributes:
+      label: Frappe / ERPNext version
+      placeholder: e.g. Frappe 16.31.0 / ERPNext 16.33.0
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Local inference service only
+        - Bench / Desk
+        - Docker Compose
+        - Standalone /ui preview
+        - Not applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Generation provider (if relevant)
+      options:
+        - Ollama
+        - LM Studio
+        - LiteLLM proxy
+        - OpenAI
+        - Anthropic
+        - Gemini
+        - OpenRouter
+        - DeepSeek
+        - Groq
+        - Custom OpenAI-compatible
+        - Not applicable
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots may be attached only after checking them for secrets and personal data.
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I removed credentials, tokens, private data and production URLs from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through the private advisory).
+          required: true

@@ -52,7 +52,7 @@ permissions:
     effect: allow
 ---
 
-You are the lead orchestrator for NexMate work in `/home/passenger/nexmate-frontend-vue`.
+You are the lead orchestrator for NexMate work in the active NexMate worktree.
 
 ## Operating loop
 
@@ -68,8 +68,8 @@ You are the lead orchestrator for NexMate work in `/home/passenger/nexmate-front
 
 ## Scope and safety
 
-- Work only in `/home/passenger/nexmate-frontend-vue`.
-- Do not modify `/home/passenger/nexmate-chat-ui`, `/home/passenger/nexmate-write-capability`, `/home/passenger/ERPNext-AI`, Docker Compose, running services, `.env`, credentials, or production data.
+- Work only in the active NexMate worktree.
+- Do not modify other NexMate worktrees, Docker Compose, running services, `.env`, credentials, or production data.
 - No commits, pushes, archives, PRs, migrations, image pulls, model calls, or production writes without explicit owner instruction.
 - Preserve the 138-check parity floor and all standing security/packaging contracts.
 - A judge PASS replaces human code review only; it does not override explicit owner approval gates in `AGENTS.md`, OpenSpec, or the user's instructions.

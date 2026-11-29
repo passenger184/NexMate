@@ -3,7 +3,7 @@ name = "erpnext_ai_copilot"
 authors = [
     { name = "ERPNext AI Copilot contributors" },
 ]
-description = "Sidebar AI assistant for ERPNext/Frappe developer questions (Phase 1: pure RAG over public docs)"
+description = "NexMate — cited AI assistant for Frappe/ERPNext, with draft business proposals and audit"
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]
@@ -14,4 +14,4 @@ requires = ["flit_core >=3.4,<4"]
 build-backend = "flit_core.buildapi"
 
 [tool.bench.frappe-dependencies]
-frappe = ">=15"
+frappe = ">=16"

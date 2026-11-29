@@ -1,3 +1,25 @@
+## 2026-11-29 — Open-source readiness cleanup (repository-only)
+
+Prepared the repository for public collaboration: README homepage, architecture
+diagrams and live screenshots, CI, contribution/conduct/security/issue/PR
+templates, Dependabot, a `frappe_app` README, and reconciled
+ARCHITECTURE/SECURITY/DEVELOPMENT/ROADMAP/EVALUATION/CHANGELOG statements. Two
+accidental tracked `ragas` wheels were removed and `.gitignore` now covers env
+variants, wheels, local tooling and root screenshots. Two independent
+read-only reviews drove corrections before commit: portable external-directory
+denial restored in `opencode.json`, the working-tree personal email redacted,
+the frontend build path corrected to the app root, verified manual Bench
+installation separated from the unbuilt `apps.json` image path, current-state
+architecture/roadmap/development/security/evaluation claims reconciled,
+remaining stale confirmation/version/account claims corrected, and corrupted
+historical evidence placeholders repaired. Evidence:
+992 Python OK (1 skipped), Vitest 178/178, typecheck clean, warning-free build,
+legacy harness 134/0, strict OpenSpec 2/0 changes and 18/0 specs, relative links
+and YAML valid, `git diff --check` clean. No runtime, dependency, migration or
+deployment change. CI has not run on GitHub until pushed. The published history
+still contains the personal email and two obsolete wheel blobs; removing them
+needs a separate owner-approved history rewrite.
+
 ## 2026-11-29 — Live Frappe verification on disposable site 8099
 
 Ran the durable proposal lifecycle against a dedicated disposable site (`nexmate_live_verify`, `nexmate-live.localhost`, Frappe 16.31.0 / ERPNext 16.33.0 / MariaDB 11.8, port 8099, isolated volumes/network/credentials). Two real defects were found and fixed: (1) the write field rules were a child table inside a child table, which Frappe 16 forbids, so the policy never saw them — field rules are now a direct child of `NexMate Settings` (`business_write_field_rules`) with `target_doctype`, with policy/validation/schema/tests updated; (2) `erpnext_write` called `frappe.has_permission(..., docname=...)` instead of `doc=`, so every update precheck denied; Frappe 16 also checks `get_doc` read permission only when `check_permission` is supplied — all three update paths now use `get_doc(..., check_permission="read")` and check write with `doc=`, and the fake models the opt-in, with read-denied/write-allowed regressions. Live evidence: `bench --site nexmate-live.localhost migrate` exit 0; the real-Frappe suite **11/11 PASS** (owner/site binding, role denial, read-denied/write-allowed denial, permlevel denial, audit-failure rollback, post-write rollback, idempotent replay, two-thread concurrency with one Customer and one execution_attempt, target-lock serialization, uncertain reconciliation, audit append-only); HTTP boundary **22/22** (CSRF refusal, GET refusal, foreign-user denial, approve/replay/reject); real Desk browser on the built bundle rendered pending and approved cards with zero controls, hostile `<img>` escaped with no execution, and the answer visible. The disposable site's default home page was `setup-wizard`, which looped `/desk`; set to `desk` (environment fix). The inference side was a deterministic stub (Ollama unreachable, LiteLLM 401), so this proves the Frappe gateway/control plane/policy/executor/proposal/card, not NLU quality. Not verified: realtime delivery on 8099 (socket.io origin/auth error; buffered fallback used) and the fresh-site `/undefined` image request (Frappe Desk cosmetic). No production/staging site was touched; the existing 8081 test Bench was not migrated. Offline after the fixes: 992 Python OK (1 skipped), 455 focused OK, Vitest 178/178, typecheck clean, warning-free build, harness 134/0, strict OpenSpec 2/0 changes and 18/0 specs, `git diff --check` clean.
@@ -1229,7 +1251,7 @@ See progress/BLOCKERS.md for pending review and future decision gates.
 | Connectivity + auth | ping -> pong, HTTP 200 |
 | Schema | Customer: module Selling, naming_rule By-Naming-Series, 87 field rows |
 | List + filter | Roles disabled=0 -> exactly 10 expected roles; User list -> the instance's one real user |
-| Document by name | passengerlunar5@gmail.com -> full record incl. roles table |
+| Document by name | the instance's one real user (address redacted) -> full record incl. roles table |
 | Permission behavior | Administrator doc -> clean HTTP 403 passthrough (Frappe protects it) |
 | Error path | nonexistent DocType -> clean 404 with Frappe's message |
 | Empty-data honesty | Customer/Sales Order lists return count 0 (no records in instance) |

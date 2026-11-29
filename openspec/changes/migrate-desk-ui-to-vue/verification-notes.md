@@ -1,7 +1,7 @@
 # Verification notes — migrate-desk-ui-to-vue (Phase 0 revision)
 
 **Date:** 2026-11-29
-**Worktree:** `/home/passenger/nexmate-frontend-vue`
+**Worktree:** the frontend worktree (path omitted)
 **Branch/base:** `feat/nexmate-frontend-vue` at `56566c46ba18a87b6dc409f57b7a3fbd0d573ce9`
 **Scope:** planning and read-only inspection only.
 
@@ -92,7 +92,7 @@ The design records islands as a future path only.
 - Running `frappe/erpnext:v16.33.0` backend/frontend: Node/Yarn absent from `PATH`, but nvm provides Node **24.19.0** and Yarn **1.22.22** at `/home/frappe/.nvm/versions/node/v24.19.0/bin`; Frappe **16.31.0** / ERPNext **16.33.0**.
 - Existing local `frappe_docker-assets-init:latest`: Node **24.12.0** via nvm, Yarn **1.22.22**, Frappe **16.31.0**, ERPNext **16.31.1**; it is not version-matched and must not initialize the shared volume or serve as the builder.
 - Matching builder: a one-off container from the running `frappe/erpnext:v16.33.0` image, with `PATH=/home/frappe/.nvm/versions/node/v24.19.0/bin:$PATH`.
-- Existing sites volume: `frappe_docker_copilot_test_sites`
+- Existing sites volume: the compose project's `sites` volume (`<project>_sites`)
 - Host Node 24.19 satisfies `jsdom@31.0.1`; the matching builder also provides Node 24.19. Tests run on the host by default; `assets-init` Node 24.12 is not used.
 - Frappe's app build hook uses `yarn install --frozen-lockfile` when `node_modules` is absent; `yarn.lock` is the chosen canonical clean-build path.
 
@@ -182,8 +182,8 @@ Owner approved the shared-assets/`--hard-link` topology and Phase 1 after the Ph
 
 **Topology change**
 
-- `/home/passenger/copilot/frappe_docker_copilot_test/pwd.yml`: added named volume `assets` and mounted it at `/home/frappe/frappe-bench/assets` in `backend` and `frontend`. The **frontend has no app-source mount**; backend, configurator, queue-long, queue-short, scheduler and the one-off builder mount `NEXMATE_APP_DIR`.
-- Recreated `backend` and `frontend` with `NEXMATE_APP_DIR=/home/passenger/nexmate-frontend-vue/frappe_app` so the runtime uses the Phase 1 worktree.
+- `<compose-project>/pwd.yml`: added named volume `assets` and mounted it at `/home/frappe/frappe-bench/assets` in `backend` and `frontend`. The **frontend has no app-source mount**; backend, configurator, queue-long, queue-short, scheduler and the one-off builder mount `NEXMATE_APP_DIR`.
+- Recreated `backend` and `frontend` with `NEXMATE_APP_DIR=<frontend-worktree>/frappe_app` so the runtime uses the Phase 1 worktree.
 - After: both running containers resolve the same `assets.json` **runtime** inode `2096:1151936`, size `3854`, SHA-256 `a2eb1f8e727abef585d400d166bef8171ee55fddd146da68e1438104ca05832a`; an earlier builder/host-namespace observation reported `830`, which is not the backend/frontend inode. `assets.json` has 43 non-NexMate keys plus the two NexMate keys; `erpnext_ai_copilot/` is populated only by the build.
 
 **Repo changes**
@@ -202,7 +202,7 @@ Owner approved the shared-assets/`--hard-link` topology and Phase 1 after the Ph
 **HTTP**
 
 - Authenticated `POST /api/method/login` → 200; fresh final `GET /desk` → 200 saved at `/tmp/opencode/nexmate-phase1-desk-final.html` (SHA-256 `45c80c36e488e3dca70903ff28e93b05acb2d41ca96d6a9bb1c5b4b57023a953`), referencing `copilot.bundle.SJH7SAD2.js`, `copilot.bundle.2WAY3LEM.css` and RTL `copilot.bundle.HIV2AMGB.css`; both final asset URLs → HTTP 200 with correct MIME types. This supersedes the earlier authenticated artifact that still referenced `6DNZQMFI`.
-- `/ui/preview.html` was verified in a **temporary development-exempt** FastAPI from the frontend worktree on port 8010 (`NEXMATE_ENV=development`, `NEXMATE_DEV_UNAUTHENTICATED=1`, `PROJECT_ROOT=/home/passenger/ERPNext-AI`, read-only test symlink to the existing index): HTML 200, `css/copilot.bundle.css` 200 `text/css`, `js/copilot.bundle.js` 200 `text/javascript`. This is development-exempt localhost evidence, **not an authenticated preview run**; the normal service-auth `/ui` path remains protected. The test symlinks were removed afterwards; no runtime data was changed. A first attempt failed because the frontend worktree had no local Chroma collection; the retry used the existing index read-only. That was a test-environment setup issue, not a product defect.
+- `/ui/preview.html` was verified in a **temporary development-exempt** FastAPI from the frontend worktree on port 8010 (`NEXMATE_ENV=development`, `NEXMATE_DEV_UNAUTHENTICATED=1`, `PROJECT_ROOT=<main-worktree>`, read-only test symlink to the existing index): HTML 200, `css/copilot.bundle.css` 200 `text/css`, `js/copilot.bundle.js` 200 `text/javascript`. This is development-exempt localhost evidence, **not an authenticated preview run**; the normal service-auth `/ui` path remains protected. The test symlinks were removed afterwards; no runtime data was changed. A first attempt failed because the frontend worktree had no local Chroma collection; the retry used the existing index read-only. That was a test-environment setup issue, not a product defect.
 - Node harness from the new path: **138 PASS / 0 FAIL**, exit 0; `node --check` clean.
 - Focused Python packaging/gateway suites: **185 tests OK** with the project venv.
 - Full Python suite after Phase 1 code changes: **789 tests OK / 1 skipped**.
@@ -307,7 +307,7 @@ From the repository root:
 
 | Command | Result |
 |---|---|
-| `PYTHON_DOTENV_DISABLED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 /home/passenger/ERPNext-AI/.venv/bin/python -m unittest discover -s tests` | **789 tests OK (1 skipped)** in 5.687 s |
+| `PYTHON_DOTENV_DISABLED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m unittest discover -s tests` | **789 tests OK (1 skipped)** in 5.687 s |
 | `openspec validate migrate-desk-ui-to-vue --strict` | valid |
 | `openspec validate --changes --strict` | 2 passed, 0 failed |
 | `openspec validate --specs --strict` | 18 passed, 0 failed |
@@ -532,7 +532,7 @@ verification is still gated.
 
 ## Phase 5 — live verification (2026-11-29, EAT)
 
-Environment: test Bench `frappe_docker_copilot_test`, site `frontend`,
+Environment: test Bench `<compose-project>`, site `frontend`,
 Frappe 16.31.0 / ERPNext 16.33.0, real Chrome via the browse extension, Desk
 at `http://localhost:8081`. Shared assets volume mounted at
 `/home/frappe/frappe-bench/assets` in backend and frontend. No image,
@@ -562,7 +562,7 @@ the manifest through the build plugin, followed by `bench --site frontend
 clear-cache`.
 
 ```bash
-docker exec frappe_docker_copilot_test-backend-1 bash -lc '
+docker exec <compose-project>-backend-1 bash -lc '
   cd /home/frappe/frappe-bench
   install -o frappe -g frappe -m 644 \
     apps/erpnext_ai_copilot/erpnext_ai_copilot/public/dist/copilot.bundle.FCFE4q5r.js \
@@ -579,8 +579,8 @@ fd,tmp=tempfile.mkstemp(dir=os.path.dirname(p))
 with os.fdopen(fd,"w") as f: json.dump(d,f,indent=2); f.write("\n")
 os.chmod(tmp,0o644); os.chown(tmp,1000,1000); os.replace(tmp,p)
 PY'
-docker exec frappe_docker_copilot_test-redis-cache-1 redis-cli del assets_json
-docker restart frappe_docker_copilot_test-backend-1
+docker exec <compose-project>-redis-cache-1 redis-cli del assets_json
+docker restart <compose-project>-backend-1
 ```
 
 - **Manifest (final):** 45 keys; backend and frontend `assets.json` share
@@ -693,7 +693,7 @@ as the `FCFE4q5r`/`B4R8iR2W` artifact.
    `public/legacy/copilot.legacy.js`. The Browser state/history row was aligned
    with the ported restore/new-chat behavior rather than the deleted anchor.
 
-Commands and results in `/home/passenger/nexmate-frontend-vue/frappe_app`:
+Commands and results in `<frontend-worktree>/frappe_app`:
 
 ```text
 ./node_modules/.bin/vue-tsc --noEmit                    exit 0
@@ -761,7 +761,7 @@ now stale: it still serves `FCFE4q5r.js`, while this tree builds
 
 ## 5.7 / 5.8 live verification (2026-11-29, test Bench)
 
-Environment: `frappe_docker_copilot_test`, site `frontend`, Frappe 16.31.0 /
+Environment: `<compose-project>`, site `frontend`, Frappe 16.31.0 /
 ERPNext 16.33.0, desk at `http://localhost:8081`, deployed bundle
 `copilot.bundle.CIcfosO3.js`. Inference reachable on the host at `:8000`;
 LiteLLM provider answered RAG questions during the run.

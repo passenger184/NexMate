@@ -185,7 +185,7 @@ Bench, migration or execution.
 
 ## 8. Cross-cutting tests and validation
 
-- [x] 8.1 Offline suites via `/home/passenger/ERPNext-AI/.venv` with
+- [x] 8.1 Offline suites via the project `.venv` with
       `PYTHON_DOTENV_DISABLED=1`, mocked transports, no model calls.
 - [x] 8.2 Update `test_durable`, `test_hardening`, `test_contracts`,
       `test_frappe_gateway`, `test_chat_boundary`.

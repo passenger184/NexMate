@@ -1,5 +1,12 @@
 # SECURITY.md — Guardrails (always in effect)
 
+> **Reporting a vulnerability.** Do not open a public issue. Use this
+> repository's GitHub private security advisory
+> (`Security` → `Advisories` → `Report a vulnerability`). Include the affected
+> version/commit, reproduction, impact and any sanitized evidence. Never send
+> credentials, `.env` contents, private company data or production URLs.
+
+
 Standing policy for NexMate, regardless of phase; convenience does not
 supersede it. `ARCHITECTURE.md` is the canonical current/target HLD and
 `DECISIONS.md` is the sole approval/ADR ledger. Historical Phase 1–8
@@ -130,12 +137,13 @@ rows. Evidence remains bounded. **Still not obtained:** adapter-level
 field-level `permlevel` enforcement (L-7), and forged-`site` and
 oversized-list rejection, which are offline-verified only. Non-strict User
 Permission on the test site also means NexMate can narrow but does not always
-strictly narrow, so the guarantee is "cannot widen". It does not cover
-DocType schema/metadata reads (still on the retained legacy
-client), knowledge-corpus retrieval ACL, multi-site routing (U1), or the write
-path, and it does not reduce inference-side ERPNext risk to zero because the
-shared credential is retained for the version lookup, the schema read, the
-write path and the deprecated legacy `/tools/erpnext/*` routes. Mode is
+strictly narrow, so the guarantee is "cannot widen". It did not cover
+DocType metadata (later served in-process under capability and policy on
+2026-09-29), knowledge-corpus retrieval ACL, multi-site routing (U1) or the
+write path. At the time the shared credential was retained for the version
+lookup, the schema read, the write path and the deprecated legacy
+`/tools/erpnext/*` routes; the schema read and write path subsequently moved
+to Frappe, leaving the read-only version lookup. Mode is
 not ERPNext authorization. Nothing here grants production-write approval or
 cloud consent, and M7's release **NOT READY**, production-write
 **DENIED/PENDING** and cloud/private-data consent **NO GRANT** decisions are
@@ -158,8 +166,9 @@ that fails closed when the audit write is not confirmed durable.
 The three legacy `/tools/erpnext/*` routes are removed, and a request without a
 complete valid gateway envelope is refused if it carries an authorized-context
 field, an authorization scope, or a conversation block. The shared credential is
-now retained only for the write path and the version lookup; no shared ERPNext
-credential is used on the Frappe-attributed business-read or metadata path.
+now retained only for the read-only version lookup; no shared ERPNext
+credential is used on the Frappe-attributed business-read, metadata or write
+path (writes use the Frappe session and native ORM).
 
 **Limits stated plainly.** `all` policy mode exposes structural information from
 every eligible DocType, including custom applications installed on the site; it
@@ -227,6 +236,21 @@ of consent or enforcement.
 `EVALUATION.md` defines future negative and failure-path proof obligations.
 No target requirement here certifies current enforcement or authorizes a
 runtime/security migration in this documentation-only change.
+
+## Live write-lifecycle evidence (2026-11-29, disposable site)
+
+The durable proposal path was exercised on a dedicated disposable Frappe
+16.31.0 / ERPNext 16.33.0 site: 11/11 live lifecycle tests (owner/site and
+wrong-site binding, role and read-denied/write-allowed and permlevel denial,
+audit-failure rollback, post-write rollback, idempotent replay, two-thread
+one-winner, target-lock serialization, uncertain reconciliation, audit
+append-only) and 22/22 HTTP boundary checks (CSRF, GET refusal, cross-user
+denial, approve/replay/reject). The read-only proposal card rendered in real
+Desk. This is **disposable-site evidence**, not production approval: no
+production/staging site was migrated, production writes remain
+**DENIED/PENDING**, and realtime delivery, NLU quality and multi-process
+concurrency remain unverified. See the archived change's verification notes
+and `progress/CURRENT.md`.
 
 ## Dependency hygiene
 

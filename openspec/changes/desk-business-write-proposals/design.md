@@ -6,7 +6,7 @@ Baseline: `56566c4` on `feat/nexmate-write-capability`. The
 `drawer-ui-upgrade` and `retire-chat-only-developer-capability-model` changes
 are archived at this baseline; `fix-metadata-projection-null-contract` remains
 active and complete. The active parallel worktree is
-`/home/passenger/nexmate-frontend-vue` (Vue asset/frontend migration); this
+the Vue migration worktree (Vue asset/frontend migration); this
 change does not touch it, `nexmate-chat-ui`, `ERPNext-AI`, Docker, or any
 `frappe_app/public/**` / `hooks.py` path.
 
@@ -680,7 +680,7 @@ Legacy rows:
 
 ## 12. Test plan
 
-Offline (project `.venv` at `/home/passenger/ERPNext-AI/.venv`, dotenv disabled,
+Offline (project `.venv`, dotenv disabled,
 mocked transports; no model calls):
 
 - `tests/test_write_policy.py`: default deny, modes, empty DocType and field
@@ -736,8 +736,7 @@ Allowed:
 
 Forbidden:
 
-- `/home/passenger/nexmate-frontend-vue`, `/home/passenger/nexmate-chat-ui`,
-  `/home/passenger/ERPNext-AI`
+- the Vue migration, chat-ui and main worktrees
 - Docker, `NEXMATE_APP_DIR`, containers, live model calls, production data
 - `frappe_app/public/**`, `frappe_app/erpnext_ai_copilot/public/**`,
   `frappe_app/erpnext_ai_copilot/hooks.py` — except the single preview

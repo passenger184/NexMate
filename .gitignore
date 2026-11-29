@@ -1,5 +1,7 @@
 # Local config — never commit
 .env
+.env.*
+!.env.example
 
 # Data: crawled docs cache + vector store (rebuildable from ingestion/)
 data/
@@ -24,3 +26,9 @@ frappe_app/node_modules/
 frappe_app/erpnext_ai_copilot/public/dist/
 frappe_app/erpnext_ai_copilot/public/preview/copilot.js
 frappe_app/erpnext_ai_copilot/public/preview/copilot.css
+
+# Local tooling and transient artifacts
+.playwright-mcp/
+.commandcode/
+/*.png
+*.whl

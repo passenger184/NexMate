@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/passenger184/NexMate/security/advisories/new
+    about: Report security issues privately. Do not open a public issue.
+  - name: Architecture, security and development docs
+    url: https://github.com/passenger184/NexMate#documentation
+    about: Read the canonical design and boundary docs before filing.

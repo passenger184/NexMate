@@ -20,21 +20,6 @@
     {
       "action": "external_directory",
       "resource": "*",
-      "effect": "allow"
-    },
-    {
-      "action": "external_directory",
-      "resource": "/home/passenger/nexmate-chat-ui/*",
-      "effect": "deny"
-    },
-    {
-      "action": "external_directory",
-      "resource": "/home/passenger/nexmate-write-capability/*",
-      "effect": "deny"
-    },
-    {
-      "action": "external_directory",
-      "resource": "/home/passenger/ERPNext-AI/*",
       "effect": "deny"
     },
     {

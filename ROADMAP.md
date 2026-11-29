@@ -146,20 +146,40 @@ but does not always strictly narrow, so the guarantee is "cannot widen".
 **DENIED/PENDING** and private-data cloud/provider consent **NO GRANT** remain
 the authoritative M7 decisions, unchanged. No M8 was created.
 
-## Current position — 2026-09-27
+## Live write-lifecycle verification and open-source cleanup — 2026-11-29 (no milestone)
+
+On a dedicated disposable Frappe 16.31.0 / ERPNext 16.33.0 site, the durable
+proposal path passed 11/11 live lifecycle tests and 22/22 HTTP boundary
+checks; the read-only proposal card rendered in real Desk. Two real defects
+were found and fixed: the write field rules had been a child table inside a
+child table (unsupported by Frappe 16), and update paths relied on a read
+permission check that Frappe 16 does not perform by default. The 8081 Bench
+was not migrated. This is **evidence**, not a milestone: no M8 exists, M7 is
+unchanged (release NOT READY, production writes DENIED/PENDING, cloud consent
+NO GRANT), and realtime, NLU quality, multi-process concurrency,
+request-wrapper rollback and existing-site migration remain unverified.
+
+The same date added repository open-source readiness: CI (Python, frontend,
+legacy harness, OpenSpec), contribution/security/issue/PR templates, a
+readme rewrite, diagrams and live screenshots. CI has not yet run on GitHub
+until the cleanup is pushed.
+
+## Current position — 2026-11-29
 
 - **M2, M3, M4, M5, M6 and M7 are all CLOSED.** No milestone is active.
-- **No active OpenSpec change exists.** `openspec/changes/` contains only
-  `archive/`.
+- **Active OpenSpec changes:** `desk-business-write-proposals` (Phase 1B; not
+  archived) and `migrate-desk-ui-to-vue` (legacy-IIFE removal deliberately
+  deferred). `fix-metadata-projection-null-contract` is archived.
 - **No M8 exists and none is implied.** No new implementation milestone has been
   approved or authorized.
-- Work since M7 has been **evidence and documentation stabilization**, plus one
-  separately approved implementation change: U5 `frappe-native-authorized-erpnext-reads`,
-  implemented, live-verified, archived and committed. U5 is **not** a new
-  milestone and **does not reopen M7**; release **NOT READY**, production writes
+- Work since M7 has been **evidence and documentation stabilization**, the U5
+  read boundary, Phase 1B Gate A/B and the read-only proposal card, plus the
+  2026-11-29 live verification and open-source cleanup. None of these is a new
+  milestone or reopens M7; release **NOT READY**, production writes
   **DENIED/PENDING** and cloud/private-data consent **NO GRANT** are unchanged.
 - Any future implementation work requires a **separately approved OpenSpec
   change** with its own requirements, design, tasks and acceptance evidence.
+
 - Blocking the next gate are the unresolved register items **U1–U10** — with
   U5 advanced only for ERPNext business-record reads — and the unagreed
   thresholds **O2–O4**, all recorded in `ARCHITECTURE.md` and

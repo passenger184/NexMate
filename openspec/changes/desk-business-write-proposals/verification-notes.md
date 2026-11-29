@@ -1,7 +1,7 @@
 # Verification notes — desk-business-write-proposals (Phase 1A)
 
 Date: 2026-11-29
-Worktree: `/home/passenger/nexmate-write-capability`
+Worktree: the write-capability worktree (path omitted)
 Branch / HEAD: `feat/nexmate-write-capability` at `56566c4`
 Scope: tasks 1.1–5.6 only (Phase 1A backend). No commit, push, archive, PR,
 migration, live Bench run, model call or production write.
@@ -53,11 +53,12 @@ migration, live Bench run, model call or production write.
 
 ## Exact commands and results
 
-All commands run from `/home/passenger/nexmate-write-capability` with
+All commands run from the write-capability worktree using the main
+repository virtualenv (`<main-worktree>/.venv/bin/python`) with
 `PYTHON_DOTENV_DISABLED=1`, mocked transports, no model or network call.
 
 ```text
-PYTHON_DOTENV_DISABLED=1 /home/passenger/ERPNext-AI/.venv/bin/python \
+PYTHON_DOTENV_DISABLED=1 <main-worktree>/.venv/bin/python \
   -m unittest tests.test_write_policy tests.test_write_executor \
   tests.test_write_proposals tests.test_write_api tests.test_write_audit \
   tests.test_write_schema tests.test_durable tests.test_audit_ledger
@@ -66,7 +67,7 @@ OK
 ```
 
 ```text
-PYTHON_DOTENV_DISABLED=1 /home/passenger/ERPNext-AI/.venv/bin/python \
+PYTHON_DOTENV_DISABLED=1 <main-worktree>/.venv/bin/python \
   -m unittest discover -s tests
 Ran 955 tests in 6.572s (after the round-4 judge remediation)
 OK (skipped=1)
@@ -675,10 +676,10 @@ intent rejects and projects `rejected`.
   controls.
 - Hostile value `<img src=x onerror=window.pwned=1>` rendered escaped
   (`&lt;img`), no `img` element, `window.pwned` undefined.
-- Screenshots retained at
-  `/home/passenger/copilot/nexmate_live_verify/artifacts/` (`desk-proposal.png`,
-  `desk-approved.png`, `desk-replay-after-reject.png`; the latter shows the
-  stale pre-decision card plus the correctly card-less replay).
+- Screenshots retained in the disposable site's artifacts directory (outside
+  the repository): `desk-proposal.png`, `desk-approved.png` and
+  `desk-replay-after-reject.png`; the latter shows the stale pre-decision card
+  plus the correctly card-less replay.
 - Terminal states are **not replayable by design**: after rejecting
   `NMTP-16374`, the same intent returned `write_proposal: null` (the gateway
   refuses to resurrect a terminal decision), so the browser correctly showed a

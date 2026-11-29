@@ -360,7 +360,7 @@ made and why (per `AGENTS.md`'s guidance on low-stakes ambiguity).
 - Instance reality check: fresh dev instance — Customer/Item/Sales Order
   hold zero documents; User(1)/Role(3+)/Company(1) have data. Verified all
   three ops on what EXISTS: schema(Customer, 87 fields), list+filter
-  (Roles disabled=0 -> 10), document(User passengerlunar5@gmail.com, full
+  (Roles disabled=0 -> 10), document(the instance's one real user, address redacted, full
   roles table). Administrator doc -> clean 403 passthrough (Frappe-
   enforced), which doubles as the permission-behavior check.
 - 59/59 tests green. Endpoints: /tools/erpnext/schema|document|list.

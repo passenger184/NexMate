@@ -133,10 +133,14 @@ field, an authorization scope, or a conversation block. Incidental
 ERPNext version lookups are suppressed; versions report unavailable.
 Existing conversational/cited cached RAG continues, not live file tools.
 Retrieval is authorization-scoped (site/visibility/roles pre-filtered
-before fusion), not full ERPNext permission parity. There are no gateway
-tool/proposal/approval/reset operations. The Desk capability pill shows the
-server-derived persona (developer/employee) and is not a selectable control;
-a browser-supplied mode is refused as an unsupported field.
+before fusion), not full ERPNext permission parity. The gateway exposes the
+`ask` proposal projection plus the session-authenticated
+`get_write_proposal` / `decide_write_proposal` / `execute_write_proposal`
+methods; the Desk UI does not yet render decision/execution controls, a
+proposal list or `cur_frm` proposals, and there are no gateway tool/reset
+operations. The Desk capability pill shows the server-derived persona
+(developer/employee) and is not a selectable control; a browser-supplied mode
+is refused as an unsupported field.
 
 Desk slash commands and stale approval/rejection cards are unavailable.
 New chat starts a new owned conversation and never deletes or modifies the
@@ -252,7 +256,7 @@ backup/restore and rollback verification -> explicitly approved release.
 These are future checks, not commands run or gates passed by this document.
 `frappe_app/pyproject.toml` currently uses dynamic versioning from
 `frappe_app/erpnext_ai_copilot/__init__.py` (`0.1.0`) and declares Frappe
-`>=15`, while the product targets v16. The supported version matrix,
+`>=16`, matching the v16 product target. The supported version matrix,
 versioning policy and monorepo-to-Bench packaging path remain unresolved;
 normal Frappe patches/migrate are the target migration mechanism.
 See `EVALUATION.md` for acceptance and `docs/OPEN_SOURCE_LAUNCH_SPEC.md`
@@ -294,14 +298,14 @@ the trigger is the server-constructed `Accept: application/x-ndjson`
 header on `/orchestrate` (never browser input), and without realtime the
 complete buffered answer still arrives through the normal response.
 
-## Running the UI against the test Bench (operator runbook)
+## Running the UI against a disposable Bench (operator runbook)
 
-The owner-verified way to run the UI live (dated evidence per change lives
-in its verification notes):
+A verified way to run the UI live. Use only a dedicated, disposable site;
+never migrate or activate writes on a shared or production site.
 
-- Start the stack with the host app directory mounted:
-  `NEXMATE_APP_DIR=~/nexmate-chat-ui/frappe_app docker compose -f pwd.yml up -d`
-  (site `frontend` at `http://localhost:8081`).
+- Start the stack with the app directory mounted:
+  `NEXMATE_APP_DIR=/path/to/NexMate/frappe_app docker compose -f pwd.yml up -d`
+  (example site `<site>` at `http://localhost:<port>`).
 - `bench build` needs node/yarn, which the frappe/erpnext image does not
   ship: use a Node-enabled build image or install them in the container.
   Serving the raw assets from the mounted app directory is a **test
@@ -310,7 +314,9 @@ in its verification notes):
 - Desk includes the bundle through bare `app_include_js` / `app_include_css`
   names resolved by `assets.json` to the hashed build output. With the approved
   shared assets volume, `bench build --app erpnext_ai_copilot --hard-link`
-  writes those files; do not copy them manually or edit `assets.json` by hand.
+  writes those files; that is the product path. A remote Bench without
+  Node/Yarn required a manual copy of `public/dist` and `public/preview` in the
+  2026-11-29 disposable run; that is a test workaround, not the install path.
 - Before Phase 1 packaging verification, back up the backend and frontend
   `/home/frappe/frappe-bench/assets` trees. Initialize the shared assets
   volume only from the running ERPNext 16.33.0 backend tree or an
@@ -320,25 +326,45 @@ in its verification notes):
   that the Frappe/ERPNext keys are still present. To roll back, detach the
   shared volume, restore each backed-up assets tree, and restart only the
   affected services during the approved maintenance window.
-- The FastAPI inference service (WSL side) needs `PROJECT_ROOT` pointing at
+- The FastAPI inference service needs `PROJECT_ROOT` pointing at
   the index, `NEXMATE_FRAPPE_SITE` set to the site, the site_config
   `nexmate_service_key`, and the site configured with
-  `copilot_api_base=http://host.docker.internal:8000` (the Bench container
-  reaches the WSL service via `host.docker.internal`; verified 200 on
-  `/health` from inside the `frontend` container).
-- On `http://localhost:8081` the frontend `/socket.io` needs Host/Origin
-  aligned (or use the frontend hostname), otherwise realtime falls back to
-  the buffered delivery path.
+  `copilot_api_base=http://host.docker.internal:8000` (a Docker Desktop host
+  can reach the host service via `host.docker.internal`; verify `/health`
+  from inside the backend container).
+- The frontend `/socket.io` needs Host/Origin aligned (or the frontend
+  hostname), otherwise realtime falls back to the buffered delivery path.
 - The test site needs a `NexMate Developer Role Rule`
   (target_role = System Manager): `NexMate Settings` saves with
   `metadata_access_mode=all` and **no role rows**, and the default derives
   `employee` for everyone — including Administrator (no implicit
   elevation).
-- Generation reachability: Ollama must be reachable from the WSL-side
-  inference process at its configured `OLLAMA_BASE_URL` (currently
-  `http://172.30.224.1:11434`). When it is unreachable, streaming answers
-  are blocked (recorded per change, never claimed) while the drawer,
-  history and theme surface remain verifiable.
+- Generation reachability: Ollama must be reachable from the inference
+  process at its configured `OLLAMA_BASE_URL` (for example
+  `http://<host>:11434`). When it is unreachable, streaming answers are
+  blocked (recorded per change, never claimed) while the drawer, history and
+  theme surface remain verifiable.
+
+### Live write-lifecycle verification
+
+Use a dedicated disposable site with the app installed and migrated. On the
+2026-11-29 run this was Frappe 16.31.0 / ERPNext 16.33.0 with MariaDB 11.8;
+the suite is version-agnostic within the v16 target.
+
+```bash
+# In the Bench environment (from the sites directory so Frappe log paths
+# resolve, using the Bench virtualenv):
+NEXMATE_LIVE_FRAPPE=1 NEXMATE_LIVE_SITE=<disposable-site> NEXMATE_LIVE_SITES_PATH=/path/to/frappe-bench/sites ./env/bin/python -m unittest erpnext_ai_copilot.tests.test_live_write_lifecycle -v
+```
+
+Prerequisites: the site is configured for the **staging** write gate, with a
+`NexMate Settings` Customer rule and writable fields; the suite creates and
+removes its own users, custom permlevel probe and business records. It is
+skipped without the environment flag. Do not run it against a site you do not
+own or against production. The suite does not test multi-process workers,
+Frappe request-wrapper rollback, process-restart retrieval or a second real
+site. For the read-only card, build the frontend and open Desk as described
+above; approval and execution controls are intentionally absent.
 
 ### Provider settings (BYOK) on the test Bench
 
@@ -445,7 +471,7 @@ dependencies are agent tooling, not application lint/typecheck tooling.
 | Python lint | Not configured |
 | Python typecheck | Not configured |
 | JavaScript lint | Not configured |
-| JavaScript typecheck | Not configured |
+| JavaScript typecheck | Configured: `cd frappe_app && corepack yarn typecheck` (`vue-tsc`) |
 
 ## Durable tool execution and audit ledger — M5 cutover (operator runbook)
 
@@ -531,7 +557,7 @@ are recorded in `progress/CURRENT.md`; no tests were rerun by this docs pass.
 ### Bench verification limitation — 2026-09-17
 
 User-supplied inspection found a Bench at
-`/home/passenger/projects/frappe_docker/development/frappe-bench`, with apps
+a developer Bench (for example `/path/to/frappe-bench`), with apps
 `crm`, `erpnext`, `frappe`, `hrms` and `sites/development.localhost`, but no
 `erpnext_ai_copilot` app directory. `bench`, `chromium` and `google-chrome`
 were absent from PATH. The observed `ss` output showed only DNS listeners,
