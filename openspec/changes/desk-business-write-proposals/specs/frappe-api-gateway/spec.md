@@ -69,7 +69,7 @@ Business writes SHALL use dedicated session-authenticated methods: `get_write_pr
 The legacy M5 methods SHALL be absent (retired 2026-12-04 by `retire-desk-code-edit-api`): `create_tool_proposal`, `approve_tool_proposal`, `reject_tool_proposal`, `get_tool_proposal` and `execute_tool_proposal` SHALL NOT be exposed, and no business-write or code-edit path may use them.
 
 #### Scenario: Durable proposal created via Frappe
-- **WHEN** an authenticated Frappe user's turn yields a valid bounded write intent, 
+- **WHEN** an authenticated Frappe user's turn yields a valid bounded write intent
 - **THEN** Frappe persists the immutable proposal with actor/site/expiry/correlation and returns the proposal identifier without executing it
 
 #### Scenario: Approval required before execution
