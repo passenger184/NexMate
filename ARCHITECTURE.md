@@ -165,7 +165,7 @@ A. SUPPORTED DESK PATH (M2/M3/M5)
                     +-- orchestrator (code denied pre-entry; erpnext routed to
                     |                the Frappe control plane for authorized reads)
                     |                -> hybrid RAG -> local Chroma + BM25
-                    |                (version lookup suppressed on Desk)
+                    |                (installed versions supplied by Frappe for Desk; no shared-credential lookup)
                     +-- conversational / capability / clarify / out_of_scope
                     |
                     +-- generation/condensation/NLU -> LiteLLM -> configured LLM
@@ -179,7 +179,7 @@ B. STANDALONE /ui PREVIEW (preview/legacy — NOT the production architecture)
     the legacy RAM proposal path and its inference-side HTTP writer were
     DELETED by Gate B; business writes exist only through the durable
     Frappe-owned proposal path in A
-    version lookup -> read-only shared-credential GET client (preview only)
+    version lookup -> read-only shared-credential GET client (preview/direct only)
     Git commits are write-path artifacts, not Desk-path outputs
 ```
 
@@ -442,8 +442,8 @@ as a side effect of documentation edits.
 | ERPNext reads | **Frappe-native authorized reads** in the request process as `frappe.session.user` (`frappe_app/erpnext_ai_copilot/erpnext_read.py`), with field-level checks and audit. The shared-credential GET client is retained only for the read-only version lookup (`tools/erpnext.py:44`). | The shared account does not authorize a browser user and is not used for business reads; the metadata path has its own capability/policy gate. Returned list `count` is the fetched page length, not necessarily a total. |
 | ERPNext writes | **Draft-only and Frappe-side** (`frappe_app/erpnext_ai_copilot/erpnext_write.py`, `proposals.py`, `write_policy.py`): site policy plus staging gate, allowlisted DocTypes/fields, normalized immutable proposal, three-way decision, idempotency, target lock, draft create/update under native permissions. The inference-side `/tools/erpnext_write/*` routes and the RAM executor were **deleted** by Gate B. | **Live-verified on a disposable 16.31.0/16.33.0 site (2026-11-29):** owner/site, role, read-denied/write-allowed and permlevel denial, rollback, idempotent replay, one-winner concurrency, target lock, uncertain reconciliation and append-only audit. Not a production approval; multi-process concurrency, request-wrapper rollback, restart retrieval and pre-existing-site migration remain unverified. Delete is absent; production writes remain DENIED/PENDING. |
 | Write audit | Frappe-owned correlated ledger (`audit.py`, `NexMate Audit Entry`) with fail-closed writes on the normalized path; the legacy post-write JSONL log was deleted with its module. | Live audit durability under Frappe request rollback, retention and redaction guarantees remain unverified. |
-| Versions | Read-only version lookup cached for 600 seconds, including unavailable result; preamble on orchestrated RAG/live-data generation; response version metadata (`orchestrator.py:391`, `orchestrator.py:419`, `orchestrator.py:674`, `orchestrator.py:913`, `service/main.py:637`, `config.py:67`). | Desk-attributed requests suppress the lookup and report unavailable versions; not injected into every model call or legacy/direct path; not version-pinned retrieval. Versioned doc-subtree exclusion (`config.py:113`) does not certify current cached pages as exact v16 documentation. |
-| Telemetry | Request ID, conversation, route, intent, mode, tools and latency on successful orchestrated return (`service/main.py:601`). | HTTP-error paths may lack this event; no complete audit. `intent_topic` and `refined_question` can contain content despite the “decision metadata only” comment. |
+| Versions | Desk-attributed requests receive installed Frappe/ERPNext versions from the Frappe control plane in the bounded envelope; inference validates the block and injects a version preamble; response version metadata carries the same block (`frappe_app/erpnext_ai_copilot/api.py:_site_versions`, `service/auth.py:validate_version_info`, `orchestrator.py:version_preamble_from`). Legacy/direct calls retain the read-only shared-credential lookup cached for 600 seconds (`orchestrator.py:get_instance_versions`, `config.py:67`). | The Desk block is `unavailable` when the site cannot report both versions; no silent shared lookup on Desk. Not injected into every model call; not version-pinned retrieval. Versioned doc-subtree exclusion (`config.py:113`) does not certify current cached pages as exact v16 documentation. |
+| Telemetry | Request ID, conversation, route, intent, mode, tools and latency on successful orchestrated return (`service/main.py:601`). | HTTP-error paths may lack this event; no complete audit. `intent_topic` and `refined_question` were removed on 2026-12-04; the default line is decision metadata only. |
 
 The Desk surface is the Vue drawer (`frappe_app/frontend/src/`): navbar/chrome
 launcher, owner-bounded history list and transcript restore, scoped

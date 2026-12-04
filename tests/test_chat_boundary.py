@@ -1,4 +1,5 @@
 import itertools
+import json
 import unittest
 from contextlib import ExitStack
 from unittest import mock
@@ -105,6 +106,53 @@ class ChatBoundaryTest(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(), {"detail": "cloud_consent_required"})
         self.assertNotIn(KEY, response.text)
+
+    def test_version_info_live_block_is_used_and_returned(self) -> None:
+        versions = {"frappe": "16.31.0", "erpnext": "16.33.0",
+                    "status": "live"}
+        payload = dict(ENVELOPE, question="Explain this project",
+                       version_info=versions)
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["version_info"], versions)
+        self.generate.assert_called_once()
+        self.assertIn("16.31.0", self.generate.call_args.kwargs["extra_system"])
+        self.assertIn("16.33.0", self.generate.call_args.kwargs["extra_system"])
+
+    def test_unavailable_version_info_has_no_preamble(self) -> None:
+        versions = {"frappe": "unknown", "erpnext": "unknown",
+                    "status": "unavailable"}
+        payload = dict(ENVELOPE, question="Explain this project",
+                       version_info=versions)
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["version_info"], versions)
+        self.assertEqual(self.generate.call_args.kwargs["extra_system"], "")
+
+    def test_telemetry_omits_question_and_refined_content(self) -> None:
+        payload = dict(ENVELOPE, question="Explain this project")
+        self.logs.reset_mock()
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 200)
+        lines = [json.loads(call.args[0]) for call in self.logs.call_args_list
+                 if call.args and isinstance(call.args[0], str)]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertNotIn("refined_question", line)
+            self.assertNotIn("intent_topic", line)
+            self.assertNotIn("Explain this project", json.dumps(line))
 
     def test_owned_turns_flow_into_history(self) -> None:
         payload = dict(ENVELOPE, question="Explain this project",
@@ -368,7 +416,7 @@ class ChatBoundaryTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             handle.assert_called_once_with(
                 "help", None, [], mode="employee", gateway_attributed=True, scope=scope,
-                authorized_context=None, write_scope=None)
+                authorized_context=None, write_scope=None, version_info=None)
             self.assertEqual(response.json()["route"], "capability")
 
     def test_authz_scope_none_is_stateless(self) -> None:
@@ -414,7 +462,8 @@ class ChatBoundaryTest(unittest.TestCase):
             response = self.post({"question": "help", "mode": "developer"})
             self.assertEqual(response.status_code, 200)
             handle.assert_called_once_with("help", None, [], mode="developer", gateway_attributed=False,
-                                               scope=None, authorized_context=None, write_scope=None)
+                                               scope=None, authorized_context=None, write_scope=None,
+                                               version_info=None)
             versions.assert_called_once_with()
         self.assertIn("Authorized ERPNext records", response.json()["answer"])
 

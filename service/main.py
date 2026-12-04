@@ -50,6 +50,7 @@ from service.auth import (
     validate_gateway_envelope,
     validate_model_config_payload,
     validate_provider_payload,
+    validate_version_info,
 )
 from service.provider_sync import check_provider
 from tools import edit as edit_tool
@@ -222,6 +223,9 @@ class OrchestrateRequest(BaseModel):
     # schema_version/policy_version; its presence means writes are enabled
     # on the site and grants nothing (validated in service.auth).
     write_scope: dict[str, Any] | None = None
+    # Server-derived installed Frappe/ERPNext versions for Desk attribution.
+    # Structure-validated here; never browser supplied.
+    version_info: dict[str, Any] | None = None
 
     @field_validator("question")
     @classmethod
@@ -591,7 +595,8 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
                     search_question, conversation_id, history, mode=req.mode,
                     gateway_attributed=is_attributed, scope=req.scope,
                     authorized_context=req.authorized_context,
-                    write_scope=req.write_scope)
+                    write_scope=req.write_scope,
+                    version_info=(req.version_info if is_attributed else None))
             finally:
                 generator._STREAM_SINK.reset(token)
                 generator._MODEL_CONFIG.reset(model_token)
@@ -687,7 +692,8 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             route=result["route"],
             route_how=result["route_how"],
             mode=req.mode,
-            version_info=(orchestrator.unavailable_versions() if is_attributed
+            version_info=((req.version_info or orchestrator.unavailable_versions())
+                          if is_attributed
                           else orchestrator.get_instance_versions()),
             conversation_id=conversation_id,
             turn_count=turn_count,
@@ -784,7 +790,8 @@ def orchestrate(req: OrchestrateRequest, request: Request):
             search_question, conversation_id, history, mode=req.mode,
             gateway_attributed=is_attributed, scope=req.scope,
             authorized_context=req.authorized_context,
-            write_scope=req.write_scope))
+            write_scope=req.write_scope,
+            version_info=(req.version_info if is_attributed else None)))
 
     # Exchanges so far (prior pairs) plus this one; None when stateless.
     turn_count: int | None = None
@@ -860,7 +867,8 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         route=result["route"],
         route_how=result["route_how"],
         mode=req.mode,
-        version_info=(orchestrator.unavailable_versions() if is_attributed
+        version_info=((req.version_info or orchestrator.unavailable_versions())
+                      if is_attributed
                       else orchestrator.get_instance_versions()),
         conversation_id=conversation_id,
         turn_count=turn_count,

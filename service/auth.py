@@ -344,6 +344,27 @@ def validate_authorized_context(context: object) -> dict:
     return context
 
 
+VERSION_INFO_KEYS = frozenset({"frappe", "erpnext", "status"})
+VERSION_INFO_STATUSES = ("live", "unavailable")
+
+
+def validate_version_info(value: object) -> dict:
+    """Validate the gateway's installed-version block (structure only)."""
+    if not isinstance(value, dict) or set(value) != VERSION_INFO_KEYS:
+        raise HTTPException(status_code=422, detail="invalid_version_info")
+    if value.get("status") not in VERSION_INFO_STATUSES:
+        raise HTTPException(status_code=422, detail="invalid_version_info")
+    for key in ("frappe", "erpnext"):
+        item = value.get(key)
+        if (not isinstance(item, str) or not item or len(item) > 40
+                or item != item.strip()
+                or any(unicodedata.category(ch).startswith("C")
+                       for ch in item)):
+            raise HTTPException(status_code=422, detail="invalid_version_info")
+    return {"frappe": value["frappe"], "erpnext": value["erpnext"],
+            "status": value["status"]}
+
+
 def validate_authz_scope(scope: object, user: str, site: str) -> dict:
     """Consistency validation for a Frappe-derived authorization scope.
 
@@ -450,6 +471,8 @@ def validate_gateway_envelope(payload: dict, supplied: set[str],
         validate_authorized_context(payload["authorized_context"])
     if "model_config" in supplied and payload.get("model_config") is not None:
         validate_model_config_payload(payload["model_config"])
+    if "version_info" in supplied and payload.get("version_info") is not None:
+        validate_version_info(payload["version_info"])
     if "write_scope" in supplied and payload.get("write_scope") is not None:
         validate_write_scope(payload["write_scope"])
     return True
