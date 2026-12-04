@@ -162,6 +162,8 @@ class ChatBoundaryTest(unittest.TestCase):
         }
         payload = dict(ENVELOPE, question="List customers",
                        authorized_context=context)
+        recorder = mock.Mock(return_value={
+            "frappe": "99.0", "erpnext": "99.0", "status": "live"})
         with mock.patch.object(orchestrator, "_understand_with_llm",
                                return_value=NLU_TASK), \
                 mock.patch.object(orchestrator, "decide_route",
@@ -169,9 +171,12 @@ class ChatBoundaryTest(unittest.TestCase):
                 mock.patch.object(orchestrator, "_extract_erpnext_request",
                                   return_value={"op": "list",
                                                 "doctype": "Customer"}), \
+                mock.patch.object(orchestrator, "get_instance_versions",
+                                  recorder), \
                 mock.patch.object(main.generator, "_complete",
                                   return_value="Synthetic [1]"):
             response = self.post(payload)
+        recorder.assert_not_called()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["route"], "erpnext")
         self.assertEqual(response.json()["version_info"],
