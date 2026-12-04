@@ -145,6 +145,57 @@ class MarkerTest(unittest.TestCase):
                 egress.check(*triple, MARK)
 
 
+class CloudConsentGrantTest(unittest.TestCase):
+    def test_cloud_provider_has_no_implicit_default_grant(self) -> None:
+        with mock.patch.dict(os.environ, {"GENERATION_PROVIDER": "openai"}):
+            grants = egress.default_generation_grants()
+        self.assertFalse(any(provider == "openai" for _cls, provider, _p
+                             in grants))
+        with mock.patch.object(egress, "_grants", grants):
+            with self.assertRaises(egress.EgressDenied):
+                egress.check("prompt", "openai", "answer", "synthetic")
+
+    def test_local_provider_keeps_default_grant(self) -> None:
+        with mock.patch.dict(os.environ, {"GENERATION_PROVIDER": "ollama"}):
+            grants = egress.default_generation_grants()
+        with mock.patch.object(egress, "_grants", grants):
+            for data_class in ("prompt", "history", "company_content",
+                               "live_result"):
+                egress.check(data_class, "ollama", "answer", "synthetic")
+
+    def test_connection_grant_is_per_class_and_per_provider(self) -> None:
+        grant = {"provider": "openai", "local": False,
+                 "cloud_consent": True, "data_classes": ["prompt"]}
+        egress.check("prompt", "openai", "answer", "synthetic", grant=grant)
+        for data_class in ("history", "company_content", "live_result"):
+            with self.assertRaises(egress.EgressDenied):
+                egress.check(data_class, "openai", "answer", "synthetic",
+                             grant=grant)
+        with self.assertRaises(egress.EgressDenied):
+            egress.check("prompt", "anthropic", "answer", "synthetic",
+                         grant=grant)
+
+    def test_master_off_denies_every_class(self) -> None:
+        grant = {"provider": "openai", "local": False,
+                 "cloud_consent": False, "data_classes": ["prompt"]}
+        with self.assertRaises(egress.EgressDenied):
+            egress.check("prompt", "openai", "answer", "synthetic",
+                         grant=grant)
+
+    def test_local_grant_for_non_local_provider_denied(self) -> None:
+        grant = {"provider": "openai", "local": True}
+        with self.assertRaises(egress.EgressDenied):
+            egress.check("prompt", "openai", "answer", "synthetic",
+                         grant=grant)
+
+    def test_active_byok_key_is_a_secret(self) -> None:
+        with self.assertRaises(egress.EgressDenied):
+            egress.assert_no_secrets(
+                "provider key sk-live-123", extra_secrets=("sk-live-123",))
+        egress.assert_no_secrets("clean payload",
+                                 extra_secrets=("sk-live-123",))
+
+
 class GuardedCompleteTest(unittest.TestCase):
     """Every generation call passes the boundary (task 4.1/6.5 unit part)."""
 
@@ -193,6 +244,97 @@ class GuardedCompleteTest(unittest.TestCase):
             self.generator._complete([{"role": "user", "content": "hi"}],
                                      purpose="nlu")
         self.providers.completion.assert_not_called()
+
+
+class ModelConfigGrantTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from rag import generator, providers
+        from rag.model_config import ModelConfig
+
+        self.generator = generator
+        self.providers = providers
+        self.ModelConfig = ModelConfig
+        self._completion = mock.patch.object(
+            providers, "completion", return_value=mock.Mock(
+                choices=[mock.Mock(message=mock.Mock(content="ok"))]))
+        self._completion.start()
+        self.addCleanup(self._completion.stop)
+
+    def run_with_config(self, config):
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            return self.generator._complete(
+                [{"role": "user", "content": "hi"}])
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+
+    def test_cloud_config_without_selected_class_is_refused(self) -> None:
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=())
+        with self.assertRaises(egress.EgressDenied):
+            self.run_with_config(config)
+        self.providers.completion.assert_not_called()
+
+    def test_selected_class_allows_the_call(self) -> None:
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=("prompt",))
+        self.assertEqual(self.run_with_config(config), "ok")
+        self.providers.completion.assert_called_once()
+
+    def test_active_key_in_prompt_is_refused(self) -> None:
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=("prompt",))
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            with self.assertRaises(egress.EgressDenied):
+                self.generator._complete([
+                    {"role": "user", "content": "key sk-live-123"}])
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+        self.providers.completion.assert_not_called()
+
+    def test_nlu_with_history_requires_history_class(self) -> None:
+        import orchestrator
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=("prompt",))
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            result = orchestrator._understand_with_llm(
+                "what about that?", [{"role": "user", "content": "prior"}])
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+        self.assertIsNone(result)
+        self.providers.completion.assert_not_called()
+
+    def test_generation_requires_company_class_only_for_company_chunks(self) -> None:
+        chunk = {"title": "Manual", "section": "Intro", "text": "Synthetic.",
+                 "source_type": "public_doc"}
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=("prompt",))
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            self.generator.generate_answer("How?", [chunk], None)
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+        self.providers.completion.assert_called()
+        self.providers.completion.reset_mock()
+        company = dict(chunk, source_type="company_doc")
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            with self.assertRaises(egress.EgressDenied):
+                self.generator.generate_answer("How?", [company], None)
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+        self.providers.completion.assert_not_called()
+
+    def test_local_config_needs_no_consent(self) -> None:
+        config = self.ModelConfig(provider="ollama", model="qwen")
+        self.assertEqual(self.run_with_config(config), "ok")
 
 
 if __name__ == "__main__":

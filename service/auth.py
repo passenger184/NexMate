@@ -53,10 +53,11 @@ def _valid_turn(turn: object) -> bool:
 
 
 # --- BYOK model configuration -------------------------------------------------
-from rag.providers import PROVIDER_PRESETS
+from rag.providers import CONSENT_DATA_CLASSES, LOCAL_PROVIDERS, PROVIDER_PRESETS
 
 MODEL_CONFIG_KEYS = frozenset({
     "provider", "model", "base_url", "api_key", "cloud_consent",
+    "data_classes",
 })
 PROVIDER_CHECK_KEYS = frozenset({
     "provider", "base_url", "api_key", "cloud_consent",
@@ -120,15 +121,19 @@ def _validate_provider_connection(payload: dict) -> tuple:
         raise HTTPException(status_code=422, detail="invalid_model_config")
     if not preset.key_required and api_key is not None:
         raise HTTPException(status_code=422, detail="invalid_model_config")
-    if preset.consent_required and not consent:
-        raise HTTPException(status_code=422, detail="invalid_model_config")
     if not preset.consent_required and consent:
         raise HTTPException(status_code=422, detail="invalid_model_config")
     return provider, base_url, api_key, consent
 
 
 def validate_model_config_payload(payload: object) -> dict:
-    """Validate the server-derived provider/model configuration for one turn."""
+    """Validate the server-derived provider/model configuration for one turn.
+
+    ``data_classes`` is the connection's explicit consent selection. It must
+    be empty for a local provider and a subset of the four private classes for
+    a cloud provider. A cloud connection with the master switch off is valid
+    and carries an empty selection; egress then refuses the call.
+    """
     if not isinstance(payload, dict) or set(payload) != MODEL_CONFIG_KEYS:
         raise HTTPException(status_code=422, detail="invalid_model_config")
     provider, base_url, api_key, consent = _validate_provider_connection(payload)
@@ -137,12 +142,23 @@ def validate_model_config_payload(payload: object) -> dict:
             or model != model.strip()
             or any(unicodedata.category(ch).startswith("C") for ch in model)):
         raise HTTPException(status_code=422, detail="invalid_model_config")
+    classes = payload.get("data_classes")
+    if (not isinstance(classes, (list, tuple))
+            or not all(isinstance(item, str) for item in classes)
+            or len(set(classes)) != len(classes)
+            or any(item not in CONSENT_DATA_CLASSES for item in classes)):
+        raise HTTPException(status_code=422, detail="invalid_model_config")
+    if provider in LOCAL_PROVIDERS:
+        if classes:
+            raise HTTPException(status_code=422, detail="invalid_model_config")
+        consent = False
     return {
         "provider": provider,
         "model": model,
         "base_url": base_url,
         "api_key": api_key,
         "cloud_consent": consent,
+        "data_classes": list(classes),
     }
 
 

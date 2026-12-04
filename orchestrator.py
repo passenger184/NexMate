@@ -285,10 +285,11 @@ def _understand_with_llm(
             "confidence": min(1.0, max(0.0, confidence)),
         }
 
+    nlu_classes = ("prompt", "history") if history else ("prompt",)
     try:
         return _parse(generator._complete(
             messages, timeout=config.NLU_TIMEOUT_SECONDS, num_retries=0,
-            purpose="nlu", data_classes=("prompt",)))
+            purpose="nlu", data_classes=nlu_classes))
     except Exception:
         pass
     try:
@@ -301,7 +302,7 @@ def _understand_with_llm(
         ]
         return _parse(generator._complete(
             corrective, timeout=config.NLU_TIMEOUT_SECONDS, num_retries=0,
-            purpose="nlu", data_classes=("prompt",)))
+            purpose="nlu", data_classes=nlu_classes))
     except Exception:
         return None
 

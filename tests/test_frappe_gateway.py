@@ -187,6 +187,34 @@ class FrappeGatewayTest(unittest.TestCase):
         apply.assert_called_once()
         self.assertNotIn("sk-synthetic", json.dumps(result))
 
+    def test_ask_refuses_cloud_connection_with_master_off(self) -> None:
+        with mock.patch.object(self.provider_config, "allow_user_configs",
+                               return_value=True), \
+                mock.patch.object(
+                    self.provider_config, "active_payload", return_value={
+                        "provider": "openai", "model": "gpt-4o-mini",
+                        "cloud_consent": False, "data_classes": [],
+                    }):
+            self.assert_safe_failure(
+                "Cloud data consent is off for this connection. "
+                "Enable it in Model settings.")
+        self.client.post.assert_not_called()
+
+    def test_provider_connection_saves_per_class_consent(self) -> None:
+        result = self.api.save_provider_connection(
+            "OpenAI", "openai", "sk-synthetic", 1, None, 0,
+            consent_prompt=1, consent_history=0,
+            consent_company_content=1, consent_live_result=0)
+        connection = result["connection"]
+        self.assertEqual(connection["provider"], "openai")
+        self.assertTrue(connection["consent"]["master"])
+        self.assertTrue(connection["consent"]["prompt"])
+        self.assertFalse(connection["consent"]["history"])
+        self.assertTrue(connection["consent"]["company_content"])
+        self.assertFalse(connection["consent"]["live_result"])
+        self.assertEqual(connection["data_classes"], ["prompt", "company_content"])
+        self.assertNotIn("sk-synthetic", json.dumps(result))
+
     def test_whitelist_is_non_guest_and_guest_refused(self) -> None:
         # 20 pre-existing methods plus the four session write-proposal methods
         # (get, decide, execute, repair). State-changing methods declare POST
@@ -402,10 +430,23 @@ class FrappeGatewayTest(unittest.TestCase):
         for status in (301, 302, 307, 308, 401, 403, 422, 500, 503):
             self.response.status_code = status
             self.response.headers = {"Location": "http://untrusted.invalid/" + KEY}
-            self.assert_safe_failure("gateway_upstream_http_error")
-            self.warnings.assert_called_with("gateway_upstream_http_error")
-        self.response.iter_content.assert_not_called()
+            if status == 403:
+                self.response.iter_content.side_effect = lambda **kwargs: iter([
+                    b'{"detail":"cloud_consent_required"}'])
+                self.assert_safe_failure(
+                    "Cloud data consent is off for this connection. "
+                    "Enable it in Model settings.")
+                self.warnings.assert_called_with("cloud_consent_required")
+            else:
+                self.assert_safe_failure("gateway_upstream_http_error")
+                self.warnings.assert_called_with("gateway_upstream_http_error")
         self.assertEqual(self.client.post.call_count, 9)
+
+    def test_unknown_403_body_is_still_generic(self) -> None:
+        self.response.status_code = 403
+        self.response.iter_content.side_effect = lambda **kwargs: iter([
+            b'{"detail":"secret-provider-error"}'])
+        self.assert_safe_failure("gateway_upstream_http_error")
 
     def test_transport_errors_do_not_leak_exception_context(self) -> None:
         cases = (

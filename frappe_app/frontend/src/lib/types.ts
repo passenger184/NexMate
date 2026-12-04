@@ -138,12 +138,22 @@ export interface ProviderModel {
   source?: string;
 }
 
+export interface ProviderConsent {
+  master?: boolean;
+  prompt?: boolean;
+  history?: boolean;
+  company_content?: boolean;
+  live_result?: boolean;
+}
+
 export interface ProviderConnection {
   id: string;
   label?: string;
   provider?: string;
   has_key?: boolean;
   cloud_consent?: boolean;
+  consent?: ProviderConsent;
+  data_classes?: string[];
   active_model?: string;
   last_test_status?: string;
   models?: ProviderModel[];

@@ -216,8 +216,12 @@ The full configuration and staging procedure is in
 | inference `.env` | `PROJECT_ROOT` | root for code read/search/edit tools |
 
 Switching providers is an `.env` edit and a service restart, never a code
-change. Cloud providers require an explicit per-connection consent for
-prompt/history/company content and live results.
+change. A cloud provider connection has a master consent switch and four
+per-class switches — prompt text, conversation history, company
+documents/code, and live ERP results. Every switch defaults off; the key is
+not consent. Local providers (Ollama, LM Studio) need no cloud consent. The
+drawer shows the current state as `Cloud: off`, `Local`, or the enabled
+classes, and a cloud call is refused until the needed classes are enabled.
 
 ## Testing
 
@@ -256,8 +260,10 @@ is skipped by default and runs only on a disposable, configured Bench; see
 - Business writes are draft-only and human-approved. There is no automatic
   approval, no delete, and no production-write approval in this repository.
 - Retrieval and provider calls are deny-by-default. Local embeddings are the
-  default; cloud transmission requires explicit policy consent. Secrets are
-  excluded from prompts, retrieval, telemetry and Debug.
+  default. A cloud connection requires the master switch plus the specific
+  data-class switches; all default off, the key is not consent, and the
+  selection is revocable on the next call. Secrets are excluded from prompts,
+  retrieval, telemetry and Debug.
 - Site-isolated private knowledge and full intra-site ACL parity are target
   requirements; the current retrieval ACL is coarse and documented as such.
 - **Reporting a vulnerability:** do not open a public issue. Use GitHub's
@@ -275,6 +281,9 @@ is skipped by default and runs only on a disposable, configured Bench; see
   are deferred.
 - The standalone `/ui` preview is a development fixture, not a Desk
   replacement.
+- A server-default cloud provider has no implicit grant; only a per-user
+  connection with explicit switches can send cloud data. Local generation
+  remains the default.
 - Index lifecycle caveats remain: public rebuilds are destructive to the
   shared collection, the BM25 snapshot is process-scoped, and code edits do
   not refresh `our_code` chunks automatically. See `ARCHITECTURE.md`.

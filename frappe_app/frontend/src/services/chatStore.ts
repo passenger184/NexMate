@@ -120,6 +120,7 @@ export interface ChatStore {
   groupedModels: ComputedRef<GroupedModels[]>;
   activeModelValue: ComputedRef<string>;
   activeLabel: ComputedRef<string>;
+  activeConsentLabel: ComputedRef<string>;
   init(): Promise<void>;
   dispose(): void;
   persist(): void;
@@ -260,6 +261,25 @@ export function createChatStore(): ChatStore {
     return `${model?.label || model?.model_id || state.active.model} · ${
       connection.label || connection.id
     }`;
+  });
+
+  const activeConsentLabel = computed(() => {
+    if (!state.active) return "";
+    const connection = state.connections.find(
+      (candidate) => candidate.id === state.active?.connection,
+    );
+    if (!connection) return "";
+    const spec = providerSpec(connection.provider);
+    if (spec.local) return "Local";
+    const consent = connection.consent || {};
+    const labels: string[] = [];
+    if (consent.prompt) labels.push("prompts");
+    if (consent.history) labels.push("history");
+    if (consent.company_content) labels.push("company docs/code");
+    if (consent.live_result) labels.push("live ERP");
+    if (!consent.master || labels.length === 0) return "Cloud: off";
+    if (labels.length === 4) return "Cloud: all data";
+    return `Cloud: ${labels.join(" + ")}`;
   });
 
   function providerSpec(provider?: string): ProviderSpec {
@@ -1333,6 +1353,7 @@ export function createChatStore(): ChatStore {
     groupedModels,
     activeModelValue,
     activeLabel,
+    activeConsentLabel,
     init,
     dispose,
     persist,

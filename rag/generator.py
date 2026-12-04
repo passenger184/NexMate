@@ -232,8 +232,11 @@ def _complete(messages: list[dict[str, str]],
         grant = None
     payload = "\n".join(m.get("content", "") for m in messages
                         if isinstance(m, dict))
+    secret_values = ((model_cfg.api_key,) if model_cfg is not None
+                     and model_cfg.api_key else ())
     for data_class in data_classes:
-        egress.check(data_class, provider, purpose, payload, grant=grant)
+        egress.check(data_class, provider, purpose, payload, grant=grant,
+                     secret_values=secret_values)
     sink = _STREAM_SINK.get() if _streamable else None
     # The single LiteLLM transmission point lives in rag.providers; this
     # function owns the prompt/egress/gates, the adapter owns the route.
@@ -316,6 +319,16 @@ def generate_answer(
         "role": "user",
         "content": f"Question: {question}\n\nContext passages:\n{passages}",
     })
+    # Only classes actually present in this request are required. Public
+    # documentation is not a private consent class; company source types and
+    # non-empty history are.
+    company_types = {"our_code", "company_doc", "resolved_issue"}
+    classes = ["prompt"]
+    if history:
+        classes.append("history")
+    if any(c.get("source_type") in company_types for c in chunks):
+        classes.append("company_content")
+    data_classes = tuple(classes)
     sink = _STREAM_SINK.get()
 
     def _retry(current_messages: list[dict[str, str]]) -> str:
@@ -324,10 +337,10 @@ def generate_answer(
         if sink is not None and hasattr(sink, "mark_replaced"):
             sink.mark_replaced()
         return _complete(current_messages, purpose="retry",
-                         data_classes=("prompt", "history", "company_content"))
+                         data_classes=data_classes)
 
     answer = _complete(messages, purpose="answer", _streamable=True,
-                       data_classes=("prompt", "history", "company_content"))
+                       data_classes=data_classes)
 
     # Deterministic citation-compliance check: small local models skip the
     # inline [n] markers more often than not. Up to two escalated retries —

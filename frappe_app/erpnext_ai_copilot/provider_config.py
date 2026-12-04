@@ -7,8 +7,11 @@ only ``has_key`` and the plaintext is decrypted at request time for the
 gateway envelope or a connection probe.
 
 Provider endpoints for local/custom services are administrator settings, never
-per-user fields. Cloud presets use fixed provider endpoints. This module has no
-repository imports so the packaged app stays self-contained.
+per-user fields. Cloud presets use fixed provider endpoints. A cloud
+connection's key is not consent: a master switch plus four per-class switches
+(prompt, history, company content, live results) select what may leave the
+machine, all default off. This module has no repository imports so the packaged
+app stays self-contained.
 """
 
 import re
@@ -23,6 +26,13 @@ MAX_LABEL = 120
 MAX_MODEL_ID = 140
 MAX_KEY = 500
 MAX_CONNECTIONS = 50
+CONSENT_CLASSES = ("prompt", "history", "company_content", "live_result")
+CONSENT_FIELDS = {
+    "prompt": "consent_prompt",
+    "history": "consent_history",
+    "company_content": "consent_company_content",
+    "live_result": "consent_live_result",
+}
 
 # Mirror of the inference registry (rag/providers.py). Keeping the table here
 # preserves app self-containment; the service validates the same keys again.
@@ -196,13 +206,26 @@ def _row_summary(row) -> dict:
     }
 
 
+def _consent_flags(doc) -> dict:
+    return {
+        key: bool(getattr(doc, field, 0))
+        for key, field in CONSENT_FIELDS.items()
+    }
+
+
 def _connection_summary(doc) -> dict:
+    master = bool(getattr(doc, "cloud_consent", 0))
+    flags = _consent_flags(doc) if master else {
+        key: False for key in CONSENT_CLASSES
+    }
     return {
         "id": doc.name,
         "label": getattr(doc, "label", "") or "",
         "provider": getattr(doc, "provider", "") or "",
         "has_key": bool(getattr(doc, "api_key", None)),
-        "cloud_consent": bool(getattr(doc, "cloud_consent", 0)),
+        "cloud_consent": master,
+        "consent": {"master": master, **flags},
+        "data_classes": [key for key in CONSENT_CLASSES if flags[key]],
         "active_model": getattr(doc, "active_model", "") or "",
         "last_test_status": getattr(doc, "last_test_status", "") or "",
         "last_test_at": getattr(doc, "last_test_at", None),
@@ -283,25 +306,34 @@ def active_payload(user: str, site: str) -> dict | None:
             return None
         if not _valid_key(key):
             return None
-        if not doc.cloud_consent:
-            return None
     else:
         key = None
     base = _admin_base(provider)
     if spec["base_required"] and not base:
         return None
+    master = bool(spec["consent_required"] and doc.cloud_consent)
+    data_classes = []
+    if master:
+        data_classes = [
+            key_name for key_name in CONSENT_CLASSES
+            if bool(getattr(doc, CONSENT_FIELDS[key_name], 0))
+        ]
     return {
         "provider": provider,
         "model": model_id,
         "base_url": base,
         "api_key": key,
-        "cloud_consent": bool(spec["consent_required"] and doc.cloud_consent),
+        "cloud_consent": master,
+        "data_classes": data_classes,
     }
 
 
 def save_connection(user: str, site: str, name: str | None, label: object,
                     provider: object, api_key: object, cloud_consent: bool,
-                    clear_key: bool) -> dict:
+                    clear_key: bool, *, consent_prompt: bool = False,
+                    consent_history: bool = False,
+                    consent_company_content: bool = False,
+                    consent_live_result: bool = False) -> dict:
     provider = _provider(provider)
     spec = PROVIDERS[provider]
     label = _clean_text(label, MAX_LABEL) or spec["label"]
@@ -334,12 +366,21 @@ def save_connection(user: str, site: str, name: str | None, label: object,
             raise ProviderConfigError("This provider does not use an API key.")
         doc.api_key = None
 
-    if spec["consent_required"] and not cloud_consent:
-        raise ProviderConfigError("Cloud consent is required for this provider.")
     if not spec["consent_required"] and cloud_consent:
         raise ProviderConfigError("This provider does not use cloud consent.")
-    doc.cloud_consent = 1 if spec["consent_required"] else 0
-    doc.consent_at = _now() if doc.cloud_consent else None
+    flags = {
+        "prompt": bool(consent_prompt),
+        "history": bool(consent_history),
+        "company_content": bool(consent_company_content),
+        "live_result": bool(consent_live_result),
+    }
+    if not spec["consent_required"]:
+        flags = {key: False for key in CONSENT_CLASSES}
+    master = bool(spec["consent_required"] and cloud_consent)
+    doc.cloud_consent = 1 if master else 0
+    for key_name, field in CONSENT_FIELDS.items():
+        setattr(doc, field, 1 if master and flags[key_name] else 0)
+    doc.consent_at = _now() if master else None
     doc.save(ignore_permissions=True)
     return _connection_summary(doc)
 
@@ -433,8 +474,8 @@ def connection_payload(user: str, site: str, name: str) -> dict:
             key = doc.get_password("api_key")
         except Exception:
             key = None
-        if not _valid_key(key) or not doc.cloud_consent:
-            raise ProviderConfigError("This provider needs a saved key and consent.")
+        if not _valid_key(key):
+            raise ProviderConfigError("This provider needs a saved key.")
     base = _admin_base(doc.provider)
     if spec["base_required"] and not base:
         raise ProviderConfigError(

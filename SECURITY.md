@@ -24,9 +24,11 @@ credentials do not establish the incoming user's permissions. Source-type
 tags are not ACLs, and localhost/CORS settings are not authentication.
 The inference-side RAM proposal/audit path was deleted by Gate B; the current
 write proposals are Frappe-owned records with a fail-closed correlated audit
-ledger on the normalized path. The common provider call has no enforced
-private-data consent gate (`rag/generator.py:213`). These are gaps, not
-policy exceptions.
+ledger on the normalized path. Provider calls now enforce a per-connection
+consent selection at the single egress boundary; a cloud connection defaults
+to every data class off, and the server-default cloud provider has no
+implicit grant. These are enforced controls, not policy exceptions; the
+remaining limits are recorded below.
 
 The code-edit rules below describe the product tool. Documentation-only
 reconciliation does not invoke that tool or authorize repository commits;
@@ -192,14 +194,28 @@ results remain embedded and served locally unless specific cloud disclosure
 is explicitly approved and recorded in `DECISIONS.md`. Public-provider
 configuration alone is not consent once any private content enters a call.
 
-The target enforced policy is deny-by-default across **all** provider calls,
-not only final RAG answers. Classify and minimize user prompts, conversation
+The enforced policy is deny-by-default across **all** provider calls, not
+only final RAG answers. Classify and minimize user prompts, conversation
 history, NLU/classification and condensation inputs, retrieved documents,
 code/diffs/resolutions, tool results, embeddings, telemetry and Debug data.
 Derived summaries and vectors do not automatically become public. Policy
 must identify permitted data classes, recipients/providers and purpose,
 check locality and revocation before sending, and refuse rather than
 silently switch providers. No remote embeddings are enabled by this policy.
+
+**Per-connection cloud data consent (owner-approved 2026-12-04).** A cloud
+provider connection has a master switch and four independent class switches:
+prompt text, conversation history, company documents/code, and live ERP
+results. Every switch defaults off. The provider credential is not consent;
+saving a connection with the master switch off is allowed, but inference
+refuses a cloud call until the master and the needed class are enabled. Local
+providers (Ollama, LM Studio) require no cloud consent. A grant applies only
+to its own provider, only to the selected classes and only to the current
+request; revocation applies to the next call, while an in-flight call is not
+retroactively blocked. Provider A's grant never authorizes provider B. The
+server-default cloud provider has no implicit grant; local remains the
+default. Secrets, credentials and transport headers are excluded regardless
+of any content switch.
 
 Secrets, credentials and API keys are excluded from prompts, retrieval,
 telemetry and Debug regardless of normal content consent; credentials used
@@ -235,7 +251,11 @@ of consent or enforcement.
 
 `EVALUATION.md` defines future negative and failure-path proof obligations.
 No target requirement here certifies current enforcement or authorizes a
-runtime/security migration in this documentation-only change.
+runtime/security migration in this documentation-only change. The
+per-connection consent selection is a user authorization for that connection,
+not an organizational approval to use a provider, and it does not authorize
+production writes, a shared multi-tenant topology, remote embeddings or a
+server-default cloud grant.
 
 ## Live write-lifecycle evidence (2026-11-29, disposable site)
 

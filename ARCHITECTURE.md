@@ -579,7 +579,14 @@ revocation must apply to subsequent calls. Deny-by-default policy covers
 all generation, corrective retries, routing, condensation, embeddings and
 evaluation/judge paths, not just final-answer generation. Secrets are
 excluded regardless of ordinary content approval. Provider configuration
-alone is not cloud consent. Current call paths do not enforce this target.
+alone is not cloud consent. Since 2026-12-04, a cloud connection carries a
+master switch plus four per-class switches (prompt, history, company
+content/code, live results), all default off; inference enforces the
+selection at the single egress boundary, local providers need no cloud
+consent, a grant is provider-scoped and revocable on the next call, and the
+server-default cloud provider has no implicit grant. The selection is a
+user authorization for that connection, not organizational approval for a
+provider or an approved shared topology.
 
 Production business writes remain **proposal/draft-first and human-approved**;
 code edits retain a separate approval/execution boundary. Target lifecycle:
@@ -692,7 +699,7 @@ proof obligations below are **future**, not newly passed checks.
 | R16 | Search scaling — C vector/BM25/RRF; T extensible fresh search; U scale thresholds; D alternative inverted index/pgvector/dedicated search/reranking. | Index lifecycle/provider sections: scale/quality measurements, freshness/rebuild preservation, site/ACL-safe migration before selecting options. |
 | R17 | Human-approved production writes — C partial staging create/update and Git flows **plus M5 durable actor/site-bound proposals**; T durable proposal/draft-first approval; U state/concurrency/retry guarantees. | Approval lifecycle: immutable approved payload, owner binding, expiry/rejection, permission recheck, stale/concurrent/retry/uncertain-outcome tests; explicit production approval still required. |
 | R18 | Site-isolated private knowledge/search — C single configured project **plus M4 site-stamped retrieval tiers**; T site isolation plus intra-site ACLs; U physical tenancy, repository binding and public sharing. | Target topology/security: isolation of retrieval, stores and caches; per-site deployment is not an accepted decision or shared-workspace feature. |
-| R19 | Local-default company/live data — C local embedding/store **plus the M4 deny-by-default egress choke point**; T explicit all-call egress policy; U grants/revocation mechanism. | Locality section: classify prompts/history/NLU/docs/code/resolutions/live results/embeddings/telemetry/Debug, deny cloud by default, always exclude secrets, test every provider path. |
+| R19 | Local-default company/live data — C local embedding/store, the M4 egress choke point **and the 2026-12-04 per-connection per-class consent selection**; T explicit all-call egress policy; U organizational/server-default grant and cross-user policy. | Locality section: classify prompts/history/NLU/docs/code/resolutions/live results/embeddings/telemetry/Debug, deny cloud by default, always exclude secrets, test every provider path. |
 | R20 | Developer Workbench — D separate future engineering surface; U privileged interaction design. | Deferred register/tool boundary: permissioned code execution and audit, distinct from employee Desk chat; caller-selected mode is not authority. |
 
 ## HLD evidence matrix

@@ -13,6 +13,10 @@
   "provider",
   "api_key",
   "cloud_consent",
+  "consent_prompt",
+  "consent_history",
+  "consent_company_content",
+  "consent_live_result",
   "consent_at",
   "active_model",
   "models",
@@ -100,13 +104,41 @@
    "fieldtype": "Datetime",
    "label": "Last Sync At",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Owner consent to send prompt text to this cloud provider. Off by default.",
+   "fieldname": "consent_prompt",
+   "fieldtype": "Check",
+   "label": "Prompt text"
+  },
+  {
+   "default": "0",
+   "description": "Owner consent to send conversation history to this cloud provider. Off by default.",
+   "fieldname": "consent_history",
+   "fieldtype": "Check",
+   "label": "Conversation history"
+  },
+  {
+   "default": "0",
+   "description": "Owner consent to send company documents/code to this cloud provider. Off by default.",
+   "fieldname": "consent_company_content",
+   "fieldtype": "Check",
+   "label": "Company documents/code"
+  },
+  {
+   "default": "0",
+   "description": "Owner consent to send live erp results to this cloud provider. Off by default.",
+   "fieldname": "consent_live_result",
+   "fieldtype": "Check",
+   "label": "Live ERP results"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-11-28 00:00:00.000000",
+ "modified": "2026-12-04 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erpnext AI Copilot",
  "name": "NexMate Provider Connection",

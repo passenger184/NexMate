@@ -1021,3 +1021,76 @@ after the independent Phase 0 judge PASS; appended to `DECISIONS.md`. Phase 0
 made no runtime code, DocType, test, migration, commit or push; Phase 1A
 implementation is authorized, production writes remain denied, and Phase 1B-UI
 remains deferred.
+
+## [2026-12-04] Per-connection per-class cloud data consent
+
+**Status:** Accepted and implemented — owner-approved 2026-12-04. Supersedes
+the single `cloud_consent` authorization meaning; the field remains as the
+master switch for compatibility.
+
+**Provenance:** Owner mandate of 2026-12-04 to implement roadmap P0-2/P0-3:
+"Keep BYOK. The provider connection and key are not consent." The owner
+specified a master switch plus four per-class switches, all default off, local
+providers unaffected, one-click enable without per-call prompts, enforcement
+at the single egress choke point, provider isolation, next-call revocation,
+secret exclusion, and updated policy documents.
+
+**Decision:** A cloud provider connection SHALL carry a master "Allow this
+connection to process data in the cloud" switch and four independent class
+switches: prompt text, conversation history, company documents/code, and live
+ERP results. Every switch SHALL default off. Saving a cloud key with the master
+off SHALL be allowed; using it SHALL be refused until the master and the
+specific data class are enabled. The provider credential SHALL NOT itself
+authorize transmission. Local providers (Ollama, LM Studio) SHALL remain local
+and require no cloud consent. The gateway SHALL send only the selected classes
+in the server-derived `model_config`; inference SHALL enforce them at the single
+egress boundary for generation, corrective retries, NLU, condensation,
+embeddings and judges. A grant SHALL apply only to its provider, class and
+current request; revocation SHALL affect the next call, not retroactively an
+in-flight call. Provider A's grant SHALL NOT authorize provider B. Secrets SHALL
+be excluded regardless of any switch. The server-default cloud provider SHALL
+have no implicit grant; local generation remains the default. The global
+configuration SHALL NOT create a cloud grant.
+
+**Why this shape:** A single boolean conflated "I saved a key" with "I consent
+to send every private data class to this provider." Per-class switches make the
+scope visible and revocable without a per-call modal, which the owner rejected.
+Keeping the master switch allows a saved-but-inactive connection and a clear
+"Cloud: off" state. The credential is a transport secret, not a data-export
+approval; separating them matches `SECURITY.md`'s requirement that provider
+configuration alone is not consent.
+
+**Alternatives considered:** (a) keep one boolean and document it as broad
+consent — rejected: it cannot express "prompts yes, live ERP no" and conflicts
+with the policy's exact-scope requirement; (b) per-call approval prompts —
+rejected by the owner: too much friction; (c) forbid cloud BYOK entirely —
+rejected: the owner wants BYOK with easy controls; (d) treat a server-default
+`.env` cloud provider as implicitly consented — rejected: configuration is not
+consent and would bypass the UI.
+
+**Consequences:**
+- New fields on `NexMate Provider Connection`: `consent_prompt`,
+  `consent_history`, `consent_company_content`, `consent_live_result` (Check,
+  default 0). `cloud_consent` is the master switch; `consent_at` records the
+  last master-on time.
+- `save_provider_connection` accepts the four class flags; saving a cloud key
+  no longer requires the master switch. Turning the master off forces every
+  class off.
+- `active_payload` sends `cloud_consent` and the selected `data_classes`;
+  `service/auth.py` validates the closed class set; `rag/model_config.py` and
+  `rag/egress.py` enforce it. A cloud call without a selected class is refused
+  with a bounded `cloud_consent_required`/`cloud_data_class_denied` code.
+- Existing connections migrate with the master value they had and every class
+  off; no existing connection sends private data until the user explicitly
+  enables it. No automatic all-on migration.
+- Provider connection tests and model discovery send no user content and do
+  not require consent; they only use the saved key against the provider's
+  models endpoint.
+- The UI shows the master and class switches, names the provider and warns
+  that selected classes leave the machine; the composer shows a compact
+  `Local`, `Cloud: off` or `Cloud: prompts + company docs/code` label.
+- The server-default cloud provider is not usable until a separate explicit
+  operator-grant mechanism is approved; this change does not create one.
+- Production writes remain **DENIED/PENDING**; cloud/provider consent remains
+  **NO GRANT** at the organizational level. These switches are per-user
+  authorizations for one connection, not a system-wide grant.
