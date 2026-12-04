@@ -339,6 +339,11 @@
 }
 #cp-root .cp-settings-consent input { margin-top: 2px; flex: 0 0 auto; }
 #cp-root .cp-settings-form-note { font-size: 11px; color: var(--nx-text-muted); line-height: 1.5; margin-bottom: 10px; }
+#cp-root .cp-consent-section { border: 1px solid var(--nx-border); border-radius: var(--nx-radius-md); padding: 8px 9px; margin: 4px 0 10px; }
+#cp-root .cp-settings-warning { font-size: 11px; line-height: 1.5; color: var(--nx-warning); margin: 0 0 6px; }
+#cp-root .cp-consent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+#cp-root .cp-consent-grid .cp-settings-consent { margin: 3px 0; }
+#cp-root .cp-cloudstate { font-size: 10px; color: var(--nx-text-muted); border: 1px solid var(--nx-border); border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
 #cp-root .cp-settings-form-actions { display: flex; gap: 6px; }
 #cp-root .cp-settings-save {
   border: none; background: var(--nx-accent); color: #fff;

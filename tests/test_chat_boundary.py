@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import config
 import orchestrator
+from rag.egress import EgressDenied
 from service import main
 from tests.test_service_auth import KEY
 
@@ -91,6 +92,19 @@ class ChatBoundaryTest(unittest.TestCase):
             self.assertNotIn(marker, str(self.logs.call_args_list))
         self.complete.assert_not_called()
         self.retrieve.assert_not_called()
+
+    def test_cloud_consent_refusal_is_a_sanitized_403(self) -> None:
+        payload = dict(ENVELOPE, question="Explain this project")
+        self.generate.side_effect = EgressDenied(
+            "cloud data consent is off", "cloud_consent_required")
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json(), {"detail": "cloud_consent_required"})
+        self.assertNotIn(KEY, response.text)
 
     def test_owned_turns_flow_into_history(self) -> None:
         payload = dict(ENVELOPE, question="Explain this project",

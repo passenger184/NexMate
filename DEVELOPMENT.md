@@ -389,6 +389,15 @@ add a connection, run **Test & Sync Models**, enable a model, then **Use**.
 The active model is sent by the gateway in the service-authenticated
 envelope; the browser never sends provider, base URL or key to inference.
 
+A cloud connection's **Cloud data consent** section has a master switch and
+four class switches (prompt text, conversation history, company
+documents/code, live ERP results). All default off, including for existing
+connections after migration; the saved key is not consent. Turning the
+master off forces every class off. Local Ollama/LM Studio needs no consent.
+The composer shows `Cloud: off`, `Local`, or the enabled classes. A cloud
+call is refused until the needed class is enabled; a provider test still
+works with consent off because it sends only the key to the models endpoint.
+
 - **Matrix:** Ollama, LM Studio, LiteLLM Proxy, OpenAI, Anthropic, Gemini,
   OpenRouter, DeepSeek, Groq and Custom OpenAI-compatible. Groq uses
   `groq/<model>`; Custom OpenAI-compatible uses `openai/<model>` with the

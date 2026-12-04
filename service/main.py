@@ -41,6 +41,7 @@ logger.setLevel(logging.INFO)
 
 import config
 from rag import generator, retriever
+from rag.egress import EgressDenied
 from rag.model_config import ModelConfig
 from rag.providers import ProviderError
 from service.auth import (
@@ -281,6 +282,12 @@ app = FastAPI(title="NexMate — Your ERPNext AI Companion", lifespan=_lifespan)
 async def _provider_error_handler(request: Request, exc: ProviderError):
     """Bounded provider error for the gateway; never a provider body or key."""
     return JSONResponse(status_code=502, content={"detail": exc.code})
+
+
+@app.exception_handler(EgressDenied)
+async def _egress_denied_handler(request: Request, exc: EgressDenied):
+    """Bounded cloud-consent/egress refusal; never a payload or key."""
+    return JSONResponse(status_code=403, content={"detail": exc.code})
 
 
 # Standalone UI preview: serves the same bundle a Frappe bench injects,
@@ -683,6 +690,12 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             # Sanitized provider failure: the gateway keeps the partial view
             # and offers retry instead of wiping it.
             sink.events.put(("control", {"kind": "provider_error",
+                                        "code": exc.code}))
+            return
+        except EgressDenied as exc:
+            # Consent/egress refusal: pass only the bounded safe code so the
+            # gateway can show the consent message instead of a generic retry.
+            sink.events.put(("control", {"kind": "egress_error",
                                         "code": exc.code}))
             return
         except Exception:

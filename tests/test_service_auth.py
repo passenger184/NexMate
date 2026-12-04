@@ -96,5 +96,63 @@ class ServiceAuthTest(unittest.TestCase):
         self.assertTrue(auth.valid_service_key(KEY.upper()))
 
 
+class ModelConfigValidationTest(unittest.TestCase):
+    def payload(self, **overrides):
+        base = {
+            "provider": "openai", "model": "gpt-4o-mini", "base_url": None,
+            "api_key": "sk-synthetic", "cloud_consent": True,
+            "data_classes": ["prompt", "company_content"],
+        }
+        base.update(overrides)
+        return base
+
+    def test_cloud_consent_off_is_valid_and_carries_no_classes(self) -> None:
+        result = auth.validate_model_config_payload(
+            self.payload(cloud_consent=False, data_classes=[]))
+        self.assertFalse(result["cloud_consent"])
+        self.assertEqual(result["data_classes"], [])
+
+    def test_each_class_is_independently_accepted(self) -> None:
+        for data_class in ("prompt", "history", "company_content",
+                           "live_result"):
+            with self.subTest(data_class=data_class):
+                result = auth.validate_model_config_payload(
+                    self.payload(data_classes=[data_class]))
+                self.assertEqual(result["data_classes"], [data_class])
+
+    def test_unknown_or_duplicate_class_refused(self) -> None:
+        for classes in (["nope"], ["prompt", "prompt"], ["prompt", 1], "prompt"):
+            with self.subTest(classes=classes):
+                with self.assertRaises(Exception):
+                    auth.validate_model_config_payload(
+                        self.payload(data_classes=classes))
+
+    def test_missing_data_classes_refused(self) -> None:
+        payload = self.payload()
+        payload.pop("data_classes")
+        with self.assertRaises(Exception):
+            auth.validate_model_config_payload(payload)
+
+    def test_local_provider_requires_no_consent_and_no_classes(self) -> None:
+        result = auth.validate_model_config_payload({
+            "provider": "ollama", "model": "qwen", "base_url": None,
+            "api_key": None, "cloud_consent": False, "data_classes": [],
+        })
+        self.assertFalse(result["cloud_consent"])
+        with self.assertRaises(Exception):
+            auth.validate_model_config_payload({
+                "provider": "ollama", "model": "qwen", "base_url": None,
+                "api_key": None, "cloud_consent": False,
+                "data_classes": ["prompt"],
+            })
+
+    def test_probe_may_have_consent_off(self) -> None:
+        result = auth.validate_provider_payload({
+            "provider": "openai", "base_url": None,
+            "api_key": "sk-synthetic", "cloud_consent": False,
+        })
+        self.assertFalse(result["cloud_consent"])
+
+
 if __name__ == "__main__":
     unittest.main()

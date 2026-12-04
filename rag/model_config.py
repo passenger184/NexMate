@@ -24,6 +24,7 @@ class ModelConfig:
     base_url: str | None = None
     api_key: str | None = None
     cloud_consent: bool = False
+    data_classes: tuple[str, ...] = ()
 
     @classmethod
     def from_payload(cls, payload: dict) -> "ModelConfig":
@@ -33,6 +34,7 @@ class ModelConfig:
             base_url=payload.get("base_url") or None,
             api_key=payload.get("api_key") or None,
             cloud_consent=bool(payload.get("cloud_consent")),
+            data_classes=tuple(payload.get("data_classes") or ()),
         )
 
     def litellm_model(self) -> str:
@@ -49,7 +51,7 @@ class ModelConfig:
             "provider": self.provider,
             "local": False,
             "cloud_consent": self.cloud_consent,
-            "data_classes": CONSENT_DATA_CLASSES,
+            "data_classes": list(self.data_classes),
         }
 
 

@@ -28,7 +28,8 @@ CONVERSATION_FORM_FIELDS = frozenset({"cmd", "conversation_id"})
 MODEL_READ_FIELDS = frozenset({"cmd"})
 MODEL_SAVE_FIELDS = frozenset({
     "cmd", "config_id", "label", "provider", "api_key", "cloud_consent",
-    "clear_key",
+    "clear_key", "consent_prompt", "consent_history",
+    "consent_company_content", "consent_live_result",
 })
 MODEL_MODEL_FIELDS = frozenset({
     "cmd", "config_id", "model_id", "label", "enabled",
@@ -43,6 +44,34 @@ PROVIDER_ERROR_CODES = frozenset({
 RESPONSE_FIELDS = (
     "answer", "sources", "confidence", "route", "mode", "conversation_id", "version_info",
 )
+SAFE_EGRESS_ERROR_CODES = frozenset({
+    "cloud_consent_required", "cloud_data_class_denied",
+})
+
+
+def _egress_error_code(response) -> str | None:
+    """Read a bounded 403 body and return a known safe egress code."""
+    try:
+        raw = bytearray()
+        for chunk in response.iter_content(chunk_size=1024):
+            raw.extend(chunk)
+            if len(raw) > 4096:
+                return None
+        data = json.loads(raw)
+        code = data.get("detail") if isinstance(data, dict) else None
+        return code if code in SAFE_EGRESS_ERROR_CODES else None
+    except Exception:
+        return None
+
+
+def _egress_error_message(code: str) -> str:
+    if code == "cloud_consent_required":
+        return ("Cloud data consent is off for this connection. "
+                "Enable it in Model settings.")
+    if code == "cloud_data_class_denied":
+        return ("The selected cloud data classes do not cover this request. "
+                "Enable the needed classes in Model settings.")
+    return code
 
 # --- U5 authorized ERPNext read seam -------------------------------------
 # Inference may REQUEST a read. It may never authorize or execute one. Frappe
@@ -271,6 +300,10 @@ def _forward(url: str, key: str, envelope: dict, read_timeout: float) -> dict | 
                              timeout=(CONNECT_TIMEOUT_SECONDS, read_timeout),
                              allow_redirects=False, stream=True) as response:
                 if response.status_code != 200:
+                    if response.status_code == 403:
+                        code = _egress_error_code(response)
+                        if code is not None:
+                            return code
                     return "gateway_upstream_http_error"
                 return _parse_turn_json(response, key, envelope)
     except requests.Timeout:
@@ -465,6 +498,13 @@ def _consume_stream(response, user: str, conversation_id: str,
                     })
                     logger.warning("gateway_stream_provider_error")
                     return ("provider_error", code)
+                elif kind == "egress_error":
+                    code = event.get("code")
+                    if code not in SAFE_EGRESS_ERROR_CODES:
+                        logger.warning("gateway_stream_protocol_error")
+                        return ("retry", stats)
+                    logger.warning("gateway_stream_egress_error")
+                    return ("egress_error", code)
                 elif kind == "error":
                     logger.warning("gateway_stream_peer_error")
                     return ("retry", stats)
@@ -523,6 +563,10 @@ def _forward_stream_turn(url: str, key: str, envelope: dict,
                              timeout=(CONNECT_TIMEOUT_SECONDS, read_timeout),
                              allow_redirects=False, stream=True) as response:
                 if response.status_code != 200:
+                    if response.status_code == 403:
+                        code = _egress_error_code(response)
+                        if code is not None:
+                            return ("error", code)
                     return ("error", "gateway_upstream_http_error")
                 if not _response_is_ndjson(response):
                     try:
@@ -756,11 +800,11 @@ def reset_conversation(conversation_id: str) -> dict:
     return {"reset": True}
 
 
-def _provider_owned(factory, *args):
+def _provider_owned(factory, *args, **kwargs):
     """Run a provider-config helper, mapping safe errors to a Frappe throw."""
     error = None
     try:
-        return factory(*args)
+        return factory(*args, **kwargs)
     except provider_config.ProviderConfigError as exc:
         error = str(exc)
     frappe.throw(error)
@@ -783,15 +827,26 @@ def get_model_configuration() -> dict:
 @frappe.whitelist()
 def save_provider_connection(label, provider, api_key=None,
                              cloud_consent=0, config_id=None,
-                             clear_key=0) -> dict:
+                             clear_key=0, consent_prompt=0,
+                             consent_history=0,
+                             consent_company_content=0,
+                             consent_live_result=0) -> dict:
     """Create/update an owner-bound provider connection; key is write-only."""
     _refuse_extra_fields(MODEL_SAVE_FIELDS)
     user, site = _model_context()
     consent = cloud_consent in (1, "1", True, "true", "True", "on")
     clear = clear_key in (1, "1", True, "true", "True", "on")
+    classes = {
+        "consent_prompt": consent_prompt in (1, "1", True, "true", "True", "on"),
+        "consent_history": consent_history in (1, "1", True, "true", "True", "on"),
+        "consent_company_content": consent_company_content in (
+            1, "1", True, "true", "True", "on"),
+        "consent_live_result": consent_live_result in (
+            1, "1", True, "true", "True", "on"),
+    }
     item = _provider_owned(
         provider_config.save_connection, user, site, config_id, label,
-        provider, api_key, consent, clear)
+        provider, api_key, consent, clear, **classes)
     return {"connection": item}
 
 
@@ -893,6 +948,13 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
     if provider_config.allow_user_configs():
         active_model = provider_config.active_payload(user, site)
         if active_model is not None:
+            spec = provider_config.PROVIDERS.get(active_model["provider"])
+            if (spec is not None and spec["consent_required"]
+                    and not active_model["cloud_consent"]):
+                frappe.throw(
+                    "Cloud data consent is off for this connection. "
+                    "Enable it in Model settings."
+                )
             envelope["model_config"] = active_model
     if conversation_id is not None:
         name = _conversation_id_argument(conversation_id)
@@ -928,10 +990,13 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
                 result = {"_read_request": payload}
             elif status == "provider_error":
                 logger.warning(payload)
-                frappe.throw(payload)
+                frappe.throw(_egress_error_message(payload))
+            elif status == "egress_error":
+                logger.warning(payload)
+                frappe.throw(_egress_error_message(payload))
             elif status == "error":
                 logger.warning(payload)
-                frappe.throw(payload)
+                frappe.throw(_egress_error_message(payload))
             else:
                 # The stream failed (transport, truncation, bound or peer
                 # error). Deltas already relayed stay visible: mark the turn
@@ -946,13 +1011,13 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
                 result = _forward(url, key, envelope, read_timeout)
                 if isinstance(result, str):
                     logger.warning(result)
-                    frappe.throw(result)
+                    frappe.throw(_egress_error_message(result))
         else:
             # Stateless turns (no conversation id) use buffered delivery.
             result = _forward(url, key, envelope, read_timeout)
             if isinstance(result, str):
                 logger.warning(result)
-                frappe.throw(result)
+                frappe.throw(_egress_error_message(result))
         if "_read_request" in result:
             requested = result["_read_request"]
             # Dispatch on kind. A metadata request is authorized by the

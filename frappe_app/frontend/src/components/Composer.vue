@@ -116,6 +116,13 @@ watch(
         </optgroup>
         <option value="__configure__">Configure providers…</option>
       </select>
+      <span
+        v-if="store.activeConsentLabel.value"
+        class="cp-cloudstate"
+        :title="store.activeConsentLabel.value"
+      >
+        {{ store.activeConsentLabel.value }}
+      </span>
       <button
         id="cp-send"
         type="button"

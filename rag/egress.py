@@ -9,9 +9,10 @@ provider switching: an unavailable granted provider fails safely.
 Secrets (configured keys, 64-hex credential shapes, transport headers) are
 excluded from every payload regardless of ordinary content approval.
 
-Grants are explicit and auditable: `set_grants()` replaces the table (used
-by tests and, with user approval, by operators); production grants remain a
-DECISIONS.md approval, never inferred from configuration.
+Grants are explicit and auditable. A cloud provider has no implicit grant:
+the request-scoped BYOK consent selects the data classes the owner enabled on
+that connection. Local providers remain the local default and need no cloud
+consent. Secrets are excluded from every payload regardless of content consent.
 """
 
 import os
@@ -21,12 +22,21 @@ from typing import Any, Callable
 import config
 
 Hex64_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
-_SECRET_ENV_NAMES = ("NEXMATE_SERVICE_KEY", "ANTHROPIC_API_KEY",
-                     "OPENAI_API_KEY")
+LOCAL_PROVIDERS = frozenset({"ollama", "lm_studio"})
+_SECRET_ENV_NAMES = (
+    "NEXMATE_SERVICE_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY", "GROQ_API_KEY", "LITELLM_API_KEY",
+    "CUSTOM_OPENAI_API_KEY",
+)
 
 
 class EgressDenied(RuntimeError):
     """A provider transmission was refused by deny-by-default policy."""
+
+    def __init__(self, message: str, code: str = "egress_denied") -> None:
+        self.code = code
+        super().__init__(message)
 
 
 # (data_class, provider, purpose) triples explicitly permitted.
@@ -55,13 +65,13 @@ def default_generation_provider() -> str:
 
 
 def default_generation_grants() -> frozenset:
-    """Baseline grants for the configured generation provider + local tools.
+    """Baseline grants for a LOCAL generation provider + local tools.
 
-    Configuration selects; policy enforces. Anything not listed here (any
-    other provider, any unlisted purpose) is denied until explicitly
-    granted via set_grants(). Local embeddings and the local eval judge
-    are always granted: they never leave the box. Production cloud grants
-    remain a user approval recorded in DECISIONS.md.
+    A cloud provider is never granted implicitly. It needs a request-scoped
+    BYOK consent and the exact data classes selected on that connection.
+    Local embeddings and the local eval judge never leave the box. Local
+    generation providers (Ollama, LM Studio) remain the local default and
+    need no cloud consent.
     """
     provider = default_generation_provider()
     grants = {
@@ -69,7 +79,7 @@ def default_generation_grants() -> frozenset:
         ("embedding", config.EGRESS_LOCAL_PROVIDER, "evaluate"),
         ("eval", "ollama", "evaluate"),
     }
-    if provider:
+    if provider in LOCAL_PROVIDERS:
         for data_class in ("prompt", "history", "company_content",
                            "live_result"):
             for purpose in ("answer", "retry", "nlu", "condense",
@@ -78,22 +88,29 @@ def default_generation_grants() -> frozenset:
     return frozenset(grants)
 
 
-def _secret_values() -> list[str]:
+def _secret_values(extra: tuple[str, ...] = ()) -> list[str]:
     values = []
     for name in _SECRET_ENV_NAMES:
         value = os.environ.get(name)
         if value:
             values.append(value)
+    for value in extra:
+        if isinstance(value, str) and value:
+            values.append(value)
     return values
 
 
-def assert_no_secrets(text: str) -> None:
-    """Fail loud if payload text carries secret material."""
+def assert_no_secrets(text: str, extra_secrets: tuple[str, ...] = ()) -> None:
+    """Fail loud if payload text carries secret material.
+
+    ``extra_secrets`` carries the active BYOK key for this turn; it is not an
+    environment variable and must never reach a provider prompt or audit body.
+    """
     if not isinstance(text, str) or not text:
         return
     lowered = text.lower()
-    for secret in _secret_values():
-        if secret and secret.lower() in lowered:
+    for secret in _secret_values(extra_secrets):
+        if secret.lower() in lowered:
             raise EgressDenied("payload contains secret material")
     if "x-nexmate-key" in lowered:
         raise EgressDenied("payload contains transport credential")
@@ -102,31 +119,40 @@ def assert_no_secrets(text: str) -> None:
 
 
 def check(data_class: str, provider: str, purpose: str,
-          payload_text: str = "", grant: dict | None = None) -> None:
+          payload_text: str = "", grant: dict | None = None,
+          secret_values: tuple[str, ...] = ()) -> None:
     """Permit or refuse a provider transmission (raises EgressDenied).
 
     ``grant`` is the request-scoped BYOK consent supplied by Frappe for the
-    active user model configuration. It is an additional, explicit exception:
-    a local Ollama grant is local; a cloud grant requires cloud_consent and
-    covers the declared data classes. Without a grant the global
-    deny-by-default table is authoritative and unchanged.
+    active user model configuration. A local grant is local; a cloud grant
+    requires the connection master switch and covers only the declared data
+    classes. Provider A's grant never applies to provider B. Without a grant
+    the global table is authoritative and only grants local providers.
     """
     global _grants
     if data_class not in config.EGRESS_DATA_CLASSES:
         raise EgressDenied(f"unknown data class {data_class!r}")
     if purpose not in config.EGRESS_PURPOSES:
         raise EgressDenied(f"unknown purpose {purpose!r}")
-    assert_no_secrets(payload_text)
+    assert_no_secrets(payload_text, secret_values)
     if grant is not None:
         if not isinstance(grant, dict) or grant.get("provider") != provider:
             raise EgressDenied("model grant does not match the provider")
         if grant.get("local") is True:
+            if provider not in LOCAL_PROVIDERS:
+                raise EgressDenied("local grant for a non-local provider")
             return
         if grant.get("cloud_consent") is not True:
-            raise EgressDenied("cloud consent required for this provider")
-        if data_class not in (grant.get("data_classes") or ()):
+            raise EgressDenied("cloud data consent is off for this connection", "cloud_consent_required")
+        classes = grant.get("data_classes")
+        if (not isinstance(classes, (list, tuple))
+                or not all(isinstance(item, str)
+                           for item in classes)):
+            raise EgressDenied("model grant has no valid data classes")
+        if data_class not in classes:
             raise EgressDenied(
-                f"model grant does not cover data class {data_class!r}")
+                f"model grant does not cover data class {data_class!r}",
+                "cloud_data_class_denied")
         return
     if _grants is None:
         _grants = default_generation_grants()
@@ -137,9 +163,10 @@ def check(data_class: str, provider: str, purpose: str,
 
 def guarded_call(data_class: str, provider: str, purpose: str, fn: Callable,
                  *args: Any, payload_text: str = "", grant: dict | None = None,
-                 **kwargs: Any) -> Any:
+                 secret_values: tuple[str, ...] = (), **kwargs: Any) -> Any:
     """Run fn only when the transmission is granted; otherwise refuse."""
-    check(data_class, provider, purpose, payload_text, grant=grant)
+    check(data_class, provider, purpose, payload_text, grant=grant,
+          secret_values=secret_values)
     return fn(*args, **kwargs)
 
 

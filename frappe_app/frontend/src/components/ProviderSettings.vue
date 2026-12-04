@@ -19,7 +19,43 @@ const form = reactive({
   key: "",
   clearKey: false,
   consent: false,
+  consentPrompt: false,
+  consentHistory: false,
+  consentCompany: false,
+  consentLive: false,
 });
+
+function resetConsent(): void {
+  form.consent = false;
+  form.consentPrompt = false;
+  form.consentHistory = false;
+  form.consentCompany = false;
+  form.consentLive = false;
+}
+
+function consentFor(connection: ProviderConnection) {
+  return connection.consent || {
+    master: !!connection.cloud_consent,
+    prompt: false,
+    history: false,
+    company_content: false,
+    live_result: false,
+  };
+}
+
+function consentLabel(connection: ProviderConnection): string {
+  const spec = store.providerSpec(connection.provider);
+  if (spec.local) return "Local";
+  const consent = consentFor(connection);
+  const labels: string[] = [];
+  if (consent.prompt) labels.push("prompts");
+  if (consent.history) labels.push("history");
+  if (consent.company_content) labels.push("company docs/code");
+  if (consent.live_result) labels.push("live ERP");
+  if (!consent.master || labels.length === 0) return "Cloud: off";
+  if (labels.length === 4) return "Cloud: all data";
+  return `Cloud: ${labels.join(" + ")}`;
+}
 
 const allow = computed(() => store.state.modelInfo?.allow_user_configs === true);
 const providerCards = computed(() =>
@@ -74,7 +110,7 @@ function beginAdd(key: string): void {
   form.label = provider.label || "";
   form.key = "";
   form.clearKey = false;
-  form.consent = false;
+  resetConsent();
 }
 
 function beginEdit(connection: ProviderConnection): void {
@@ -83,7 +119,12 @@ function beginEdit(connection: ProviderConnection): void {
   form.label = connection.label || "";
   form.key = "";
   form.clearKey = false;
-  form.consent = !!connection.cloud_consent;
+  const consent = consentFor(connection);
+  form.consent = !!consent.master;
+  form.consentPrompt = !!consent.prompt;
+  form.consentHistory = !!consent.history;
+  form.consentCompany = !!consent.company_content;
+  form.consentLive = !!consent.live_result;
 }
 
 function cancelForm(): void {
@@ -91,7 +132,7 @@ function cancelForm(): void {
   newProvider.value = null;
   form.key = "";
   form.clearKey = false;
-  form.consent = false;
+  resetConsent();
 }
 
 async function saveConnection(): Promise<void> {
@@ -103,11 +144,6 @@ async function saveConnection(): Promise<void> {
       "An API key is required for this provider.";
     return;
   }
-  if (spec.consent_required && !form.consent) {
-    store.state.settingsMessage =
-      "Cloud consent is required for this provider.";
-    return;
-  }
   saving.value = true;
   try {
     await store.saveProviderConnection({
@@ -117,6 +153,10 @@ async function saveConnection(): Promise<void> {
       api_key: form.key || null,
       cloud_consent: !!form.consent,
       clear_key: !!form.clearKey,
+      consent_prompt: !!form.consentPrompt,
+      consent_history: !!form.consentHistory,
+      consent_company_content: !!form.consentCompany,
+      consent_live_result: !!form.consentLive,
     });
     cancelForm();
   } catch (err) {
@@ -296,8 +336,8 @@ async function addModel(connection: ProviderConnection): Promise<void> {
                           : "No key needed"
                     }}
                   </span>
-                  <span v-if="connection.cloud_consent" class="cp-badge">
-                    Cloud consent
+                  <span class="cp-badge">
+                    {{ consentLabel(connection) }}
                   </span>
                   <span
                     :class="
@@ -502,24 +542,89 @@ async function addModel(connection: ProviderConnection): Promise<void> {
                   Remove the saved key and stop using this connection.
                 </span>
               </label>
-              <label
+              <div
                 v-if="selectedSpec.consent_required"
-                class="cp-settings-consent"
+                class="cp-consent-section"
               >
-                <input
-                  type="checkbox"
-                  :checked="form.consent"
-                  @change="
-                    form.consent = ($event.target as HTMLInputElement).checked
-                  "
-                />
-                <span>
-                  I understand my questions, conversation history and retrieved
-                  company content will be sent to this provider using my key.
-                  This may leave my network. Deleting or clearing the key
-                  revokes it for later requests.
-                </span>
-              </label>
+                <div class="cp-settings-form-title">Cloud data consent</div>
+                <label class="cp-settings-consent">
+                  <input
+                    type="checkbox"
+                    :checked="form.consent"
+                    @change="
+                      form.consent = ($event.target as HTMLInputElement).checked
+                    "
+                  />
+                  <span>
+                    Allow this connection to process data in the cloud.
+                  </span>
+                </label>
+                <p class="cp-settings-warning">
+                  When enabled, only the classes you select leave this machine
+                  to {{ selectedSpec.label || selectedProvider }}. Secrets are
+                  never sent and have no toggle. All classes are off by
+                  default.
+                </p>
+                <div class="cp-consent-grid">
+                  <label class="cp-settings-consent">
+                    <input
+                      type="checkbox"
+                      :disabled="!form.consent"
+                      :checked="form.consentPrompt"
+                      @change="
+                        form.consentPrompt = (
+                          $event.target as HTMLInputElement
+                        ).checked
+                      "
+                    />
+                    <span>Prompt text</span>
+                  </label>
+                  <label class="cp-settings-consent">
+                    <input
+                      type="checkbox"
+                      :disabled="!form.consent"
+                      :checked="form.consentHistory"
+                      @change="
+                        form.consentHistory = (
+                          $event.target as HTMLInputElement
+                        ).checked
+                      "
+                    />
+                    <span>Conversation history</span>
+                  </label>
+                  <label class="cp-settings-consent">
+                    <input
+                      type="checkbox"
+                      :disabled="!form.consent"
+                      :checked="form.consentCompany"
+                      @change="
+                        form.consentCompany = (
+                          $event.target as HTMLInputElement
+                        ).checked
+                      "
+                    />
+                    <span>Company documents/code</span>
+                  </label>
+                  <label class="cp-settings-consent">
+                    <input
+                      type="checkbox"
+                      :disabled="!form.consent"
+                      :checked="form.consentLive"
+                      @change="
+                        form.consentLive = (
+                          $event.target as HTMLInputElement
+                        ).checked
+                      "
+                    />
+                    <span>Live ERP results</span>
+                  </label>
+                </div>
+                <p class="cp-settings-form-note">
+                  Current state: {{ form.consent ? "Cloud consent on" : "Cloud: off" }}.
+                  Turning the master switch off stops future calls; an
+                  in-flight call is not retroactively blocked.
+                </p>
+              </div>
               <div class="cp-settings-form-note">
                 {{
                   selectedSpec.base_required

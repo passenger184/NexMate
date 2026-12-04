@@ -63,6 +63,14 @@ const modelConfiguration = () => ({
       provider: "litellm_proxy",
       has_key: true,
       cloud_consent: true,
+      consent: {
+        master: true,
+        prompt: true,
+        history: false,
+        company_content: true,
+        live_result: false,
+      },
+      data_classes: ["prompt", "company_content"],
       active_model: "deepseek-chat",
       last_test_status: "connected",
       last_test_at: "2026-11-28T00:00:00",
@@ -348,6 +356,130 @@ describe("provider settings (BYOK)", () => {
     const body = routeBody(call![1]);
     expect(body.config_id).toBeNull();
     expect(body.model_id).toBeNull();
+    fx.unmount();
+  });
+
+it("Desk cloud consent defaults to off and disables every class", async () => {
+    const fx = await desk();
+    await openAnthropicForm(fx);
+    const form = fx.q(".cp-settings-form");
+    const master = form.querySelector<HTMLInputElement>(
+      ".cp-consent-section > .cp-settings-consent input",
+    );
+    expect(master).not.toBeNull();
+    expect(master!.checked).toBe(false);
+    const classes = Array.from(
+      form.querySelectorAll<HTMLInputElement>(".cp-consent-grid input"),
+    );
+    expect(classes).toHaveLength(4);
+    expect(classes.every((input) => !input.checked)).toBe(true);
+    expect(classes.every((input) => input.disabled)).toBe(true);
+    expect(form.textContent).toContain("Cloud data consent");
+    expect(form.textContent).toContain("Anthropic");
+    expect(form.textContent).toContain("Secrets are never sent");
+    fx.unmount();
+  });
+
+  it("Desk saves a cloud connection with consent off", async () => {
+    const fx = await desk();
+    await openAnthropicForm(fx);
+    const form = fx.q(".cp-settings-form");
+    const inputs = form.querySelectorAll<HTMLInputElement>(".cp-settings-input");
+    typeInto(inputs[0], "Claude");
+    typeInto(inputs[1], SYNTHETIC_KEY);
+    const before = fx.calls.length;
+    fx.q<HTMLButtonElement>(".cp-settings-save").click();
+    await fx.settle(30);
+    const save = fx.calls
+      .slice(before)
+      .find(([url]) => url === apiUrl("save_provider_connection"));
+    expect(save).toBeDefined();
+    const body = routeBody(save![1]);
+    expect(body.cloud_consent).toBe(false);
+    expect(body.consent_prompt).toBe(false);
+    expect(body.consent_history).toBe(false);
+    expect(body.consent_company_content).toBe(false);
+    expect(body.consent_live_result).toBe(false);
+    fx.unmount();
+  });
+
+  it("Desk cloud consent sends the selected classes only", async () => {
+    const fx = await desk();
+    await openAnthropicForm(fx);
+    const form = fx.q(".cp-settings-form");
+    const inputs = form.querySelectorAll<HTMLInputElement>(".cp-settings-input");
+    typeInto(inputs[0], "Claude");
+    typeInto(inputs[1], SYNTHETIC_KEY);
+    const master = form.querySelector<HTMLInputElement>(
+      ".cp-consent-section > .cp-settings-consent input",
+    );
+    master!.checked = true;
+    master!.dispatchEvent(new Event("change", { bubbles: true }));
+    await fx.settle();
+    const classes = Array.from(
+      form.querySelectorAll<HTMLInputElement>(".cp-consent-grid input"),
+    );
+    expect(classes.every((input) => !input.disabled)).toBe(true);
+    classes[0].checked = true;
+    classes[0].dispatchEvent(new Event("change", { bubbles: true }));
+    classes[2].checked = true;
+    classes[2].dispatchEvent(new Event("change", { bubbles: true }));
+    const before = fx.calls.length;
+    fx.q<HTMLButtonElement>(".cp-settings-save").click();
+    await fx.settle(30);
+    const save = fx.calls
+      .slice(before)
+      .find(([url]) => url === apiUrl("save_provider_connection"));
+    expect(save).toBeDefined();
+    const body = routeBody(save![1]);
+    expect(body.cloud_consent).toBe(true);
+    expect(body.consent_prompt).toBe(true);
+    expect(body.consent_history).toBe(false);
+    expect(body.consent_company_content).toBe(true);
+    expect(body.consent_live_result).toBe(false);
+    fx.unmount();
+  });
+
+  it("Desk edit form restores the saved class selection", async () => {
+    const fx = await desk();
+    await openSettings(fx);
+    const item = fx.qa(".cp-settings-item")[1];
+    const edit = Array.from(
+      item.querySelectorAll<HTMLButtonElement>(".cp-settings-action"),
+    ).find((action) => (action.textContent || "").trim() === "Edit");
+    expect(edit).toBeDefined();
+    edit!.click();
+    await fx.settle(30);
+    const form = fx.q(".cp-settings-form");
+    const master = form.querySelector<HTMLInputElement>(
+      ".cp-consent-section > .cp-settings-consent input",
+    );
+    expect(master!.checked).toBe(true);
+    const classes = Array.from(
+      form.querySelectorAll<HTMLInputElement>(".cp-consent-grid input"),
+    );
+    expect(classes.map((input) => input.checked)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    fx.unmount();
+  });
+
+  it("Desk shows the active cloud data state in chat", async () => {
+    const fx = await desk();
+    const label = fx.q(".cp-cloudstate");
+    expect(label).not.toBeNull();
+    expect(label.textContent).toContain("Cloud: prompts + company docs/code");
+    fx.unmount();
+  });
+
+  it("Desk connection badge shows the per-class cloud state", async () => {
+    const fx = await desk();
+    await openSettings(fx);
+    const item = fx.qa(".cp-settings-item")[1];
+    expect(item.textContent).toContain("Cloud: prompts + company docs/code");
     fx.unmount();
   });
 

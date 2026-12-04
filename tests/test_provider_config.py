@@ -30,6 +30,10 @@ class Doc:
         self.provider = None
         self.api_key = None
         self.cloud_consent = 0
+        self.consent_prompt = 0
+        self.consent_history = 0
+        self.consent_company_content = 0
+        self.consent_live_result = 0
         self.consent_at = None
         self.active_model = None
         self.last_test_at = None
@@ -128,9 +132,9 @@ class ProviderConfigTest(unittest.TestCase):
         self.pc = module
 
     def connect(self, provider="ollama", key=None, consent=False, name=None,
-                label="Local"):
+                label="Local", **classes):
         return self.pc.save_connection(USER, SITE, name, label, provider,
-                                       key, consent, False)
+                                       key, consent, False, **classes)
 
     def test_settings_summary_matrix_and_endpoints(self):
         from rag import providers
@@ -153,15 +157,39 @@ class ProviderConfigTest(unittest.TestCase):
         self.assertEqual(payload["base_url"], "http://ollama:11434")
         self.assertIsNone(payload["api_key"])
         self.assertFalse(payload["cloud_consent"])
+        self.assertEqual(payload["data_classes"], [])
 
-    def test_cloud_requires_key_and_consent(self):
-        with self.assertRaises(self.pc.ProviderConfigError):
-            self.connect("openai", key="sk-x", consent=False)
+    def test_cloud_key_required_and_consent_defaults_off(self):
         with self.assertRaises(self.pc.ProviderConfigError):
             self.connect("openai", key=None, consent=True)
-        result = self.connect("openai", key="sk-secret", consent=True)
+        result = self.connect("openai", key="sk-secret")
         self.assertTrue(result["has_key"])
+        self.assertFalse(result["cloud_consent"])
+        self.assertEqual(result["data_classes"], [])
+        self.assertFalse(result["consent"]["master"])
         self.assertNotIn("sk-secret", json.dumps(result))
+
+    def test_cloud_per_class_consent_and_revocation(self):
+        result = self.connect(
+            "openai", key="sk-secret", consent=True,
+            consent_prompt=True, consent_company_content=True,
+        )
+        self.pc.save_model(USER, SITE, result["id"], "gpt-4o-mini", "", True)
+        self.pc.set_active(USER, SITE, result["id"], "gpt-4o-mini")
+        payload = self.pc.active_payload(USER, SITE)
+        self.assertTrue(payload["cloud_consent"])
+        self.assertEqual(payload["data_classes"], ["prompt", "company_content"])
+        # Turning the master switch off revokes every class on the next call.
+        self.pc.save_connection(
+            USER, SITE, result["id"], "OpenAI", "openai", None, False, False,
+            consent_prompt=True, consent_company_content=True,
+        )
+        payload = self.pc.active_payload(USER, SITE)
+        self.assertFalse(payload["cloud_consent"])
+        self.assertEqual(payload["data_classes"], [])
+        doc = self.pc._owned(result["id"])
+        self.assertEqual(doc.consent_prompt, 0)
+        self.assertEqual(doc.consent_company_content, 0)
 
     def test_local_provider_refuses_key(self):
         with self.assertRaises(self.pc.ProviderConfigError):
@@ -169,9 +197,13 @@ class ProviderConfigTest(unittest.TestCase):
 
     def test_owner_isolation(self):
         result = self.connect()
+        previous = self.frappe.session.user
         self.frappe.session.user = "other@example.com"
-        with self.assertRaises(self.pc.NotOwnedConnection):
-            self.pc.delete_connection(USER, SITE, result["id"])
+        try:
+            with self.assertRaises(self.pc.NotOwnedConnection):
+                self.pc.delete_connection(USER, SITE, result["id"])
+        finally:
+            self.frappe.session.user = previous
 
     def test_clear_key_disables_active_model(self):
         result = self.connect("openai", key="sk-secret", consent=True)
@@ -212,6 +244,14 @@ class ProviderConfigTest(unittest.TestCase):
         self.pc.set_active(USER, SITE, result["id"], "a")
         self.frappe.settings.allow_user_model_configs = 0
         self.assertIsNone(self.pc.active_payload(USER, SITE))
+
+    def test_probe_does_not_require_cloud_consent(self):
+        result = self.connect("openai", key="sk-secret")
+        payload = self.pc.connection_payload(USER, SITE, result["id"])
+        self.assertEqual(payload["provider"], "openai")
+        self.assertFalse(payload["cloud_consent"])
+        self.assertEqual(payload["api_key"], "sk-secret")
+        self.assertNotIn("sk-secret", json.dumps(result))
 
     def test_missing_admin_endpoint_blocks_connection(self):
         self.frappe.settings.custom_openai_base_url = ""
