@@ -1,3 +1,17 @@
+## 2026-12-04 — Per-class cloud consent, legacy code-edit retirement and P1 batch
+
+Implemented and merged the first owner-approved roadmap batch.
+
+**P0-2/P0-3 (PR #10, merge `b2955bc`):** cloud BYOK connections now have a master consent switch plus four independent class switches (prompt, history, company docs/code, live ERP), all default off. The key is not consent; saving with the master off is valid but chat refuses until the needed class is enabled. Local providers require no consent; the server-default cloud provider has no implicit grant. The gateway sends only selected classes; inference enforces at the single egress boundary, provider-scoped and next-call revocable; the active BYOK key is secret-scanned. UI adds the consent section, connection badge and compact chat label. Existing connections migrate all-off. Docs/ADR/OpenSpec updated.
+
+**P0-1 (PR #11, merge `dcfb345`):** removed the Desk-facing M5 code-edit methods and executor/root/Git helpers, including `force_uncertain`. The standalone preview uses `tools/edit.py` directly (root scope, clean tree, tracked-not-ignored, explicit confirmation, one-file commit). Negative tests cover absent methods, GET rejection, path escape and no test hook. Spec deltas reconciled the retired surface.
+
+**P1 batch (PR #12, merge `a82dd93`):** confidence reads the active BM25 generation; default telemetry removes `refined_question`/`intent_topic` and audit redaction covers provider key env names; Desk turns receive installed Frappe/ERPNext versions from the control plane with a live-only preamble and no shared lookup; role-derived developers get read-only code search/explain on Desk while employees are denied and no edit/commit path exists; code excerpts require `company_content` consent; credential/auth-store paths are refused by file reads; OpenSpec 9.4 and code-route records reconciled.
+
+**Evidence:** final local main (`a82dd93`) Python **1054 OK / 1 skipped**; frontend **184/184**; `vue-tsc` clean; Vite build clean; legacy harness **134/0**; OpenSpec **5/0 changes, 18/0 specs** strict. Independent code and security reviews PASS after fixes (history-bearing classifier consent, spec drift, shared version lookup, fail-closed legacy recheck). GitHub Actions remains account-billing-blocked, so PR checks fail with zero steps; merges used local suites plus independent review. No live Frappe/Docker environment was available for the DocType migration or real Desk consent UI; that remains a gated verification step. No production write or organizational cloud grant.
+
+**Next:** P2 batch in dependency order; P2-1 held-out evaluation requires a real held-out set before any quality claim.
+
 ## 2026-12-04 — Read-only engineering takeover audit
 
 Created the `NEXMATE_EXPERTISE/` knowledge base (23 notes + index) from a read-only source audit at `a2c7a0e`. No product code, runtime configuration, dependency, data, Docker resource or external account was changed. Required deliverables: `RESEARCH/TAKEOVER_AUDIT.md` and `ARCHITECTURE/ENGINEERING_ROADMAP.md`.
