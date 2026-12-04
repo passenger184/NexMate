@@ -53,7 +53,7 @@ The same defect affects the BYOK methods: `save_provider_connection`, `delete_pr
 
 ### SEC-05 — MEDIUM: telemetry can contain user content
 
-**Evidence (V):** the orchestrate log line includes `intent_topic` and `refined_question` (`service/main.py:914-933`; streamed variant `:741-760`), although the comment says "decision metadata only". The refined question is derived from the user's message and history.
+**Evidence (V, fixed 2026-12-04):** the orchestrate log line previously included `intent_topic` and `refined_question` (`service/main.py`); both were removed in P1-4. The default line now carries decision metadata only.
 
 **Impact:** company identifiers or sensitive wording can enter application logs with weaker retention/access controls than the audit ledger. `SECURITY.md` says secrets are excluded; content is not necessarily a secret, but privacy policy should be explicit.
 
