@@ -977,8 +977,14 @@ def execute_proposal(proposal_id: str, actor: str | None = None, site: str | Non
                 raise ProposalError("permission_denied", "Permission denied on recheck")
         except ProposalError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            # Fail closed if the permission recheck itself is unavailable. The
+            # legacy M5 HTTP surface is retired; this guard prevents a future
+            # re-exposure from treating an errored check as permission.
+            raise ProposalError(
+                "permission_denied",
+                "Permission recheck unavailable; execution denied",
+            ) from exc
         # Advisory lock via DB? Use select for update already held; check preconditions
         pre = d.get("preconditions") or {}
         # Check target precondition (e.g., expected_version)

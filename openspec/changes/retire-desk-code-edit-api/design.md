@@ -2,7 +2,7 @@
 
 ## Baseline
 
-Branch `feat/retire-legacy-code-edit-api`, parent `18be656` (per-class consent).
+Branch `feat/retire-legacy-code-edit-api`, parent `d463de1` (per-class consent follow-up).
 Owner-approved roadmap P0-1, 2026-12-04.
 
 ## Locked decisions

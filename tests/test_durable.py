@@ -152,7 +152,7 @@ class DurableExecutionTest(unittest.TestCase):
     def test_uncertain_not_blindly_replayed(self):
         p = proposals.create_proposal(
             operation="code_edit", target="uncertain.py", payload="x", reason="r",
-            preconditions={"force_uncertain": True})
+            preconditions={"simulate_uncertain_executor": True})
         proposals.approve_proposal(p["proposal_id"])
         # Executor that simulates timeout -> uncertain
         def _uncertain(proposal):
