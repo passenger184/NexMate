@@ -1094,3 +1094,36 @@ consent and would bypass the UI.
 - Production writes remain **DENIED/PENDING**; cloud/provider consent remains
   **NO GRANT** at the organizational level. These switches are per-user
   authorizations for one connection, not a system-wide grant.
+
+## [2026-12-04] Retire the Desk-facing legacy M5 code-edit API
+
+**Status:** Accepted and implemented — owner-approved 2026-12-04 (roadmap
+P0-1).
+
+**Decision:** The Frappe app SHALL NOT expose `create_tool_proposal`,
+`approve_tool_proposal`, `reject_tool_proposal`, `get_tool_proposal` or
+`execute_tool_proposal`, and SHALL NOT contain the `_get_code_root`,
+`_resolve_in_root`, `_git_in` or executor branch that wrote and committed a
+file from a session proposal. The standalone preview's `tools/edit.py` flow is
+retained: project-root scoped, clean-tree, tracked-not-ignored, explicit
+`confirmed=true`, one-file atomic commit. The Desk chat code route remains
+denied. The legacy internal `proposals.py` create/approve/execute functions are
+retained only for offline regression tests and are not an HTTP or inference
+surface; they must not be re-exposed without a new approved change.
+
+**Why:** The M5 methods were reachable by any authenticated session without a
+developer-role check, were state-changing GETs, and their default executor root
+was the NexMate app repository. Execution was Administrator-only and
+owner-bound because of a malformed permission call, so no normal-user RCE was
+demonstrated, but the unguarded API and GET surface were unacceptable. Two
+write authority models must not coexist.
+
+**Consequences:** The preview `/tools/propose_edit` and `/tools/apply_edit`
+use `tools/edit.py` directly; no Frappe proposal store or audit is involved.
+The Desk `api` module has no code-edit method. Existing M5 code-edit rows, if
+any, are historical and not executable through the removed API. The normalized
+business-write lifecycle is unchanged. Production writes remain
+**DENIED/PENDING**.
+
+**Provenance:** Owner mandate 2026-12-04, roadmap P0-1; implementation and
+negative tests in the same change.

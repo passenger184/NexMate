@@ -533,6 +533,15 @@ def _frappe_datetime_utc(expiry_ts: float):
 # ---------------------------------------------------------------------------
 # Public API — durable lifecycle
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Legacy M5 code-edit lifecycle (internal only)
+#
+# The Desk-facing HTTP methods were removed on 2026-12-04. This module's
+# legacy create/approve/execute functions are retained only for offline
+# regression tests of the durable/audit helpers; inference no longer imports
+# them (the standalone preview uses tools/edit.py). They are not a product
+# surface and must not be re-exposed without a new approved change.
+# ---------------------------------------------------------------------------
 def create_proposal(
     operation: str,
     target: str,
