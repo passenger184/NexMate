@@ -160,6 +160,30 @@ class IntentValidationTest(unittest.TestCase):
             self.assertEqual(with_scope["write_intent"]["doctype"], "Customer")
 
 
+    def test_intent_classes_follow_the_answer_sources(self):
+        cases = [
+            ([{"source_type": "public_doc"}], "rag", ("prompt",)),
+            ([{"source_type": "company_doc"}], "rag",
+             ("prompt", "company_content")),
+            ([], "erpnext", ("prompt", "live_result")),
+        ]
+        for sources, route, expected in cases:
+            with self.subTest(route=route, sources=sources):
+                routed = {"answer": "a", "sources": sources,
+                          "confidence": "high", "route": route,
+                          "route_how": "classifier"}
+                with mock.patch.object(orchestrator, "_route_question",
+                                       return_value=dict(routed)), \
+                        mock.patch.object(orchestrator,
+                                          "extract_write_intent",
+                                          return_value=None) as extract:
+                    orchestrator.handle_question(
+                        "create a customer",
+                        write_scope={"schema_version": 1,
+                                     "policy_version": "x"})
+                extract.assert_called_once()
+                self.assertEqual(extract.call_args.args[2], expected)
+
     def test_cue_synonyms_trigger_extraction(self):
         for question in (
                 "make a customer named Acme",

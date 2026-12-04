@@ -442,6 +442,16 @@ class FrappeGatewayTest(unittest.TestCase):
                 self.warnings.assert_called_with("gateway_upstream_http_error")
         self.assertEqual(self.client.post.call_count, 9)
 
+    def test_stream_egress_error_code_is_not_retried(self) -> None:
+        self.response.headers = {"content-type": "application/x-ndjson"}
+        self.response.iter_content.side_effect = lambda **kwargs: iter([
+            b'{"kind":"egress_error","code":"cloud_consent_required"}\n'])
+        status, payload = self.api._consume_stream(
+            self.response, "synthetic-user", "NM-00001", KEY,
+            {"mode": "employee"})
+        self.assertEqual((status, payload),
+                         ("egress_error", "cloud_consent_required"))
+
     def test_unknown_403_body_is_still_generic(self) -> None:
         self.response.status_code = 403
         self.response.iter_content.side_effect = lambda **kwargs: iter([

@@ -721,9 +721,12 @@ def _classify_with_llm(question: str,
             raise ValueError(f"unusable route: {text[:120]}")
         return route
 
+    classifier_classes = (("prompt", "history") if history
+                          else ("prompt",))
     try:
-        return _parse(generator._complete(messages, purpose="nlu",
-                                          data_classes=("prompt",))), "classifier"
+        return _parse(generator._complete(
+            messages, purpose="nlu", data_classes=classifier_classes
+        )), "classifier"
     except Exception:
         pass
     try:
@@ -734,8 +737,9 @@ def _classify_with_llm(question: str,
                 'Output ONLY the raw JSON object, e.g. {"route": "rag"}. '
                 "No prose, no explanations, no code fences."},
         ]
-        return _parse(generator._complete(corrective, purpose="nlu",
-                                          data_classes=("prompt",))), "classifier"
+        return _parse(generator._complete(
+            corrective, purpose="nlu", data_classes=classifier_classes
+        )), "classifier"
     except Exception:
         return "rag", "default"
 
@@ -1496,10 +1500,14 @@ def _parse_intent_payload(text: object) -> dict[str, Any] | None:
         return None
 
 
-def extract_write_intent(question: str, answer: str) -> dict[str, Any] | None:
+def extract_write_intent(question: str, answer: str,
+                         data_classes: tuple[str, ...] | None = None
+                         ) -> dict[str, Any] | None:
     """One bounded extraction call; any failure yields no intent.
 
     The model output is data, never authority. No write is executed here.
+    ``data_classes`` defaults to the conservative four-class set for direct
+    callers; the orchestrator passes only the classes present in the answer.
     """
     if not isinstance(question, str) or not isinstance(answer, str):
         return None
@@ -1517,10 +1525,9 @@ def extract_write_intent(question: str, answer: str) -> dict[str, Any] | None:
             timeout=20,
             num_retries=0,
             purpose="write_intent",
-            # The answer may quote company documents or live ERP data, so
-            # every applicable class is checked rather than prompt/history
-            # alone.
-            data_classes=("prompt", "history", "company_content", "live_result"),
+            data_classes=(data_classes or
+                          ("prompt", "history", "company_content",
+                           "live_result")),
         )
     except Exception:
         return None
@@ -1552,7 +1559,18 @@ def handle_question(
     if (write_scope is not None
             and result.get("route") in ("rag", "erpnext")
             and result.get("confidence") == "high"):
-        intent = extract_write_intent(question, result.get("answer", ""))
+        source_types = {
+            str(source.get("source_type") or "")
+            for source in result.get("sources", [])
+            if isinstance(source, dict)
+        }
+        classes = ["prompt"]
+        if source_types & {"our_code", "company_doc", "resolved_issue"}:
+            classes.append("company_content")
+        if result.get("route") == "erpnext":
+            classes.append("live_result")
+        intent = extract_write_intent(
+            question, result.get("answer", ""), tuple(classes))
         if intent is not None:
             result = dict(result)
             result["write_intent"] = intent

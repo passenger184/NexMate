@@ -498,6 +498,13 @@ def _consume_stream(response, user: str, conversation_id: str,
                     })
                     logger.warning("gateway_stream_provider_error")
                     return ("provider_error", code)
+                elif kind == "egress_error":
+                    code = event.get("code")
+                    if code not in SAFE_EGRESS_ERROR_CODES:
+                        logger.warning("gateway_stream_protocol_error")
+                        return ("retry", stats)
+                    logger.warning("gateway_stream_egress_error")
+                    return ("egress_error", code)
                 elif kind == "error":
                     logger.warning("gateway_stream_peer_error")
                     return ("retry", stats)
@@ -982,6 +989,9 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
             elif status == "read_request":
                 result = {"_read_request": payload}
             elif status == "provider_error":
+                logger.warning(payload)
+                frappe.throw(_egress_error_message(payload))
+            elif status == "egress_error":
                 logger.warning(payload)
                 frappe.throw(_egress_error_message(payload))
             elif status == "error":

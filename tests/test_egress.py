@@ -310,6 +310,20 @@ class ModelConfigGrantTest(unittest.TestCase):
         self.assertIsNone(result)
         self.providers.completion.assert_not_called()
 
+    def test_route_classifier_with_history_requires_history_class(self) -> None:
+        import orchestrator
+        config = self.ModelConfig(
+            provider="openai", model="gpt-4o-mini", api_key="sk-live-123",
+            cloud_consent=True, data_classes=("prompt",))
+        token = self.generator._MODEL_CONFIG.set(config)
+        try:
+            route, how = orchestrator._classify_with_llm(
+                "what about that?", [{"role": "user", "content": "prior"}])
+        finally:
+            self.generator._MODEL_CONFIG.reset(token)
+        self.assertEqual((route, how), ("rag", "default"))
+        self.providers.completion.assert_not_called()
+
     def test_generation_requires_company_class_only_for_company_chunks(self) -> None:
         chunk = {"title": "Manual", "section": "Intro", "text": "Synthetic.",
                  "source_type": "public_doc"}

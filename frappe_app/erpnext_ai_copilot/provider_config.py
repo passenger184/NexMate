@@ -318,6 +318,10 @@ def active_payload(user: str, site: str) -> dict | None:
             key_name for key_name in CONSENT_CLASSES
             if bool(getattr(doc, CONSENT_FIELDS[key_name], 0))
         ]
+    if spec["consent_required"] and not master:
+        # The key is not consent. Do not put it in an envelope that cannot
+        # use it; the gateway refuses the turn with a settings message.
+        key = None
     return {
         "provider": provider,
         "model": model_id,

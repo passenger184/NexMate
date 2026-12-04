@@ -692,6 +692,12 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             sink.events.put(("control", {"kind": "provider_error",
                                         "code": exc.code}))
             return
+        except EgressDenied as exc:
+            # Consent/egress refusal: pass only the bounded safe code so the
+            # gateway can show the consent message instead of a generic retry.
+            sink.events.put(("control", {"kind": "egress_error",
+                                        "code": exc.code}))
+            return
         except Exception:
             # Generation/routing failure: emit a control event with no
             # detail and no message text; the caller retries buffered.
