@@ -344,7 +344,8 @@ def retrieve(question: str, k: int | None = None,
     return results
 
 
-def classify_confidence(chunks: list[dict[str, Any]], question: str) -> str:
+def classify_confidence(chunks: list[dict[str, Any]], question: str,
+                        generation: str | None = None) -> str:
     """Map hybrid retrieval results to the API's confidence signal.
 
     Bands (thresholds in config.py, calibrated against measured
@@ -363,7 +364,11 @@ def classify_confidence(chunks: list[dict[str, Any]], question: str) -> str:
     """
     if not chunks:
         return "no_match"
-    keyword_index = get_keyword_index()
+    # Use the SAME generation the chunks came from. The legacy fallback is
+    # only for pre-generation callers and is explicit via ``generation=None``.
+    if generation is None and chunks:
+        generation = str(chunks[0].get("generation") or "") or None
+    keyword_index = get_keyword_index(generation)
     unseen = keyword_index.unseen_query_terms(question)
     top = max(c["score"] for c in chunks)
     if unseen and top < config.CONFIDENCE_HIGH_MIN_SIMILARITY:
