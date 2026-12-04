@@ -294,7 +294,7 @@ def locate_and_explain(description: str) -> dict[str, Any]:
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_content},
     ]
-    answer = _complete(messages)
+    answer = _complete(messages, data_classes=("prompt", "company_content"))
 
     ungrounded = _ungrounded_identifiers(answer, [
         {"text": p} for p in passages
@@ -310,7 +310,7 @@ def locate_and_explain(description: str) -> dict[str, Any]:
                 f"structure and `path` + line-number citations."
             )},
         ]
-        answer = _complete(messages)
+        answer = _complete(messages, data_classes=("prompt", "company_content"))
 
     return {
         "located": True,

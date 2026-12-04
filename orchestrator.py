@@ -1211,20 +1211,11 @@ def _handle_question_inner(
                     tag["refined_question"] = condensed
             route, how = decide_route(question, history)
 
-    # Route-level gate for operations that stay denied on the gateway path.
-    # `code` remains denied outright. `erpnext` is NOT denied here: authorized
-    # business reads and capability-gated metadata are authorized in the Frappe
-    # control plane, so the turn is allowed to reach the control plane and be
-    # refused or served there (design D3, D9).
-    if gateway_attributed and route == "code":
-        return {
-            "answer": DESK_CHAT_UNAVAILABLE,
-            "sources": [],
-            "confidence": "low",
-            "route": route,
-            "route_how": how + "+desk-chat-denied",
-        }
-
+    # `code` is a read-only search/explain route. On the Desk path it is
+    # available ONLY to a role-derived developer capability; the employee
+    # denial in the code branch below still applies, and no edit/commit route
+    # is reachable from Desk. `erpnext` reaches the control plane so business
+    # reads and metadata can be authorized there (design D3, D9).
     if route == "code":
         if mode == "employee":
             # Least privilege: the code agent is developer-only.

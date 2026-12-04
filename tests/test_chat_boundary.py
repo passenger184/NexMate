@@ -273,20 +273,28 @@ class ChatBoundaryTest(unittest.TestCase):
                         self.assertEqual(response.json(), {"detail": "gateway_credential_required"})
             self.assertEqual(self.post().status_code, 200)
 
-    def test_forced_routes_in_both_personas(self) -> None:
-        # `code` stays denied pre-entry in both personas: file search, edit,
-        # approval and reset never reach the control plane.
+    def test_forced_code_route_is_developer_only(self) -> None:
+        # `code` is read-only search/explain. An employee is denied before any
+        # tool; a role-derived developer may use it, but no edit/commit route is
+        # reachable from Desk.
         for mode, question in itertools.product(
                 ("developer", "employee"),
-                ("What files are in this project?", "Read this file",
-                 "Approve the edit", "Reset my session")):
+                ("Read this file", "Approve the edit", "Reset my session")):
             with mock.patch.object(orchestrator, "_understand_with_llm", return_value=NLU_TASK), \
-                    mock.patch.object(orchestrator, "decide_route", return_value=("code", "classifier")):
+                    mock.patch.object(orchestrator, "decide_route", return_value=("code", "classifier")), \
+                    mock.patch.object(orchestrator.explain, "locate_and_explain",
+                                      return_value={"located": False}) as explain:
                 response = self.post(dict(ENVELOPE, question=question, mode=mode))
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
-            self.assertEqual(data["answer"], orchestrator.DESK_CHAT_UNAVAILABLE)
-            self.assertEqual(data["route_how"], "classifier+desk-chat-denied")
+            if mode == "employee":
+                self.assertEqual(data["answer"], orchestrator.EMPLOYEE_OUT_OF_SCOPE)
+                self.assertEqual(data["route_how"], "classifier+denied")
+                explain.assert_not_called()
+            else:
+                self.assertEqual(data["route"], "code")
+                self.assertEqual(data["answer"], orchestrator.NO_ANSWER)
+                explain.assert_called_once()
             self.assertEqual(data["confidence"], "low")
             self.assertEqual(data["sources"], [])
         self.retrieve.assert_not_called()
@@ -311,15 +319,16 @@ class ChatBoundaryTest(unittest.TestCase):
         self.retrieve.assert_not_called()
         self.generate.assert_not_called()
 
-    def test_troubleshooting_and_degraded_routes_are_denied(self) -> None:
-        for mode in ("employee", "developer"):
-            cases = ((dict(NLU_TASK, kind="troubleshoot"), "Traceback: ValueError: failure"),
-                     (None, "Where is it implemented in this project?"))
-            for nlu, question in cases:
-                with mock.patch.object(orchestrator, "_understand_with_llm", return_value=nlu):
-                    response = self.post(dict(ENVELOPE, question=question, mode=mode))
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertTrue(response.json()["route_how"].endswith("+desk-chat-denied"))
+    def test_employee_troubleshooting_and_degraded_paths_are_denied(self) -> None:
+        cases = ((dict(NLU_TASK, kind="troubleshoot"), "Traceback: ValueError: failure"),
+                 (None, "Where is it implemented in this project?"))
+        for nlu, question in cases:
+            with mock.patch.object(orchestrator, "_understand_with_llm", return_value=nlu):
+                response = self.post(dict(ENVELOPE, question=question,
+                                          mode="employee"))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn(response.json()["route"], ("code", "clarify"))
+            self.assertNotIn("desk-chat-denied", response.json()["route_how"])
         self.retrieve.assert_not_called()
 
     def test_followup_rewrites_cannot_change_scope(self) -> None:
@@ -334,7 +343,8 @@ class ChatBoundaryTest(unittest.TestCase):
                 mock.patch.object(orchestrator, "decide_route", return_value=("code", "classifier")):
             response = self.post(history_payload)
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["route_how"].endswith("+desk-chat-denied"))
+        self.assertTrue(response.json()["route_how"].endswith("+denied"))
+        self.assertIn("employee mode", response.json()["answer"])
         self.assertGreaterEqual(self.condense.call_count, 2)
         self.retrieve.assert_not_called()
 
