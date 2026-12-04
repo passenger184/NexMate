@@ -17,6 +17,7 @@ from tools.files import (
     BinaryFileError,
     FileTooLargeError,
     NotAFileError,
+    SensitiveFileError,
     read_project_file,
 )
 from tools.pathsafe import PathOutsideRootError, resolve_in_project
@@ -104,6 +105,13 @@ class TestReadProjectFile(PathSafeTestBase):
     def test_directory_read_rejected(self) -> None:
         with self.assertRaises(NotAFileError):
             self._read("src")
+
+    def test_credential_paths_rejected(self) -> None:
+        for raw in (".env", ".env.local", ".git/config", "certs/server.pem",
+                    "id_rsa", ".npmrc", "credentials.json"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(SensitiveFileError):
+                    self._read(raw)
 
     def test_traversal_rejected_at_reader_level(self) -> None:
         with self.assertRaises(PathOutsideRootError):

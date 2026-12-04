@@ -23,6 +23,28 @@ class BinaryFileError(Exception):
     """The file is not valid UTF-8 text; refuse rather than guess."""
 
 
+class SensitiveFileError(Exception):
+    """A credential/auth-store path is never readable by this tool."""
+
+
+_SENSITIVE_NAMES = frozenset({
+    ".env", ".npmrc", ".pypirc", "id_rsa", "id_ed25519",
+    "credentials", "credentials.json",
+})
+_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def _is_sensitive(path) -> bool:
+    name = path.name.lower()
+    if ".git" in path.parts:
+        return True
+    if name in _SENSITIVE_NAMES:
+        return True
+    if name.startswith(".env.") and name != ".env.example":
+        return True
+    return any(name.endswith(suffix) for suffix in _SENSITIVE_SUFFIXES)
+
+
 def read_project_file(raw_path: str) -> dict[str, Any]:
     """Read one project file, safely scoped and size-checked.
 
@@ -33,6 +55,10 @@ def read_project_file(raw_path: str) -> dict[str, Any]:
     FileTooLargeError, BinaryFileError.
     """
     safe = resolve_in_project(raw_path)
+    if _is_sensitive(safe):
+        raise SensitiveFileError(
+            f"{raw_path!r} is a credential or auth-store path; refusing to read"
+        )
     if not safe.exists():
         raise FileNotFoundError(f"No such file inside the project: {raw_path!r}")
     if not safe.is_file():

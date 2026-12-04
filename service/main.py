@@ -405,7 +405,8 @@ def tools_read_file(req: ReadFileRequest) -> ReadFileResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (files.NotAFileError, files.BinaryFileError) as exc:
+    except (files.NotAFileError, files.BinaryFileError,
+            files.SensitiveFileError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except files.FileTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc

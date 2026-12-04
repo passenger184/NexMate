@@ -47,12 +47,6 @@ DESK_CHAT_CAPABILITIES = (
     "unavailable in Desk chat."
 )
 
-DESK_CHAT_UNAVAILABLE = (
-    "That operation is unavailable in Desk chat. I can answer questions "
-    "from indexed ERPNext/Frappe documentation and from authorized ERPNext "
-    "records, but cannot search files, make edits or execute approvals."
-)
-
 EMPLOYEE_OUT_OF_SCOPE = (
     "That question needs developer access to this project's source code, "
     "which isn't available in employee mode. Please ask your "
