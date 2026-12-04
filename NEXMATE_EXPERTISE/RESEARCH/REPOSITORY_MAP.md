@@ -85,6 +85,6 @@ Line-count anchors (V, `wc -l` on 2026-12-02): `frappe_app/erpnext_ai_copilot/pr
 
 ## Active OpenSpec state
 
-- `desk-business-write-proposals` — Phase 1B implemented; tasks 9.4 (live migrate) and 10.4–10.5 (future `cur_frm` and decision UI) remain open. The live 2026-11-29 run claims migration and lifecycle evidence while task 9.4 remains unchecked; this inconsistency should be reconciled.
+- `desk-business-write-proposals` — Phase 1B implemented; task 9.4 is intentionally open for a pre-existing site (the 2026-11-29 run used a new disposable site), and 10.4–10.5 are future UI. No task/evidence inconsistency.
 - `migrate-desk-ui-to-vue` — Vue migration delivered; legacy-IIFE removal intentionally deferred (task 0.13 annotated superseded).
 - Everything else is archived. No implementation milestone is active; M7 remains closed with release NOT READY, production writes DENIED/PENDING, cloud consent NO GRANT.

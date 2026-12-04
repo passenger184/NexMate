@@ -36,7 +36,7 @@ The normalized write path, read boundary, metadata gate and frontend HTML bounda
 - Metadata is capability-gated before existence/policy, with a five-field projection and bounds.
 - The normalized write lifecycle implements staging-only policy, protected fields, allowlists, immutable payload/approval hashes, owner/site binding, expiry, idempotency, target locks, uncertain-outcome reconciliation and fail-closed audit.
 - The Vue frontend has one `v-html` sink, an escape-first renderer, same-origin Frappe calls with CSRF, no browser secrets, a fail-closed proposal projection and a read-only proposal card.
-- Active OpenSpec changes: `desk-business-write-proposals` (Phase 1B; tasks 9.4 and 10.4–10.5 open) and `migrate-desk-ui-to-vue` (delivered; legacy removal deferred).
+- Active OpenSpec changes: `desk-business-write-proposals` (Phase 1B; 9.4 is intentionally open for a pre-existing site, 10.4–10.5 for deferred UI) and `migrate-desk-ui-to-vue` (delivered; legacy removal deferred).
 
 ### 2.2 Inventory and runtime verification (V)
 
@@ -164,13 +164,13 @@ Severity is based on potential impact and current evidence. "Potential" means th
 
 ### F-11 — MEDIUM: observability and limits absent
 
-**Evidence:** one JSON log line, no trace/metrics/rate limit; content fields in logs (`service/main.py:914-933`); daemon-thread streaming without cancellation (`:669-706`).
+**Evidence:** one JSON log line, no trace/metrics/rate limit; content fields were removed from default logs on 2026-12-04; daemon-thread streaming without cancellation (`service/main.py:669-706`).
 
 **Recommendation:** trace id, metrics, content-free logs, budgets, cancellation. Roadmap P2-4.
 
 ### F-12 — LOW: OpenSpec/ADR record inconsistencies
 
-**Evidence:** task 9.4 unchecked vs live migrate claim; `migrate-desk-ui-to-vue` delivered but active; no ADR for the code-edit privilege model.
+**Evidence:** `migrate-desk-ui-to-vue` delivered but active; no ADR for the old code-edit privilege model (now retired). Task 9.4 is intentionally open for a pre-existing site; the 2026-11-29 run used a new disposable site, so it is not an inconsistency.
 
 **Recommendation:** reconcile before archive; add the missing ADR or retire the path. Roadmap P1-1/P3-3.
 
