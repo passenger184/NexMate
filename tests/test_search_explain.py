@@ -120,8 +120,9 @@ class TestLocateAndExplain(GitRepoTestBase):
     def test_locates_code_and_passes_excerpts_to_llm(self) -> None:
         captured = {}
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             captured["messages"] = messages
+            captured["kwargs"] = kwargs
             return ("Cause is in `app/worker.py` line 2: raises "
                     "ValidationError.")
 
@@ -138,11 +139,13 @@ class TestLocateAndExplain(GitRepoTestBase):
         user_msg = captured["messages"][1]["content"]
         self.assertIn("raise ValidationError", user_msg)
         self.assertIn("Problem description:", user_msg)
+        self.assertEqual(captured["kwargs"].get("data_classes"),
+                         ("prompt", "company_content"))
 
     def test_ungrounded_answer_triggers_one_retry(self) -> None:
         calls = []
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             calls.append(messages)
             if len(calls) == 1:
                 return "See `totally_made_up_symbol` for details."
@@ -168,7 +171,7 @@ class TestLocateAndExplain(GitRepoTestBase):
         ) + "\n")
         captured = {}
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             captured["user"] = messages[1]["content"]
             return "It is `run_job` in `app/worker.py`."
 
@@ -189,7 +192,7 @@ class TestLocateAndExplain(GitRepoTestBase):
         lines.append("def run_job():\n    pass")
         self._write(long_file, "\n".join(lines) + "\n")
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             return "`run_job` is defined near the end."
 
         with mock.patch("config.PROJECT_ROOT", self.root), \
@@ -251,7 +254,7 @@ class CannedSearchTestBase(unittest.TestCase):
             return {"matches": list(self.CANNED_MATCHES),
                     "total_matches": len(self.CANNED_MATCHES)}
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             captured["messages"] = messages
             return "See `resolve_in_project` in the excerpt."
 
@@ -305,7 +308,7 @@ class TestPromptSelection(CannedSearchTestBase):
 
         captured = {}
 
-        def fake_complete(messages):
+        def fake_complete(messages, **kwargs):
             captured["messages"] = messages
             return "Per `ARCHITECTURE.md` planning."
 

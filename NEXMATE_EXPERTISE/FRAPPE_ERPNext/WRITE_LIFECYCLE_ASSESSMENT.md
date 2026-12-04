@@ -54,11 +54,11 @@ A create uses the `<new>` placeholder in the target lock key (`proposals.py:1962
 
 ### WL-05 — Live evidence is disposable-site only (V, bounded)
 
-The 2026-11-29 run: 11/11 lifecycle tests and 22/22 HTTP checks on a disposable Frappe 16.31.0 / ERPNext 16.33.0 site; real Desk card render. Not verified: multi-process concurrency, request-wrapper rollback timing, process-restart retrieval, pre-existing-site migration, realtime, NLU quality (`progress/CURRENT.md`, 2026-11-29 live entry; `ARCHITECTURE.md:725`; V). The active change still has task 9.4 (live migrate) unchecked while the progress entry claims migration; reconcile the record (WL-06).
+The 2026-11-29 run: 11/11 lifecycle tests and 22/22 HTTP checks on a disposable Frappe 16.31.0 / ERPNext 16.33.0 site; real Desk card render. Not verified: multi-process concurrency, request-wrapper rollback timing, process-restart retrieval, pre-existing-site migration, realtime, NLU quality (`progress/CURRENT.md`, 2026-11-29 live entry; `ARCHITECTURE.md:725`; V). Task 9.4 is intentionally open for a pre-existing site; the 2026-11-29 run used a new disposable site, so it is not an inconsistency.
 
-### WL-06 — OpenSpec task/evidence inconsistency (V, LOW)
+### WL-06 — OpenSpec task/evidence record (V, resolved)
 
-`openspec/changes/desk-business-write-proposals/tasks.md` shows 9.4 unchecked and 9.6 checked; `progress/CURRENT.md` says the disposable site migrated and the lifecycle passed. One of the records is stale. Fix the task/evidence trail before archive.
+`tasks.md` 9.4 is intentionally open for a pre-existing site; the 2026-11-29 disposable site was newly created, so its migrate is not that task. Not a stale record.
 
 ### WL-07 — No decision/execution UI (V, deferred)
 

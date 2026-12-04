@@ -79,6 +79,25 @@ class AuditLedgerTest(unittest.TestCase):
         self.assertTrue(found[0]["redacted"])
         del os.environ["NEXMATE_SERVICE_KEY"]
 
+    def test_provider_key_env_values_are_redacted(self):
+        os.environ["GEMINI_API_KEY"] = "gemini-synthetic-secret"
+        try:
+            p = proposals.create_proposal(
+                operation="code_edit", target="provider.py", payload="x",
+                diff_preview="d", reason="r")
+            audit.record_audit(
+                correlation=p["correlation"], request_id="provider-redaction",
+                action="tool_call", actor="audit_user", site="audit_site",
+                target="provider.py", outcome="success",
+                details={"note": "value gemini-synthetic-secret"})
+            entries = audit.query_by_correlation(p["correlation"])
+        finally:
+            del os.environ["GEMINI_API_KEY"]
+        found = [e for e in entries if e["request_id"] == "provider-redaction"]
+        self.assertTrue(found)
+        self.assertEqual(found[0]["details"]["note"], "[REDACTED]")
+        self.assertTrue(found[0]["redacted"])
+
     def test_access_restricted(self):
         p = proposals.create_proposal(operation="code_edit", target="access.py", payload="x", diff_preview="d", reason="r")
         corr = p["correlation"]

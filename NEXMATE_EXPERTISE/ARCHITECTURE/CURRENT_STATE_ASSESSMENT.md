@@ -43,7 +43,7 @@ Generations, manifests and rollback exist (`rag/generations.py`). Residual gaps:
 
 ### W7 — No operational budgets or observability
 
-Telemetry is one JSON log line per successful orchestrated turn (`service/main.py:914-933`). There is no trace, metric, rate limit, queue, cancellation propagation or cost budget. Error paths may emit no telemetry. `refined_question` and `intent_topic` can contain user content despite the "decision metadata only" comment. See `ENGINEERING_STANDARDS/OBSERVABILITY_AND_RELIABILITY.md`.
+Telemetry is one JSON log line per successful orchestrated turn (`service/main.py:914-933`). There is no trace, metric, rate limit, queue, cancellation propagation or cost budget. Error paths may emit no telemetry. `refined_question` and `intent_topic` were removed on 2026-12-04; the default line is decision metadata only. See `ENGINEERING_STANDARDS/OBSERVABILITY_AND_RELIABILITY.md`.
 
 ### W8 — Release engineering is unproven
 
@@ -76,7 +76,7 @@ The normalized write path requires the owner to approve their own proposal (`pro
 | TD-17 | No held-out quality set | `progress/BLOCKERS.md:156` | Acceptance cannot be evidenced |
 | TD-18 | RAGAS dead duplicate + missing `import os` | `evaluation/ragas_eval.py:91-130` | Harness bug |
 | TD-19 | Static vs runtime test-count reporting | 883 static vs 992 runtime (discovered per class) | Quote the runtime count; not a defect |
-| TD-20 | Active change task inconsistency (9.4 vs live claim) | `openspec/changes/desk-business-write-proposals/tasks.md` | Auditability |
+| TD-20 | ~~Active change task inconsistency~~ resolved: 9.4 is open only for a pre-existing site | `openspec/changes/desk-business-write-proposals/tasks.md` | Not a defect |
 
 ## Missing capabilities
 

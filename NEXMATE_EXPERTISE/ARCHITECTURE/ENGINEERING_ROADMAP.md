@@ -181,7 +181,7 @@
 
 ## P1-4 — Remove content from default telemetry; expand secret redaction
 
-**Why.** The orchestrate log includes `refined_question` and `intent_topic` (`service/main.py:914-933`); egress/audit secret detection covers only three env names (`rag/egress.py:24-25`, `audit.py:144-148`).
+**Why (implemented 2026-12-04).** The orchestrate log previously included `refined_question` and `intent_topic`; both were removed. Egress/audit secret detection now covers the active BYOK key and all provider key environment names.
 
 **Scope.**
 - Default logs: IDs, route, confidence, latency, token counts, error code; omit raw/derived question text.
@@ -202,7 +202,7 @@
 
 ## P1-5 — Reconcile OpenSpec/ADR records
 
-**Why.** Task 9.4 is unchecked while the progress entry claims a live migrate; the Vue change is delivered but active; no ADR covers the code-edit privilege model.
+**Why.** The Vue change is delivered but active; the old code-edit privilege model lacked an ADR until it was retired; task 9.4 is intentionally open for a pre-existing site.
 
 **Acceptance criteria.**
 1. Every checked task has an evidence link; every claimed live result maps to a task.
@@ -286,7 +286,7 @@
 
 ## P2-4 — Tracing, metrics, budgets, cancellation
 
-**Why.** One JSON log line, no trace/metrics/rate limit, content in logs, daemon-thread streaming without cancellation (`service/main.py:914-933`, `:669-706`).
+**Why.** One JSON log line, no trace/metrics/rate limit, daemon-thread streaming without cancellation (`service/main.py`). Content was removed from default logs on 2026-12-04.
 
 **Acceptance criteria.**
 1. A trace id flows Frappe → inference → provider and is persisted with the turn and audit.

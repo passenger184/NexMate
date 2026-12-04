@@ -140,6 +140,32 @@ def _inference_timeout() -> float | None:
     return float(value)
 
 
+def _site_versions() -> dict[str, str]:
+    """Installed Frappe/ERPNext versions from the local site, never a remote call."""
+    try:
+        from frappe.utils.change_log import get_versions
+        raw = get_versions()
+        if not isinstance(raw, dict):
+            raise ValueError("versions payload")
+        frappe_version = raw.get("frappe", {})
+        erpnext_version = raw.get("erpnext", {})
+        frappe_value = (frappe_version.get("version")
+                        if isinstance(frappe_version, dict) else None)
+        erpnext_value = (erpnext_version.get("version")
+                         if isinstance(erpnext_version, dict) else None)
+        if (isinstance(frappe_value, str) and frappe_value
+                and isinstance(erpnext_value, str) and erpnext_value):
+            return {
+                "frappe": frappe_value[:40],
+                "erpnext": erpnext_value[:40],
+                "status": "live",
+            }
+    except Exception:
+        pass
+    return {"frappe": "unknown", "erpnext": "unknown",
+            "status": "unavailable"}
+
+
 def _user_roles(user: str) -> list[str]:
     """The authenticated user's actual Frappe roles, read live and once.
 
@@ -938,6 +964,9 @@ def ask(question: str, conversation_id: str | None = None) -> dict:
     }
     envelope["scope"] = _authz_scope(
         user, site, envelope["mode"], roles)
+    versions = _site_versions()
+    if versions["status"] == "live":
+        envelope["version_info"] = versions
     # Presence signal only: schema/policy versions, no lists or flags.
     write_scope = _write_scope_signal()
     if write_scope is not None:

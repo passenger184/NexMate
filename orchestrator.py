@@ -47,12 +47,6 @@ DESK_CHAT_CAPABILITIES = (
     "unavailable in Desk chat."
 )
 
-DESK_CHAT_UNAVAILABLE = (
-    "That operation is unavailable in Desk chat. I can answer questions "
-    "from indexed ERPNext/Frappe documentation and from authorized ERPNext "
-    "records, but cannot search files, make edits or execute approvals."
-)
-
 EMPLOYEE_OUT_OF_SCOPE = (
     "That question needs developer access to this project's source code, "
     "which isn't available in employee mode. Please ask your "
@@ -493,6 +487,28 @@ def version_preamble() -> str:
     )
 
 
+def version_preamble_from(version_info: dict[str, str] | None) -> str:
+    """Version preamble from a validated control-plane block.
+
+    Returns an empty string when the block is absent or unavailable; it never
+    performs a network lookup. Direct legacy callers keep using
+    ``version_preamble()``.
+    """
+    if not isinstance(version_info, dict) or version_info.get("status") != "live":
+        return ""
+    frappe_version = version_info.get("frappe")
+    erpnext_version = version_info.get("erpnext")
+    if (not isinstance(frappe_version, str) or not frappe_version
+            or not isinstance(erpnext_version, str) or not erpnext_version):
+        return ""
+    return (
+        f"\n\nThe connected ERPNext instance runs Frappe {frappe_version} and "
+        f"ERPNext {erpnext_version}. Answers MUST be valid for those exact "
+        f"versions; if a passage describes different behavior, say so "
+        f"explicitly instead of blending versions."
+    )
+
+
 # --- routing -------------------------------------------------------------------
 
 _ERPNEXT_HINTS = (
@@ -915,6 +931,7 @@ def _sanitize_requested_filters(request: dict[str, Any], doctype: str) -> dict[s
 def run_erpnext_branch(question: str,
                        preextracted: dict[str, Any] | None = None,
                        authorized_context: dict[str, Any] | None = None,
+                       version_info: dict[str, str] | None = None,
                        ) -> dict[str, Any]:
     """Answer a live-instance question from AUTHORIZED ERPNext context.
 
@@ -987,7 +1004,8 @@ def run_erpnext_branch(question: str,
             "instance responses — treat them as ground truth. Cite the "
             "payload number like [1] next to every claim. If the payload "
             "does not contain what was asked, say so plainly."
-            + version_preamble()},
+            + (version_preamble_from(version_info)
+               if version_info is not None else version_preamble())},
         {"role": "user",
          "content": f"Question: {question}\n\nPayload:\n[1] {passages}"},
     ]
@@ -1033,6 +1051,7 @@ def _route_question(
     scope: dict[str, Any] | None = None,
     authorized_context: dict[str, Any] | None = None,
     write_scope: dict[str, Any] | None = None,
+    version_info: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Route + execute + generate. Mirrors /ask's safety semantics.
 
@@ -1056,7 +1075,8 @@ def _route_question(
                                  gateway_attributed,
                                  scope=scope,
                                  authorized_context=authorized_context,
-                                 write_scope=write_scope)
+                                 write_scope=write_scope,
+                                 version_info=version_info)
     out = dict(out)
     out.setdefault("nlu_kind", tag.get("nlu_kind"))
     out.setdefault("nlu_confidence", tag.get("nlu_confidence"))
@@ -1075,6 +1095,7 @@ def _handle_question_inner(
     scope: dict[str, Any] | None = None,
     authorized_context: dict[str, Any] | None = None,
     write_scope: dict[str, Any] | None = None,
+    version_info: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Body of handle_question; records its NLU verdict into tag.
 
@@ -1184,20 +1205,11 @@ def _handle_question_inner(
                     tag["refined_question"] = condensed
             route, how = decide_route(question, history)
 
-    # Route-level gate for operations that stay denied on the gateway path.
-    # `code` remains denied outright. `erpnext` is NOT denied here: authorized
-    # business reads and capability-gated metadata are authorized in the Frappe
-    # control plane, so the turn is allowed to reach the control plane and be
-    # refused or served there (design D3, D9).
-    if gateway_attributed and route == "code":
-        return {
-            "answer": DESK_CHAT_UNAVAILABLE,
-            "sources": [],
-            "confidence": "low",
-            "route": route,
-            "route_how": how + "+desk-chat-denied",
-        }
-
+    # `code` is a read-only search/explain route. On the Desk path it is
+    # available ONLY to a role-derived developer capability; the employee
+    # denial in the code branch below still applies, and no edit/commit route
+    # is reachable from Desk. `erpnext` reaches the control plane so business
+    # reads and metadata can be authorized there (design D3, D9).
     if route == "code":
         if mode == "employee":
             # Least privilege: the code agent is developer-only.
@@ -1248,7 +1260,8 @@ def _handle_question_inner(
             request = _extract_erpnext_request(question)
             out = run_erpnext_branch(
                 question, preextracted=request,
-                authorized_context=authorized_context)
+                authorized_context=authorized_context,
+                version_info=version_info)
         except (erpnext.ErpnextUnavailable, erpnext.ErpnextApiError,
                 ValueError, json.JSONDecodeError) as exc:
             out = {
@@ -1291,7 +1304,9 @@ def _handle_question_inner(
     history = history or []
     answer = generator.generate_answer(
         question, chunks, history,
-        extra_system="" if gateway_attributed else version_preamble(), persona=mode)
+        extra_system=(version_preamble_from(version_info)
+                      if gateway_attributed else version_preamble()),
+        persona=mode)
     return {
         "answer": answer,
         "sources": [
@@ -1544,6 +1559,7 @@ def handle_question(
     scope: dict[str, Any] | None = None,
     authorized_context: dict[str, Any] | None = None,
     write_scope: dict[str, Any] | None = None,
+    version_info: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Route, answer, then optionally attach a bounded write intent.
 
@@ -1555,6 +1571,7 @@ def handle_question(
         question, conversation_id, history, mode,
         gateway_attributed=gateway_attributed, scope=scope,
         authorized_context=authorized_context, write_scope=write_scope,
+        version_info=version_info,
     )
     if (write_scope is not None
             and result.get("route") in ("rag", "erpnext")
@@ -1565,6 +1582,8 @@ def handle_question(
             if isinstance(source, dict)
         }
         classes = ["prompt"]
+        if history:
+            classes.append("history")
         if source_types & {"our_code", "company_doc", "resolved_issue"}:
             classes.append("company_content")
         if result.get("route") == "erpnext":

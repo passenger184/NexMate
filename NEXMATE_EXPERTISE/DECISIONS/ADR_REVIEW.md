@@ -34,9 +34,9 @@ The ledger includes the M5 durable tool execution decision, but no ADR states wh
 
 `migrate-desk-ui-to-vue` is delivered with legacy-IIFE removal deferred; task 0.13 is annotated superseded. The active change should either be archived with the deferred item recorded or stay open with a clear residual scope. Currently it is ambiguous whether it is "done".
 
-### ADR-06 — Phase 1B task/evidence mismatch (LOW)
+### ADR-06 — Phase 1B task/evidence record (resolved)
 
-Task 9.4 (live migrate) is unchecked while `progress/CURRENT.md` claims a successful disposable-site migrate and 11/11 lifecycle tests. One record is stale. Reconcile before archiving.
+Task 9.4 is intentionally open for a pre-existing site; the 2026-11-29 run used a new disposable site. Not a stale record.
 
 ### ADR-07 — Historical naming and scope traps remain (LOW)
 

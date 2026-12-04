@@ -7,7 +7,7 @@
 
 ## Current state
 
-- One JSON log line per successful orchestrated turn: request id, conversation id, route, route_how, NLU kind/confidence/topic, refined question, confidence, mode, context/retrieval flags, tools, fallback, provider/model, latency, error_type (`service/main.py:914-933`; streamed variant `:741-760`).
+- One JSON log line per successful orchestrated turn: request id, conversation id, route, route_how, NLU kind/confidence, confidence, mode, context/retrieval flags, tools, fallback, provider/model, latency, error_type. `refined_question`/`intent_topic` were removed on 2026-12-04 (`service/main.py`).
 - HTTP error paths may emit no telemetry line; uvicorn access logs cover them.
 - No trace id propagation from Frappe to inference beyond a per-turn `request_id` generated in inference; Frappe has its own correlation for reads/writes.
 - No metrics endpoint, no histograms, no dashboards, no alerting.

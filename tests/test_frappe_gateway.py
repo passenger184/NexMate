@@ -257,6 +257,24 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertFalse(self.client.trust_env)
         self.assertNotIn(KEY, json.dumps(self.api.ask("help")))
 
+    def test_live_site_versions_are_added_to_the_envelope(self) -> None:
+        versions = {"frappe": "16.31.0", "erpnext": "16.33.0",
+                    "status": "live"}
+        with mock.patch.object(self.api, "_site_versions",
+                               return_value=versions):
+            self.api.ask("help")
+        sent = self.client.post.call_args.kwargs["json"]
+        self.assertEqual(sent["version_info"], versions)
+
+    def test_unavailable_site_versions_are_not_sent(self) -> None:
+        with mock.patch.object(
+                self.api, "_site_versions",
+                return_value={"frappe": "unknown", "erpnext": "unknown",
+                              "status": "unavailable"}):
+            self.api.ask("help")
+        sent = self.client.post.call_args.kwargs["json"]
+        self.assertNotIn("version_info", sent)
+
     def test_absent_conversation_is_not_invented(self) -> None:
         self.api.ask("help")
         self.assertNotIn("conversation", self.client.post.call_args.kwargs["json"])

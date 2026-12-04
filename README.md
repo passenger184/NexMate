@@ -37,8 +37,9 @@ write path.
 - **Provider choice** — local Ollama or a cloud provider through LiteLLM;
   local embeddings by default, with a deny-by-default provider-egress gate.
 - **Code and retrieval tools** — direct read/search/explain and confirmed
-  Git edit tools are available to the standalone service/preview; Desk chat
-  intentionally denies the code route.
+  Git edit tools are available to the standalone service/preview. Desk chat
+  offers **read-only** search/explain to role-derived developer capability;
+  employees are denied, and Desk has no code edit/commit path.
 
 ## Screenshots
 

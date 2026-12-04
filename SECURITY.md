@@ -150,7 +150,7 @@ DocType metadata (later served in-process under capability and policy on
 write path. At the time the shared credential was retained for the version
 lookup, the schema read, the write path and the deprecated legacy
 `/tools/erpnext/*` routes; the schema read and write path subsequently moved
-to Frappe, leaving the read-only version lookup. Mode is
+to Frappe, leaving the read-only version lookup for preview/direct calls. Mode is
 not ERPNext authorization. Nothing here grants production-write approval or
 cloud consent, and M7's release **NOT READY**, production-write
 **DENIED/PENDING** and cloud/private-data consent **NO GRANT** decisions are
@@ -173,7 +173,7 @@ that fails closed when the audit write is not confirmed durable.
 The three legacy `/tools/erpnext/*` routes are removed, and a request without a
 complete valid gateway envelope is refused if it carries an authorized-context
 field, an authorization scope, or a conversation block. The shared credential is
-now retained only for the read-only version lookup; no shared ERPNext
+now retained only for the read-only version lookup on preview/direct calls; no shared ERPNext
 credential is used on the Frappe-attributed business-read, metadata or write
 path (writes use the Frappe session and native ORM).
 

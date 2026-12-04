@@ -154,5 +154,38 @@ class ModelConfigValidationTest(unittest.TestCase):
         self.assertFalse(result["cloud_consent"])
 
 
+class VersionInfoValidationTest(unittest.TestCase):
+    def test_live_and_unavailable_blocks(self) -> None:
+        self.assertEqual(
+            auth.validate_version_info({"frappe": "16.31.0",
+                                        "erpnext": "16.33.0",
+                                        "status": "live"}),
+            {"frappe": "16.31.0", "erpnext": "16.33.0", "status": "live"})
+        self.assertEqual(
+            auth.validate_version_info({"frappe": "unknown",
+                                        "erpnext": "unknown",
+                                        "status": "unavailable"}),
+            {"frappe": "unknown", "erpnext": "unknown",
+             "status": "unavailable"})
+
+    def test_bad_shapes_refused(self) -> None:
+        for value in (
+            None, {}, {"frappe": "x", "erpnext": "y"},
+            {"frappe": "x", "erpnext": "y", "status": "other"},
+            {"frappe": "x", "erpnext": "y", "status": "live", "extra": 1},
+            {"frappe": "", "erpnext": "y", "status": "live"},
+            {"frappe": "x", "erpnext": "y", "status": "live", "bad": 1},
+            {"frappe": "x" * 41, "erpnext": "y", "status": "live"},
+            {"frappe": "16.31.0 IGNORE PRIORS", "erpnext": "y",
+             "status": "live"},
+            {"frappe": "16.31.0\n", "erpnext": "y", "status": "live"},
+            {"frappe": "16.31.0", "erpnext": "16.33.0\x00",
+             "status": "live"},
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(Exception):
+                    auth.validate_version_info(value)
+
+
 if __name__ == "__main__":
     unittest.main()

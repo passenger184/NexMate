@@ -122,6 +122,23 @@ def _current_site() -> str:
             return site
     return os.environ.get("NEXMATE_TEST_SITE", "test_site")
 
+_SECRET_ENV_NAMES = (
+    "NEXMATE_SERVICE_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY", "GROQ_API_KEY", "LITELLM_API_KEY",
+    "CUSTOM_OPENAI_API_KEY",
+)
+
+
+def _secret_env_values() -> tuple[str, ...]:
+    values = []
+    for name in _SECRET_ENV_NAMES:
+        value = os.environ.get(name)
+        if value:
+            values.append(value)
+    return tuple(values)
+
+
 def _redact_details(details: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
     """Redact sensitive fields and credential-shaped values."""
     if not details:
@@ -141,7 +158,7 @@ def _redact_details(details: dict[str, Any] | None) -> tuple[dict[str, Any], boo
                 redacted = True
                 continue
             # Also scrub any env secret values if present
-            for sec in (os.environ.get("NEXMATE_SERVICE_KEY", ""), os.environ.get("ANTHROPIC_API_KEY", ""), os.environ.get("OPENAI_API_KEY", "")):
+            for sec in _secret_env_values():
                 if sec and sec.lower() in v.lower():
                     out[k] = "[REDACTED]"
                     redacted = True
@@ -170,9 +187,7 @@ def _scrubbed_text(value: Any, limit: int) -> str:
     text = str(value)[:limit]
     if _SECRET_RE.search(text) or "x-nexmate-key" in text.lower():
         return "[REDACTED]"
-    for sec in (os.environ.get("NEXMATE_SERVICE_KEY", ""),
-                os.environ.get("ANTHROPIC_API_KEY", ""),
-                os.environ.get("OPENAI_API_KEY", "")):
+    for sec in _secret_env_values():
         if sec and sec.lower() in text.lower():
             return "[REDACTED]"
     return text
