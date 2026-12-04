@@ -49,29 +49,60 @@ class LegacyReplacementTest(unittest.TestCase):
         self.assertIn(resp.status_code, (401, 403))
         self.assertNotIn("proposal_id", resp.text)
 
-    def test_legacy_ram_proposal_not_honored_for_execute(self):
-        # Create a RAM proposal via edit_tool directly (legacy)
+    def test_preview_apply_requires_explicit_confirmation(self):
         from tools import edit as edit_tool
         import config
         from pathlib import Path
-        # Ensure file exists for propose
         target = Path(config.PROJECT_ROOT) / "README.md"
         orig = target.read_text()
-        # Use a unique find that exists
         find = orig.splitlines()[0][:20] if orig else "x"
-        # Use RAM propose then try to execute via service apply without durable approval — should fail
-        # For this test, we simulate that service's apply checks durable store, so RAM id not found
-        # Create a RAM proposal
         try:
-            ram = edit_tool.propose_edit("README.md", find, find + " ", "test durable legacy check message long enough")
-            ram_id = ram["proposal_id"]
+            ram = edit_tool.propose_edit(
+                "README.md", find, find + " ",
+                "test preview confirmation message long enough")
         except Exception:
             self.skipTest("cannot create ram proposal in current git state (dirty tree)")
-        # Try to apply via service without durable approval — should be 404 unknown_proposal
-        resp = self.client.post("/tools/apply_edit", json={"proposal_id": ram_id, "confirmed": True},
-                                headers={"X-NexMate-Key": "9f81ba760235e4cd7b60a19dca57e8234802bf6159ce743a182b9fdce03657a4"})
+        resp = self.client.post(
+            "/tools/apply_edit",
+            json={"proposal_id": ram["proposal_id"], "confirmed": False},
+            headers={"X-NexMate-Key": os.environ["NEXMATE_SERVICE_KEY"]},
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("confirmation_required", resp.text)
+        self.assertEqual(target.read_text(), orig)
+
+    def test_preview_apply_unknown_proposal_is_404(self):
+        resp = self.client.post(
+            "/tools/apply_edit",
+            json={"proposal_id": "unknown-preview-id", "confirmed": True},
+            headers={"X-NexMate-Key": os.environ["NEXMATE_SERVICE_KEY"]},
+        )
         self.assertEqual(resp.status_code, 404)
         self.assertIn("unknown_proposal", resp.text)
+
+    def test_preview_endpoints_reject_get(self):
+        key = os.environ["NEXMATE_SERVICE_KEY"]
+        for path in ("/tools/propose_edit", "/tools/apply_edit"):
+            with self.subTest(path=path):
+                resp = self.client.get(path, headers={"X-NexMate-Key": key})
+                self.assertEqual(resp.status_code, 405)
+
+    def test_preview_rejects_path_escape(self):
+        key = os.environ["NEXMATE_SERVICE_KEY"]
+        resp = self.client.post(
+            "/tools/propose_edit",
+            json={"path": "../outside.py", "find": "x", "replace": "y",
+                  "message": "path escape test message"},
+            headers={"X-NexMate-Key": key},
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertNotIn("proposal_id", resp.text)
+
+    def test_no_force_uncertain_branch_in_desk_api(self):
+        source = (Path(main.__file__).resolve().parent.parent
+                  / "frappe_app" / "erpnext_ai_copilot" / "api.py").read_text()
+        self.assertNotIn("force_uncertain", source)
+        self.assertNotIn("execute_tool_proposal", source)
 
     def test_retired_write_routes_are_unknown_operations(self):
         key = os.environ["NEXMATE_SERVICE_KEY"]

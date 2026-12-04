@@ -533,6 +533,15 @@ def _frappe_datetime_utc(expiry_ts: float):
 # ---------------------------------------------------------------------------
 # Public API — durable lifecycle
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Legacy M5 code-edit lifecycle (internal only)
+#
+# The Desk-facing HTTP methods were removed on 2026-12-04. This module's
+# legacy create/approve/execute functions are retained only for offline
+# regression tests of the durable/audit helpers; inference no longer imports
+# them (the standalone preview uses tools/edit.py). They are not a product
+# surface and must not be re-exposed without a new approved change.
+# ---------------------------------------------------------------------------
 def create_proposal(
     operation: str,
     target: str,
@@ -968,8 +977,14 @@ def execute_proposal(proposal_id: str, actor: str | None = None, site: str | Non
                 raise ProposalError("permission_denied", "Permission denied on recheck")
         except ProposalError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            # Fail closed if the permission recheck itself is unavailable. The
+            # legacy M5 HTTP surface is retired; this guard prevents a future
+            # re-exposure from treating an errored check as permission.
+            raise ProposalError(
+                "permission_denied",
+                "Permission recheck unavailable; execution denied",
+            ) from exc
         # Advisory lock via DB? Use select for update already held; check preconditions
         pre = d.get("preconditions") or {}
         # Check target precondition (e.g., expected_version)

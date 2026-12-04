@@ -149,11 +149,11 @@ class WriteApiTest(unittest.TestCase):
             self.assertFalse(hasattr(self.api, name), name)
         self.assertTrue(hasattr(self.api, "get_write_proposal"))
 
-    def test_legacy_create_tool_proposal_refuses_business_write(self):
-        with self.assertRaises(Exception) as caught:
-            self.api.create_tool_proposal(
-                operation="business_write", target="Customer", reason="legacy")
-        self.assertIn("write-proposal flow", str(caught.exception))
+    def test_legacy_code_edit_methods_are_absent(self):
+        for name in ("create_tool_proposal", "approve_tool_proposal",
+                     "reject_tool_proposal", "get_tool_proposal",
+                     "execute_tool_proposal"):
+            self.assertFalse(hasattr(self.api, name), name)
 
     def test_get_is_read_only(self):
         result = self.api.get_write_proposal("NMTP-00001")

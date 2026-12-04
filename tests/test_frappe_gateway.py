@@ -216,10 +216,10 @@ class FrappeGatewayTest(unittest.TestCase):
         self.assertNotIn("sk-synthetic", json.dumps(result))
 
     def test_whitelist_is_non_guest_and_guest_refused(self) -> None:
-        # 20 pre-existing methods plus the four session write-proposal methods
+        # 15 remaining methods plus the four session write-proposal methods
         # (get, decide, execute, repair). State-changing methods declare POST
         # only because Frappe's CSRF check does not cover GET.
-        self.assertEqual(self.frappe.whitelist.call_count, 24)
+        self.assertEqual(self.frappe.whitelist.call_count, 19)
         post_only = 0
         for call in self.frappe.whitelist.call_args_list:
             if call == mock.call(methods=["POST"]):

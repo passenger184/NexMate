@@ -323,15 +323,14 @@ The inference service SHALL NOT expose a direct business-write proposal or
 execution route that can write ERPNext data with a service credential. The
 legacy RAM business-write apply path SHALL NOT be executable.
 
-The session-reachable Frappe M5 business-write path SHALL also be retired.
-`create_tool_proposal` SHALL accept code edits only and reject
-`operation="business_write"`; `approve_tool_proposal` and
-`reject_tool_proposal` SHALL refuse business-write proposals;
-`execute_tool_proposal` SHALL refuse them before executor selection and its
-business-write executor branch SHALL be deleted. `create_proposal` SHALL refuse
-a raw `business_write` call from any legacy method; the new validated creation
-path SHALL be the only way to create a business-write proposal, distinguished by
-a server-set marker that no browser or service caller can supply.
+The session-reachable Frappe M5 code-edit/business-write methods SHALL be
+absent (retired 2026-12-04 by `retire-desk-code-edit-api`):
+`create_tool_proposal`, `approve_tool_proposal`, `reject_tool_proposal`,
+`get_tool_proposal` and `execute_tool_proposal` SHALL NOT be exposed.
+`create_proposal` SHALL refuse a raw `business_write` call from any legacy
+method; the new validated creation path SHALL be the only way to create a
+business-write proposal, distinguished by a server-set marker that no browser
+or service caller can supply.
 
 Business writes SHALL exist only through the Frappe session-authenticated
 proposal/decision/execution contract; inference may submit only a bounded
@@ -345,14 +344,10 @@ non-executing intent.
 - **WHEN** inference returns a write intent
 - **THEN** Frappe validates and persists it as a pending proposal; no document is written until explicit owner approval and execution
 
-#### Scenario: Legacy Frappe method cannot create a business write
-- **WHEN** an authenticated user calls `create_tool_proposal` with `operation="business_write"`
-- **THEN** it is refused and no business-write proposal is created
+#### Scenario: Legacy Frappe methods are absent
+- **WHEN** an authenticated user calls `create_tool_proposal`, `approve_tool_proposal`, `reject_tool_proposal`, `get_tool_proposal` or `execute_tool_proposal` for a business write or code edit
+- **THEN** the method is not found and no proposal is created, decided, read or executed
 
-#### Scenario: Legacy Frappe method cannot approve or execute a business write
-- **WHEN** an authenticated user calls `approve_tool_proposal`, `reject_tool_proposal` or `execute_tool_proposal` for a business-write proposal
-- **THEN** it is refused before any state transition or target write
-
-#### Scenario: Code-edit proposals keep their path
-- **WHEN** `create_tool_proposal`, approval or execution is used for a code edit
-- **THEN** the existing confined code-edit behaviour is preserved
+#### Scenario: Code edits use the standalone preview
+- **WHEN** a user wants a code edit
+- **THEN** the standalone `tools/edit.py` preview is the only path; Desk has no code-edit method

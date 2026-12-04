@@ -36,7 +36,12 @@ follow explicit file ownership, preserve existing changes, and never
 commit this documentation work without the user's request. Product
 clean-tree, confirmed per-edit atomic-commit safeguards remain unchanged.
 
-## Live code read/edit agent (Phase 2) — non-negotiable guardrails
+## Live code read/edit agent (standalone preview) — non-negotiable guardrails
+
+Since 2026-12-04 the Desk-facing M5 code-edit API is removed: the Frappe app
+exposes no create/approve/execute code-edit method and no executor branch.
+These rules govern the standalone preview's `tools/edit.py` flow only. Desk
+chat retains no code edit, commit or execution path.
 
 This tool operates on the user's actual project source code. These rules
 apply from the moment this tool exists, with no exceptions and no "just

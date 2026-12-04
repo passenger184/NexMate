@@ -55,7 +55,6 @@ from service.provider_sync import check_provider
 from tools import edit as edit_tool
 from tools import explain as explain_tool
 from tools import files
-from tools.contracts import validate_bounded_inputs as _validate_contract_inputs
 from tools import search as search_tool
 from tools.pathsafe import PathOutsideRootError
 
@@ -462,120 +461,30 @@ def _refuse_as_http(exc: "edit_tool.EditRefusal") -> HTTPException:
 
 @app.post("/tools/propose_edit", response_model=EditProposalResponse)
 def tools_propose_edit(req: ProposeEditRequest) -> EditProposalResponse:
-    """M5 durable proposal creation — Frappe-owned, immutable, audited.
+    """Standalone preview edit proposal (root-scoped, clean-tree, one file).
 
-    Validates via the same Tier-2 gates (clean tree, root scoping,
-    tracked-not-ignored, unique match) so problems surface before the user
-    reviews a diff, then persists as a durable, immutable proposal. The
-    returned proposal_id is the durable identifier; legacy RAM ids are no
-    longer honored for execution.
+    This is the preview/legacy flow, not the Desk control plane. It writes
+    nothing; the proposal is held in this process and expires. Applying it
+    requires an explicit ``confirmed=true`` and re-validates the tree, target
+    and diff before one atomic commit.
     """
-    # Validate bounded inputs via explicit contract
     try:
-        _validate_contract_inputs("code_edit", {"path": req.path, "find": req.find, "replace": req.replace, "message": req.message})
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"[bad_request] {exc}") from exc
-    try:
-        # Use existing RAM validation to produce the diff (still runs all gates)
-        tmp = edit_tool.propose_edit(
+        result = edit_tool.propose_edit(
             req.path, req.find, req.replace, req.message, req.context
         )
     except edit_tool.EditRefusal as exc:
         raise _refuse_as_http(exc) from exc
-    # Persist durably — Frappe-owned when site available, else file fallback
-    try:
-        from frappe_app.erpnext_ai_copilot.proposals import create_proposal
-        from tools.pathsafe import resolve_in_project
-        safe = resolve_in_project(req.path)
-        original = safe.read_text(encoding="utf-8")
-        updated = original.replace(req.find, req.replace, 1)
-        # Derive actor/site from gateway if present, else test defaults
-        # For direct service calls (endpoint-access-control valid credential),
-        # proposals are still durable but marked with service actor
-        durable = create_proposal(
-            operation="code_edit",
-            target=tmp["path"],
-            payload=updated,
-            diff_preview=tmp["diff"],
-            reason=tmp["message"],
-            preconditions={"idempotency_key": tmp["proposal_id"], "find": req.find},
-        )
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _refuse_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return EditProposalResponse(proposal_id=durable["proposal_id"], path=tmp["path"], diff=tmp["diff"], message=tmp["message"], expires_minutes=15)
+    return EditProposalResponse(**result)
 
 
 @app.post("/tools/apply_edit", response_model=EditApplyResponse)
 def tools_apply_edit(req: ApplyEditRequest) -> EditApplyResponse:
-    """M5 durable-approved-only execution — legacy RAM apply removed.
-
-    Requires the proposal to be durably approved via Frappe (or fallback
-    durable store). Direct browser→inference apply without durable approval
-    is refused. The confined executor re-validates gates before the single
-    atomic commit.
-    """
-    if not req.confirmed:
-        raise HTTPException(status_code=400, detail="[confirmation_required] apply_edit requires confirmed=true")
-    # Enforce durable approval — legacy RAM store no longer honored
+    """Apply one confirmed preview proposal; one file, one atomic commit."""
     try:
-        from frappe_app.erpnext_ai_copilot.proposals import get_proposal, execute_proposal, ProposalError
-        proposal = get_proposal(req.proposal_id)
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _refuse_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=404, detail=f"[unknown_proposal] {exc}") from exc
-    if proposal.get("status") != "approved":
-        raise HTTPException(status_code=400, detail=f"[bad_status] Proposal not approved (status={proposal.get('status')}) — durable approval via Frappe required")
-    # Execute via confined executor (re-validates root containment, tracked-not-ignored, clean-tree, exact diff)
-    commit_holder: list[str] = []
-    def _executor(proposal_dict):
-        # Re-derive gates inside executor — same as D5
-        try:
-            from tools.pathsafe import resolve_in_project
-            import config, subprocess
-            target = proposal_dict.get("target")
-            payload = proposal_dict.get("payload") or ""
-            safe = resolve_in_project(target)
-            rel = safe.relative_to(config.PROJECT_ROOT).as_posix()
-            # Check tracked-not-ignored and clean tree via edit_tool helpers
-            # Use subprocess directly to avoid re-using RAM proposal store
-            proc = subprocess.run(["git", "status", "--porcelain"], cwd=config.PROJECT_ROOT, capture_output=True, text=True, timeout=15)
-            if proc.stdout.strip():
-                return "failed", {"error": "dirty_tree"}
-            proc2 = subprocess.run(["git", "ls-files", "--", rel], cwd=config.PROJECT_ROOT, capture_output=True, text=True, timeout=15)
-            if not proc2.stdout.strip():
-                return "failed", {"error": "untracked"}
-            # Verify payload hash already checked in proposals.execute_proposal; write exactly the approved payload
-            safe.write_text(payload, encoding="utf-8")
-            subprocess.run(["git", "add", "--", rel], cwd=config.PROJECT_ROOT, check=True, timeout=15)
-            subprocess.run(["git", "commit", "-m", proposal_dict.get("reason", "M5 durable edit"), "--", rel], cwd=config.PROJECT_ROOT, check=True, timeout=15)
-            out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.PROJECT_ROOT, capture_output=True, text=True, timeout=15)
-            commit = out.stdout.strip()
-            commit_holder.append(commit)
-            return "succeeded", {"commit": commit}
-        except subprocess.CalledProcessError as e:
-            return "failed", {"error": f"git_error: {e}"}
-        except Exception as e:
-            if "timeout" in str(e).lower():
-                return "uncertain", {"error": str(e)}
-            return "failed", {"error": str(e)}
-    try:
-        from frappe_app.erpnext_ai_copilot.proposals import execute_proposal
-        result = execute_proposal(req.proposal_id, executor_fn=_executor)
-        # execute_proposal returns the proposal dict with new status; craft EditApplyResponse
-        # For compatibility, return applied commit info
-        if result.get("status") not in ("succeeded", "reconciled"):
-            raise HTTPException(status_code=400, detail=f"[{result.get('status')}] execution did not succeed")
-        commit_hash = commit_holder[0] if commit_holder else (str(result.get("executed_at", "")) or "durable")
-        return EditApplyResponse(applied=True, path=result.get("target"), commit_hash=commit_hash, message=result.get("reason", ""), diff=result.get("diff_preview", ""))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if hasattr(exc, "category"):
-            raise _refuse_as_http(exc) from exc  # type: ignore
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        result = edit_tool.apply_edit(req.proposal_id, req.confirmed)
+    except edit_tool.EditRefusal as exc:
+        raise _refuse_as_http(exc) from exc
+    return EditApplyResponse(**result)
 
 
 #: The three legacy ERPNext read routes were REMOVED by

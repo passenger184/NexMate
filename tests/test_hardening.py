@@ -105,14 +105,15 @@ class OwnerOnlyTest(unittest.TestCase):
             proposals.reject_proposal(p["proposal_id"], approver="attacker")
 
     def test_browser_supplied_actor_cannot_elevate(self):
-        # api.py derives actor/site from _gateway_context, never from form fields.
-        # Verify ALLOWED lists exclude actor/site (read file, do not import frappe).
+        # api.py derives actor/site from the session, never from form fields.
+        # The legacy M5 proposal allowlists are retired; any remaining allowlist
+        # must still exclude actor/site.
         from pathlib import Path
         text = (Path(__file__).resolve().parents[1] / "frappe_app" / "erpnext_ai_copilot" / "api.py").read_text()
-        self.assertIn('ALLOWED_PROPOSAL_FIELDS = frozenset({"cmd", "operation", "target", "payload"', text)
-        # Ensure actor/site never appear in the allowlists
+        self.assertNotIn("ALLOWED_PROPOSAL_FIELDS", text)
+        self.assertNotIn("create_tool_proposal", text)
         for line in text.splitlines():
-            if line.strip().startswith("ALLOWED_PROPOSAL"):
+            if "FIELDS = frozenset" in line:
                 self.assertNotIn('"actor"', line)
                 self.assertNotIn('"site"', line)
                 self.assertNotIn("'actor'", line)
