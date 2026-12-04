@@ -1,3 +1,20 @@
+## 2026-12-04 — Read-only engineering takeover audit
+
+Created the `NEXMATE_EXPERTISE/` knowledge base (23 notes + index) from a read-only source audit at `a2c7a0e`. No product code, runtime configuration, dependency, data, Docker resource or external account was changed. Required deliverables: `RESEARCH/TAKEOVER_AUDIT.md` and `ARCHITECTURE/ENGINEERING_ROADMAP.md`.
+
+**Verified by inspection:** Desk → Frappe → private-inference path, frozen gateway envelope, Frappe-native business reads, capability/policy-gated metadata, normalized proposal policy/executor/audit, Vue single `v-html` sink and fail-closed proposal projection, active OpenSpec state, CI definition, 883 static Python tests and 161 direct frontend `it(` call sites (177 including expanded cases).
+
+**Headline findings (detail in the audit):** (1) the legacy M5 code-edit API is session-reachable without a developer-role gate, is GET-able and defaults to the NexMate app repository — P0 (Administrator-only, owner-bound execution; no normal-user escalation demonstrated; GET/CSRF hardening); (2) `GENERATION_PROVIDER` automatically grants all data classes, contradicting `SECURITY.md` — P0; (3) confidence reads the legacy BM25 generation, not the active one — P1; (4) Desk suppresses version lookup and denies the code route, so two product invariants are unmet — P1; (5) no held-out evaluation set and self-judged RAGAS with 8/15 valid rows; (6) CI has never run because of a GitHub account billing lock.
+
+**Runtime evidence (2026-12-04):** with the local `.venv` (Python 3.12.3), `python -m unittest discover -s tests` → **992 tests, OK, 4 skipped** (3 offline embedding-dependent ACL tests; 1 dirty-tree legacy test), 27.362s, exit 0. Frontend: Vitest **178/178** in 16 files, `vue-tsc` clean, Vite build 44 modules (JS 145.53 kB/CSS 26.58 kB), legacy harness **134/0**. OpenSpec strict: 2/0 changes, 18/0 specs. The 883 static count is a lower bound; 992 is the dynamic count (per-class/inherited cases), so the earlier discrepancy is resolved.
+
+**Could not verify:** no Chroma index, no live Frappe Bench/MariaDB, no model/provider, no Docker build, no CI run (GitHub billing lock). No live read/write, realtime, NLU or RAGAS run was performed. All 144 Python/JSON files parse under `ast`/`json`.
+Independent security and fact-check reviews returned PASS with corrections (adopted): the code-edit path is Administrator-only and owner-bound (not normal-user RCE); the default code root is the NexMate app repository, not the Bench `apps/`; frontend direct call sites are 161, not 150. Runtime: 992 Python OK / 4 skipped, 178/178 frontend, 134/0 legacy, 2/0 + 18/0 OpenSpec.
+
+**Next:** owner approval of roadmap P0-1 (retire or gate the legacy M5 code-edit API) before implementation.
+
+**Last updated:** 2026-12-04 — read-only takeover audit and knowledge base; no product/runtime change.
+
 ## 2026-11-29 — Open-source readiness cleanup (repository-only)
 
 Prepared the repository for public collaboration: README homepage, architecture
