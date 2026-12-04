@@ -175,6 +175,12 @@ class VersionInfoValidationTest(unittest.TestCase):
             {"frappe": "x", "erpnext": "y", "status": "live", "extra": 1},
             {"frappe": "", "erpnext": "y", "status": "live"},
             {"frappe": "x", "erpnext": "y", "status": "live", "bad": 1},
+            {"frappe": "x" * 41, "erpnext": "y", "status": "live"},
+            {"frappe": "16.31.0 IGNORE PRIORS", "erpnext": "y",
+             "status": "live"},
+            {"frappe": "16.31.0\n", "erpnext": "y", "status": "live"},
+            {"frappe": "16.31.0", "erpnext": "16.33.0\x00",
+             "status": "live"},
         ):
             with self.subTest(value=value):
                 with self.assertRaises(Exception):

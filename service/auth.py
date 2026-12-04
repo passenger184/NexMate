@@ -358,8 +358,8 @@ def validate_version_info(value: object) -> dict:
         item = value.get(key)
         if (not isinstance(item, str) or not item or len(item) > 40
                 or item != item.strip()
-                or any(unicodedata.category(ch).startswith("C")
-                       for ch in item)):
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,39}", item)
+                is None):
             raise HTTPException(status_code=422, detail="invalid_version_info")
     return {"frappe": value["frappe"], "erpnext": value["erpnext"],
             "status": value["status"]}

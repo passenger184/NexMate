@@ -597,7 +597,8 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
                     gateway_attributed=is_attributed, scope=req.scope,
                     authorized_context=req.authorized_context,
                     write_scope=req.write_scope,
-                    version_info=(req.version_info if is_attributed else None))
+                    version_info=((req.version_info or orchestrator.unavailable_versions())
+                                  if is_attributed else None))
             finally:
                 generator._STREAM_SINK.reset(token)
                 generator._MODEL_CONFIG.reset(model_token)
@@ -790,7 +791,8 @@ def orchestrate(req: OrchestrateRequest, request: Request):
             gateway_attributed=is_attributed, scope=req.scope,
             authorized_context=req.authorized_context,
             write_scope=req.write_scope,
-            version_info=(req.version_info if is_attributed else None)))
+            version_info=((req.version_info or orchestrator.unavailable_versions())
+                                  if is_attributed else None)))
 
     # Exchanges so far (prior pairs) plus this one; None when stateless.
     turn_count: int | None = None

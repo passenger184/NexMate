@@ -154,6 +154,29 @@ class ChatBoundaryTest(unittest.TestCase):
             self.assertNotIn("intent_topic", line)
             self.assertNotIn("Explain this project", json.dumps(line))
 
+    def test_attributed_erpnext_without_versions_does_not_use_shared_lookup(self) -> None:
+        context = {
+            "doctype": "Customer", "operation": "list",
+            "fields_returned": ["name"], "row_count": 1,
+            "data": [{"name": "CUST-1"}],
+        }
+        payload = dict(ENVELOPE, question="List customers",
+                       authorized_context=context)
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("erpnext", "classifier")), \
+                mock.patch.object(orchestrator, "_extract_erpnext_request",
+                                  return_value={"op": "list",
+                                                "doctype": "Customer"}), \
+                mock.patch.object(main.generator, "_complete",
+                                  return_value="Synthetic [1]"):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["route"], "erpnext")
+        self.assertEqual(response.json()["version_info"],
+                         orchestrator.unavailable_versions())
+
     def test_owned_turns_flow_into_history(self) -> None:
         payload = dict(ENVELOPE, question="Explain this project",
                        conversation=dict(CONVERSATION))
@@ -426,7 +449,8 @@ class ChatBoundaryTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             handle.assert_called_once_with(
                 "help", None, [], mode="employee", gateway_attributed=True, scope=scope,
-                authorized_context=None, write_scope=None, version_info=None)
+                authorized_context=None, write_scope=None,
+                version_info=orchestrator.unavailable_versions())
             self.assertEqual(response.json()["route"], "capability")
 
     def test_authz_scope_none_is_stateless(self) -> None:
