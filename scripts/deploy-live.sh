@@ -50,9 +50,12 @@ fi
 
 [[ -d "$APP_DIR/erpnext_ai_copilot/public/dist" ]] || fail "missing built dist assets"
 
-# Replace the copied assets, so stale hashed bundles cannot accumulate and
-# make the assets.json lookup ambiguous.
-compose exec -T backend rm -rf "$ASSETS_DIR/dist" "$ASSETS_DIR/preview"
+# Replace the copied assets and remove stale bare/legacy copies, so a
+# retired bundle cannot keep being served and the assets.json lookup cannot
+# become ambiguous.
+compose exec -T backend rm -rf "$ASSETS_DIR/dist" "$ASSETS_DIR/preview" \
+  "$ASSETS_DIR/legacy" "$ASSETS_DIR/copilot.bundle.js" \
+  "$ASSETS_DIR/copilot.bundle.css" "$ASSETS_DIR/preview.html"
 compose exec -T backend mkdir -p "$ASSETS_DIR/dist" "$ASSETS_DIR/preview"
 compose cp "$APP_DIR/erpnext_ai_copilot/public/dist/." "backend:$ASSETS_DIR/dist"
 if [[ -d "$APP_DIR/erpnext_ai_copilot/public/preview" ]]; then

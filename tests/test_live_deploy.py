@@ -57,6 +57,8 @@ class LiveDeployScriptTest(unittest.TestCase):
             "copilot.bundle.css",
             '[[ "${code:-}" == "200" ]]',
             'export NEXMATE_APP_DIR="$APP_DIR"',
+            '"$ASSETS_DIR/legacy"',
+            '"$ASSETS_DIR/copilot.bundle.js"',
         ]
         for needle in required:
             with self.subTest(needle=needle):
