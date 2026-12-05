@@ -1,3 +1,17 @@
+## 2026-12-05 — Permanent local live environment at 127.0.0.1:8099
+
+Built the owner-facing disposable live site (`nexmate-live.localhost`, Frappe 16.31.0 / ERPNext 16.33.0, MariaDB 11.8, Redis 6.2-alpine) in the private Docker Engine inside the NexMate WSL distro, and committed its definition and deploy procedure.
+
+**Stack:** `scripts/live/compose.yaml` uses stable `nexmate_live` volumes and `restart: unless-stopped` for backend/frontend/websocket/db/redis. The only published port is `127.0.0.1:8099:8080` (loopback; WSL is in mirrored networking mode, so the Windows browser reaches `http://localhost:8099` without LAN exposure). The one-shot `create-site` installs `erpnext_ai_copilot`, creates the site, migrates, clears cache and writes a marker so later starts skip setup. It sources the untracked mode-600 `/home/nexmate/nexmate-live/.env` from a compose secret instead of carrying passwords in its command line or environment. Backend and websocket run with the app bind mount and `PYTHONPATH` because the image cannot install the app into its own venv.
+
+**Deploy:** `scripts/deploy-live.sh` brings the stack up, builds the Vue bundle on the host, replaces `public/dist` and `public/preview` in the shared assets volume (removing stale hashed bundles), rewrites only the two `copilot.bundle.*` keys in `assets.json`, migrates, clears cache, restarts frontend/backend/websocket, and fails unless `/` and both bundle URLs return HTTP 200. Two consecutive runs exited 0 with HTTP 200 for the page and both bundles; the second run skipped site provisioning via the marker.
+
+**Defects found and fixed during provisioning:** backend workers failed with `ModuleNotFoundError` because create-site's editable install does not reach the backend image (added `PYTHONPATH`); `bench build` is unavailable in the image (no Node) and bare `copilot.bundle.*` names had no `assets.json` entry (host build/copy plus the two-key merge); the first nginx start served 502 until restarted; the initial admin password did not match `.env` (reset with `bench set-admin-password`); the first compose file published `8099:8080` on every interface (now loopback-only). The independent security review returned PASS after fixes, with no high/critical issues: it verified loopback-only binding, no Windows mounts, no privileged/host networking, untracked mode-600 secrets and pinned version tags. The independent code review also returned PASS; its documentation and stale-copy findings were fixed, and deploys no longer migrate twice.
+
+**Evidence:** 1063 Python tests OK (1 skipped), including 9 new static contracts for the live artifacts; `bash -n scripts/deploy-live.sh`; `docker compose config`; live HTTP 200 on `/` and both hashed bundles; `ss` shows only `127.0.0.1:8099`. Frontend and OpenSpec are unchanged. **Not verified:** generated answers (the stack does not start the FastAPI inference service and no provider is enabled), realtime delivery, and restore/rollback of a pre-existing site. No production or external data was touched; production writes remain disabled.
+
+**Next:** P2-1 held-out evaluation, which still needs a real held-out corpus and index.
+
 ## 2026-12-04 — Per-class cloud consent, legacy code-edit retirement and P1 batch
 
 Implemented and merged the first owner-approved roadmap batch.

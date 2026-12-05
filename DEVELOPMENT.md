@@ -298,25 +298,61 @@ the trigger is the server-constructed `Accept: application/x-ndjson`
 header on `/orchestrate` (never browser input), and without realtime the
 complete buffered answer still arrives through the normal response.
 
-## Running the UI against a disposable Bench (operator runbook)
+## Permanent local live environment (127.0.0.1:8099)
 
-A verified way to run the UI live. Use only a dedicated, disposable site;
-never migrate or activate writes on a shared or production site.
+`http://localhost:8099` is the owner-facing disposable live site
+(`nexmate-live.localhost`, Frappe 16.31.0 / ERPNext 16.33.0, MariaDB 11.8,
+Redis). It runs only in the private Docker Engine inside the NexMate WSL
+distro, published on the loopback interface, and keeps its site volumes across
+deploys. It is not production: never point it at production data, enable
+production writes or expose it on a LAN interface.
 
-- Start the stack with the app directory mounted:
-  `NEXMATE_APP_DIR=/path/to/NexMate/frappe_app docker compose -f pwd.yml up -d`
-  (example site `<site>` at `http://localhost:<port>`).
-- `bench build` needs node/yarn, which the frappe/erpnext image does not
-  ship: use a Node-enabled build image or install them in the container.
-  Serving the raw assets from the mounted app directory is a **test
-  workaround, not the product build**; the product path stays `bench build`
-  (`R06`/`frappe-app-packaging`).
+- Stack definition: `scripts/live/compose.yaml`. Named volumes and the
+  `nexmate_live` project are stable, so deployments preserve the site
+  database and uploaded files; long-running services use
+  `restart: unless-stopped`.
+- Deploy the current checkout with `scripts/deploy-live.sh`. It brings the
+  stack up, builds the Vue bundle on the host (the Frappe image ships no
+  Node/Yarn), replaces the copied `public/dist` and `public/preview` assets,
+  updates only the two `copilot.bundle.*` keys in
+  `sites/assets/assets.json`, runs `bench migrate` and `clear-cache`,
+  restarts frontend/backend/websocket, and fails unless
+  `http://localhost:8099/` and both bundle files return HTTP 200.
+- Secrets: `/home/nexmate/nexmate-live/.env` (untracked, mode 600) holds
+  `DB_ROOT_PASSWORD` and `SITE_ADMIN_PASSWORD`; generate them once with
+  random values. The deploy script never prints them. Sign in to Desk as
+  `Administrator` with the site admin password.
+- First run needs the pinned images (`frappe/erpnext:v16.33.0`,
+  `mariadb:11.8`, `redis:6.2-alpine`) and enough disk for the Frappe image
+  and volumes. The one-shot `create-site` service creates the site, installs
+  `erpnext` and `erpnext_ai_copilot`, then migrates.
+- Manual reset, destroying this disposable site only:
+  `docker compose --project-directory /home/nexmate/nexmate-live --env-file
+  /home/nexmate/nexmate-live/.env -f scripts/live/compose.yaml down -v`.
+- Desk and the Copilot drawer load from the app bundle; a generated answer
+  additionally needs the separate FastAPI inference service and an enabled
+  provider connection, which this stack does not start.
+- The image cannot run `bench build` (no Node/Yarn); the host build plus
+  copied `dist` is a local verification workaround. The product path remains
+  `bench build` (`R06`/`frappe-app-packaging`).
+
+### Disposable Bench and asset caveats
+
+The live stack is also a disposable verification Bench. Use only a dedicated
+site; never migrate or activate writes on a shared or production site.
+
+- `bench build` needs Node/Yarn, which the frappe/erpnext image does not
+  ship. The live stack therefore builds on the host with `corepack yarn
+  build` and copies `public/dist` and `public/preview` into the shared assets
+  volume. This is a **local verification workaround, not the product build**;
+  the product path stays `bench build` (`R06`/`frappe-app-packaging`).
 - Desk includes the bundle through bare `app_include_js` / `app_include_css`
   names resolved by `assets.json` to the hashed build output. With the approved
   shared assets volume, `bench build --app erpnext_ai_copilot --hard-link`
-  writes those files; that is the product path. A remote Bench without
-  Node/Yarn required a manual copy of `public/dist` and `public/preview` in the
-  2026-11-29 disposable run; that is a test workaround, not the install path.
+  writes those files; that is the product path. The 2026-11-29 disposable run
+  first established the manual copy now automated by
+  `scripts/deploy-live.sh`; that remains a test workaround, not the install
+  path.
 - Before Phase 1 packaging verification, back up the backend and frontend
   `/home/frappe/frappe-bench/assets` trees. Initialize the shared assets
   volume only from the running ERPNext 16.33.0 backend tree or an
@@ -329,9 +365,11 @@ never migrate or activate writes on a shared or production site.
 - The FastAPI inference service needs `PROJECT_ROOT` pointing at
   the index, `NEXMATE_FRAPPE_SITE` set to the site, the site_config
   `nexmate_service_key`, and the site configured with
-  `copilot_api_base=http://host.docker.internal:8000` (a Docker Desktop host
-  can reach the host service via `host.docker.internal`; verify `/health`
-  from inside the backend container).
+  `copilot_api_base=http://<reachable-host>:8000`. The permanent live stack
+  does not start inference. On a Docker Desktop host `host.docker.internal`
+  is available; on the plain WSL Docker Engine add
+  `extra_hosts: ["host.docker.internal:host-gateway"]` or use the bridge
+  gateway address, then verify `/health` from inside the backend container.
 - The frontend `/socket.io` needs Host/Origin aligned (or the frontend
   hostname), otherwise realtime falls back to the buffered delivery path.
 - The test site needs a `NexMate Developer Role Rule`
