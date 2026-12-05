@@ -148,9 +148,14 @@
 #cp-root #cp-header button svg { width: 16px; height: 16px; display: block; }
 #cp-root #cp-header button:hover { color: var(--nx-text); background: var(--nx-surface-subtle); }
 #cp-root #cp-header button:focus-visible { outline: 2px solid var(--nx-focus); outline-offset: 1px; }
-/* pin button: clean single pin, pinned state accent-colored */
+/* pin button: clean single pin; the pinned state is unmistakable —
+   accent-filled chip, slashed pin glyph, accent ring */
 #cp-root .cp-pinbtn .cp-pin-off { display: none; }
-#cp-root .cp-pinbtn.cp-pinned { color: var(--nx-accent); }
+#cp-root .cp-pinbtn.cp-pinned {
+  color: var(--nx-accent);
+  background: var(--nx-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--nx-accent);
+}
 #cp-root .cp-pinbtn.cp-pinned .cp-pin-icon { display: none; }
 #cp-root .cp-pinbtn.cp-pinned .cp-pin-off { display: block; }
 /* persistent floating launcher (page chrome, every route) */
@@ -170,28 +175,6 @@
 #cp-root .cp-launcher:focus-visible, #cp-entry.cp-launcher:focus-visible {
   outline: 2px solid #8B9BFF;
 }
-
-/* ⋯ overflow menu (theme + model settings) */
-#cp-root .cp-moremenu {
-  position: absolute; top: 44px; right: 8px; z-index: 5;
-  width: 200px;
-  background: var(--nx-surface-raised);
-  border: 1px solid var(--nx-border); border-radius: var(--nx-radius-md);
-  box-shadow: var(--nx-shadow);
-  padding: 6px;
-  display: none;
-}
-#cp-root .cp-moremenu.cp-show { display: block; }
-#cp-root #cp-header .cp-moreitem {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 8px 10px;
-  border: none; background: transparent;
-  color: var(--nx-text); border-radius: var(--nx-radius-sm);
-  font-size: 12.5px; cursor: pointer; text-align: left;
-}
-#cp-root #cp-header .cp-moreitem svg { width: 16px; height: 16px; flex: 0 0 auto; }
-#cp-root #cp-header .cp-moreitem:hover { background: var(--nx-surface-subtle); }
-#cp-root #cp-header .cp-moreitem:focus-visible { outline: 2px solid var(--nx-focus); }
 
 /* vertical resize handles */
 #cp-root #cp-resize-top {
@@ -691,6 +674,16 @@
   appearance: none; -webkit-appearance: none;
   cursor: pointer;
 }
+#cp-root #cp-fresh {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px;
+  border: none; background: transparent; color: var(--nx-text-muted);
+  cursor: pointer; border-radius: var(--nx-radius-sm);
+  flex: 0 0 auto;
+}
+#cp-root #cp-fresh svg { width: 18px; height: 18px; display: block; }
+#cp-root #cp-fresh:hover { color: var(--nx-text); background: var(--nx-surface-subtle); }
+#cp-root #cp-fresh:focus-visible { outline: 2px solid var(--nx-focus); }
 #cp-root #cp-send {
   margin-left: auto;
   display: inline-flex; align-items: center; justify-content: center;

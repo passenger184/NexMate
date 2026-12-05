@@ -26,7 +26,6 @@ const store = useChatStore();
 const root = useTemplateRef<HTMLElement>("root");
 const messagesEl = useTemplateRef<HTMLElement>("messages");
 const capabilityOpen = ref(false);
-const moreOpen = ref(false);
 let lastFocus: HTMLElement | null = null;
 let scrollTimer: ReturnType<typeof setTimeout> | null = null;
 let themeObserver: MutationObserver | null = null;
@@ -44,7 +43,10 @@ const suggestions = computed(() =>
 );
 const launcherVisible = computed(() => !store.state.drawerOpen);
 const panelStyle = computed(() => ({
-  width: `${store.state.width}px`,
+  // While expanded, the inline width is omitted so the .cp-expanded class
+  // rule (min(80vw, 1024px)) can take effect — inline styles would
+  // otherwise always win over the class.
+  width: store.state.expanded ? undefined : `${store.state.width}px`,
   height: store.state.height ? `${store.state.height}px` : undefined,
 }));
 
@@ -59,19 +61,12 @@ function seedTheme(): void {
 
 function setCapability(open: boolean): void {
   capabilityOpen.value = open;
-  if (open) moreOpen.value = false;
-}
-
-function setMore(open: boolean): void {
-  moreOpen.value = open;
-  if (open) capabilityOpen.value = false;
 }
 
 function toggleDrawer(opener?: EventTarget | null): void {
   if (store.state.drawerOpen) {
     store.state.drawerOpen = false;
     capabilityOpen.value = false;
-    moreOpen.value = false;
     void restoreCloseFocus();
     return;
   }
@@ -108,20 +103,17 @@ async function retryAfterError(): Promise<void> {
 }
 
 function openHistory(): void {
-  setMore(false);
   setCapability(false);
   void store.openHistory();
 }
 
 function openSettings(): void {
-  setMore(false);
   setCapability(false);
   void store.openModelSettings();
 }
 
 function toggleTheme(): void {
   store.toggleTheme();
-  setMore(false);
 }
 
 function setMode(mode: "developer" | "employee"): void {
@@ -142,9 +134,6 @@ function onClickOutside(event: MouseEvent): void {
     !target.closest("#cp-cap-btn, #cp-cap-menu")
   ) {
     setCapability(false);
-  }
-  if (moreOpen.value && !target.closest("#cp-more-btn, #cp-more")) {
-    setMore(false);
   }
   if (
     store.state.pinned ||
@@ -182,10 +171,6 @@ function onKeyDown(event: KeyboardEvent): void {
       store.closeHistory();
       return;
     }
-    if (moreOpen.value) {
-      setMore(false);
-      return;
-    }
     if (store.state.drawerOpen) toggleDrawer();
     return;
   }
@@ -202,9 +187,15 @@ function startResize(
   event.preventDefault();
   const startX = event.clientX;
   const startY = event.clientY;
-  const startWidth = store.state.width;
-  const startHeight =
-    store.state.height ?? messagesEl.value?.closest("#cp-panel")?.clientHeight ?? 0;
+  const panel = messagesEl.value?.closest<HTMLElement>("#cp-panel") ?? null;
+  // An expanded drawer renders wider than the stored width (the class rule
+  // wins while expanded), so a drag must start from what is on screen —
+  // the first setWidth() then releases the expanded state and clamps.
+  const renderedWidth = store.state.expanded
+    ? (panel?.getBoundingClientRect().width ?? 0)
+    : 0;
+  const startWidth = renderedWidth > 0 ? renderedWidth : store.state.width;
+  const startHeight = store.state.height ?? panel?.clientHeight ?? 0;
 
   const move = (moveEvent: PointerEvent): void => {
     if (mode === "width" || mode === "both") {
@@ -242,7 +233,9 @@ function onScroll(): void {
 }
 
 function onWindowResize(): void {
-  store.setWidth(store.state.width);
+  // While expanded the width follows the viewport through the .cp-expanded
+  // rule; re-clamping here would also release the expanded state.
+  if (!store.state.expanded) store.setWidth(store.state.width);
   if (store.state.height !== null) store.setHeight(store.state.height);
 }
 
@@ -367,16 +360,13 @@ onBeforeUnmount(() => {
       <HeaderActions
         :pinned="store.state.pinned"
         :theme="store.state.theme"
-        :more-open="moreOpen"
         :expanded="store.state.expanded"
         @pin="store.togglePinned()"
         @history="openHistory"
         @expand="
-          store.state.expanded = !store.state.expanded;
+          store.toggleExpanded();
           store.state.focusTick += 1;
         "
-        @fresh="store.freshChat()"
-        @more="setMore(!moreOpen)"
         @close="toggleDrawer()"
         @theme="toggleTheme"
         @settings="openSettings"

@@ -129,6 +129,7 @@ export interface ChatStore {
   setMode(mode: Mode): void;
   togglePinned(): void;
   setPinned(pinned: boolean): void;
+  toggleExpanded(): void;
   setWidth(width: number): void;
   setHeight(height: number | null): void;
   persistWidth(): void;
@@ -382,7 +383,13 @@ export function createChatStore(): ChatStore {
     setPinned(!state.pinned);
   }
 
+  function toggleExpanded(): void {
+    state.expanded = !state.expanded;
+  }
+
   function setWidth(width: number): void {
+    // An explicit width drag takes over from the expanded class rule.
+    state.expanded = false;
     state.width = clampDrawerWidth(width);
   }
 
@@ -1363,6 +1370,7 @@ export function createChatStore(): ChatStore {
     togglePinned,
     setPinned,
     setWidth,
+    toggleExpanded,
     setHeight,
     persistWidth,
     persistHeight,

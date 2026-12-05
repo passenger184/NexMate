@@ -4,7 +4,6 @@ import { computed } from "vue";
 const props = defineProps<{
   pinned: boolean;
   theme: "light" | "dark";
-  moreOpen: boolean;
   expanded: boolean;
 }>();
 
@@ -12,8 +11,6 @@ const emit = defineEmits<{
   pin: [];
   history: [];
   expand: [];
-  fresh: [];
-  more: [];
   close: [];
   theme: [];
   settings: [];
@@ -142,35 +139,54 @@ const expandTitle = computed(() =>
       </svg>
     </button>
     <button
-      id="cp-fresh"
+      id="cp-theme"
       type="button"
-      title="New chat"
-      aria-label="New chat"
-      @click="emit('fresh')"
+      :title="themeLabel"
+      :aria-label="themeLabel"
+      @click="emit('theme')"
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
+      <svg
+        v-if="theme !== 'dark'"
+        class="cp-theme-moon"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor" />
+      </svg>
+      <svg v-else class="cp-theme-sun" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.5" fill="currentColor" />
         <path
-          d="M12 5v14M5 12h14"
+          d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"
           stroke="currentColor"
-          stroke-width="2"
+          stroke-width="1.6"
           stroke-linecap="round"
-          fill="none"
         />
       </svg>
     </button>
     <button
-      id="cp-more-btn"
+      id="cp-settings-btn"
       type="button"
-      title="More"
-      aria-label="More options"
-      aria-haspopup="true"
-      :aria-expanded="moreOpen ? 'true' : 'false'"
-      @click="emit('more')"
+      title="Model settings"
+      aria-label="Model settings"
+      @click="emit('settings')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="5" cy="12" r="1.8" fill="currentColor" />
-        <circle cx="12" cy="12" r="1.8" fill="currentColor" />
-        <circle cx="19" cy="12" r="1.8" fill="currentColor" />
+        <path
+          d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <circle
+          cx="12"
+          cy="12"
+          r="3"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+        />
       </svg>
     </button>
     <button
@@ -190,73 +206,5 @@ const expandTitle = computed(() =>
         />
       </svg>
     </button>
-
-    <Transition name="cp-fade">
-      <div
-        v-show="moreOpen"
-        id="cp-more"
-        class="cp-moremenu"
-        :class="{ 'cp-show': moreOpen }"
-        role="menu"
-        aria-label="More options"
-      >
-      <button
-        id="cp-theme"
-        role="menuitem"
-        type="button"
-        class="cp-moreitem"
-        @click="emit('theme')"
-      >
-        <svg
-          v-if="theme !== 'dark'"
-          class="cp-theme-moon"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" fill="currentColor" />
-        </svg>
-        <svg
-          v-else
-          class="cp-theme-sun"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="4.5" fill="currentColor" />
-          <path
-            d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-        <span id="cp-theme-label">{{ themeLabel }}</span>
-      </button>
-      <button
-        id="cp-settings-btn"
-        role="menuitem"
-        type="button"
-        class="cp-moreitem"
-        @click="emit('settings')"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle
-            cx="12"
-            cy="12"
-            r="3.2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-          />
-          <path
-            d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-          <span>Model settings</span>
-        </button>
-      </div>
-    </Transition>
   </div>
 </template>

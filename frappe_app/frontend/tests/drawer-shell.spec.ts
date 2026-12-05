@@ -107,17 +107,70 @@ describe("Desk drawer shell", () => {
     fx.unmount();
   });
 
-  it("Desk header has history, expand, new chat, more and close actions", async () => {
+  it("Desk header has history, expand, theme, settings and close actions", async () => {
     const fx = await deskFixture();
     for (const selector of [
       "#cp-history-btn",
       "#cp-expand",
-      "#cp-fresh",
-      "#cp-more-btn",
+      "#cp-theme",
+      "#cp-settings-btn",
       "#cp-close",
     ]) {
       expect(fx.q(selector)).not.toBeNull();
     }
+    // The overflow menu is gone; New chat lives in the composer row.
+    // (fx.q() throws on a missing element, so absence is checked directly.)
+    expect(document.querySelector("#cp-more-btn")).toBeNull();
+    expect(document.querySelector("#cp-more")).toBeNull();
+    expect(document.querySelector("#cp-header #cp-fresh")).toBeNull();
+    expect(fx.q("#cp-composer #cp-fresh")).not.toBeNull();
+    fx.unmount();
+  });
+
+  it("Desk expand toggles the expanded drawer and a width drag collapses it", async () => {
+    const fx = await deskFixture();
+    fx.q<HTMLButtonElement>("#cp-entry").click();
+    await fx.settle();
+    const panel = fx.q<HTMLElement>("#cp-panel");
+    expect(panel.classList.contains("cp-expanded")).toBe(false);
+    expect(panel.style.width).toBe("440px");
+    fx.q<HTMLButtonElement>("#cp-expand").click();
+    await fx.settle();
+    // Inline width is released so the .cp-expanded class rule takes over.
+    expect(panel.classList.contains("cp-expanded")).toBe(true);
+    expect(panel.style.width).toBe("");
+    expect(
+      fx.q<HTMLButtonElement>("#cp-expand").getAttribute("title"),
+    ).toBe("Restore width");
+    fx.q<HTMLButtonElement>("#cp-expand").click();
+    await fx.settle();
+    expect(panel.classList.contains("cp-expanded")).toBe(false);
+    expect(panel.style.width).toBe("440px");
+    fx.q<HTMLButtonElement>("#cp-expand").click();
+    await fx.settle();
+    fx.store.setWidth(500);
+    await fx.settle();
+    expect(panel.classList.contains("cp-expanded")).toBe(false);
+    expect(panel.style.width).toBe("500px");
+    fx.unmount();
+  });
+
+  it("Desk pinned state is visually distinct from unpinned", async () => {
+    const fx = await deskFixture();
+    const pin = fx.q<HTMLButtonElement>("#cp-pin");
+    expect(pin.classList.contains("cp-pinned")).toBe(false);
+    pin.click();
+    await fx.settle();
+    const pinned = fx.q<HTMLElement>("#cp-pin");
+    expect(pinned.classList.contains("cp-pinned")).toBe(true);
+    expect(pinned.getAttribute("aria-pressed")).toBe("true");
+    expect(pinned.getAttribute("aria-label")).toBe(
+      "Unpin (click outside minimizes)",
+    );
+    // CSS source: the pinned chip is accent-filled with an accent ring.
+    expect(css).toContain(".cp-pinbtn.cp-pinned");
+    expect(css).toContain("background: var(--nx-accent-soft)");
+    expect(css).toContain("inset 0 0 0 1px var(--nx-accent)");
     fx.unmount();
   });
 

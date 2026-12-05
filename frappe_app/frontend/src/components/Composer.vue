@@ -124,6 +124,24 @@ watch(
         {{ store.activeConsentLabel.value }}
       </span>
       <button
+        id="cp-fresh"
+        class="cp-freshbtn"
+        type="button"
+        title="New chat"
+        aria-label="New chat"
+        @click="store.freshChat()"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 5v14M5 12h14"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            fill="none"
+          />
+        </svg>
+      </button>
+      <button
         id="cp-send"
         type="button"
         :class="{ 'cp-stop': store.state.streaming }"

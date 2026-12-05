@@ -51,7 +51,7 @@ All 138 rows are `ported`. The legacy IIFE and its 138-check harness are retaine
 | 37 | Desk launcher is visible while the drawer is closed | `frontend/tests/drawer-shell.spec.ts` | Desk launcher is visible while the drawer is closed | ported |
 | 38 | Desk entry opens the drawer | `frontend/tests/drawer-shell.spec.ts` | Desk entry opens the drawer | ported |
 | 39 | Desk launcher hides while the drawer is open | `frontend/tests/drawer-shell.spec.ts` | Desk launcher hides while the drawer is open | ported |
-| 40 | Desk header has history, expand, new chat, more and close actions | `frontend/tests/drawer-shell.spec.ts` | Desk header has history, expand, new chat, more and close actions | ported |
+| 40 | Desk header has history, expand, new chat, more and close actions | `frontend/tests/drawer-shell.spec.ts` | Desk header has history, expand, theme, settings and close actions | ported |
 | 41 | Capability control is a visible text pill in the composer footer | `frontend/tests/capability-pill.spec.ts` | Capability control is a visible text pill in the composer footer | ported |
 | 42 | Desk capability pill lives in the composer, labeled from boot | `frontend/tests/capability-pill.spec.ts` | Desk capability pill lives in the composer, labeled from boot | ported |
 | 43 | Desk capability dropdown explains without offering a switch | `frontend/tests/capability-pill.spec.ts` | Desk capability dropdown explains without offering a switch | ported |
@@ -163,3 +163,12 @@ All 138 rows are `ported`. The legacy IIFE and its 138-check harness are retaine
 | Scoped subscription cleanup | `frontend/tests/gateway-contract.spec.ts` | ported | No realtime/listener leak after conversation switch/unmount; `effectScope`/`onScopeDispose` owns the realtime disposer |
 | Error boundary | `frontend/tests/drawer-shell.spec.ts` | ported | Bounded UI, no raw stack trace |
 | Focus and ARIA IDs | `frontend/tests/drawer-shell.spec.ts` | ported | Stable ids, unique document ids, focus handoff; `useId` names the composer hint relationship |
+| Header restyle (owner-directed): expand releases the inline width | `frontend/tests/drawer-shell.spec.ts` | ported | `#cp-expand` toggles `.cp-expanded`; a width drag and only a width drag releases it |
+| Header restyle (owner-directed): distinct pinned state | `frontend/tests/drawer-shell.spec.ts` | ported | `.cp-pinned` class + `aria-pressed` + accurate label; accent-filled chip in the CSS source |
+
+Row 40 note (owner-directed header restyle, 2026-11-29): the `⋯` overflow menu
+and the header `+` (New chat) were removed. Theme and Model settings are now
+direct header buttons (`#cp-theme`, `#cp-settings-btn`); New chat moved to the
+composer row as `#cp-fresh` and keeps the same id, label and `freshChat()`
+action, so the new-chat behavior checks in `conversation.spec.ts` are
+unchanged. Rows 44 and 45 run against the direct header buttons.
