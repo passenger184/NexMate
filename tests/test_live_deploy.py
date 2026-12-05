@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - optional dependency
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "deploy-live.sh"
 COMPOSE = ROOT / "scripts" / "live" / "compose.yaml"
+WATCHER = ROOT / "scripts" / "live" / "auto-deploy.sh"
 DEVELOPMENT = ROOT / "DEVELOPMENT.md"
 
 
@@ -55,6 +56,7 @@ class LiveDeployScriptTest(unittest.TestCase):
             "copilot.bundle.js",
             "copilot.bundle.css",
             '[[ "${code:-}" == "200" ]]',
+            'export NEXMATE_APP_DIR="$APP_DIR"',
         ]
         for needle in required:
             with self.subTest(needle=needle):
@@ -95,6 +97,11 @@ class LiveComposeTest(unittest.TestCase):
         self.assertIn("FRAPPE_SITE_NAME_HEADER: nexmate-live.localhost", self.text)
         self.assertIn("host_name http://localhost:8099", self.text)
 
+    def test_app_mount_follows_the_deploy_checkout(self):
+        self.assertIn(
+            "${NEXMATE_APP_DIR:-/home/nexmate/NexMate/frappe_app}", self.text
+        )
+
     def test_long_running_services_restart(self):
         for name in (
             "backend",
@@ -119,6 +126,29 @@ class LiveComposeTest(unittest.TestCase):
         self.assertIn(". /run/secrets/live_env;", self.text)
         self.assertIn("--admin-password=$$SITE_ADMIN_PASSWORD", self.text)
         self.assertNotIn("SITE_ADMIN_PASSWORD:", _service_block(self.text, "create-site"))
+
+
+class LiveAutoDeployTest(unittest.TestCase):
+    def test_watcher_is_executable_and_parses(self):
+        self.assertTrue(WATCHER.is_file(), WATCHER)
+        self.assertTrue(os.access(WATCHER, os.X_OK), "auto-deploy.sh must be executable")
+        result = subprocess.run(
+            ["bash", "-n", str(WATCHER)], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_watcher_fast_forwards_from_github_main(self):
+        text = WATCHER.read_text(encoding="utf-8")
+        for needle in (
+            "git fetch",
+            'origin/$BRANCH',
+            "git reset --hard",
+            "./scripts/deploy-live.sh",
+            "sleep 60",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+        self.assertNotIn("git push", text)
 
 
 class LiveComposeParseTest(unittest.TestCase):

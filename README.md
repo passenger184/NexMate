@@ -237,9 +237,6 @@ corepack yarn test
 corepack yarn typecheck
 corepack yarn build
 
-# Retained vanilla-preview harness
-node erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs
-
 # OpenSpec
 openspec validate --changes --strict
 openspec validate --specs --strict

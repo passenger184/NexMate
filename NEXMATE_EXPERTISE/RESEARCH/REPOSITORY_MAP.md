@@ -36,7 +36,7 @@ Line-count anchors (V, `wc -l` on 2026-12-02): `frappe_app/erpnext_ai_copilot/pr
 - `/ui` serves the built bundle from the filesystem (`service/main.py:286-292`). It still requires the service credential unless `NEXMATE_ENV=development` and `NEXMATE_DEV_UNAUTHENTICATED=1` (`service/auth.py:382-396`).
 - Direct inference endpoints `/ask`, `/tools/read_file`, `/tools/search`, `/tools/explain`, `/tools/propose_edit`, `/tools/apply_edit` remain reachable to a service-key holder (`service/main.py:333-571`).
 - The legacy inference ERPNext read and write routes are retired by name; requests are refused (`service/main.py:574-593`).
-- The vanilla IIFE remains only at `public/legacy/` and is reachable from `preview.html?legacy=1`; it is not in the assets manifest (`frappe_app/frontend/tests/assets-plugin.spec.ts:73-77`).
+- The vanilla IIFE has been removed; `preview.html` loads the Vue bundle and the assets manifest resolves only to `/dist/` hashes.
 
 ## Inference internals
 

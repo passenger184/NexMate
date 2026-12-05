@@ -44,7 +44,6 @@ Run the smallest relevant suite first, then the full checks:
 ```bash
 PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s tests
 cd frappe_app && corepack yarn test && corepack yarn typecheck
-node frappe_app/erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs
 
 # OpenSpec CLI (Node):
 npm install --global @fission-ai/openspec@1.13.0

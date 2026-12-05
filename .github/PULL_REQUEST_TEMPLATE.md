@@ -14,7 +14,6 @@ Describe the change and the problem it solves.
 - [ ] `cd frappe_app && corepack yarn test`
 - [ ] `cd frappe_app && corepack yarn typecheck`
 - [ ] `cd frappe_app && corepack yarn build`
-- [ ] `node frappe_app/erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs`
 - [ ] `openspec validate --changes --strict` (if OpenSpec changed)
 - [ ] `openspec validate --specs --strict` (if OpenSpec changed)
 - [ ] `git diff --check`

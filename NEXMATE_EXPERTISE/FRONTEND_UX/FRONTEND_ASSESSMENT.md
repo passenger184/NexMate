@@ -32,7 +32,6 @@ Vue 3.5.46, TypeScript 5.9.3, Vite 8.4.0, Vitest 5.1.2, jsdom 31.0.1, `@vue/test
 **Residual:**
 
 - Settings actions surface `err.message` directly (`chatStore.ts:1211-1301`; V). These are Frappe responses; a server error could carry operator detail. Map to fixed strings.
-- The legacy IIFE (`public/legacy/copilot.legacy.js`) has raw `innerHTML` sinks and is still shipped/reachable via `preview.html?legacy=1`; it is excluded from the assets manifest. Retire or gate it.
 - The preview page allows `/tools/apply_edit` with `confirmed:true`; it is a development fixture, not a Desk path. Do not expose it in production.
 
 ## Verified bugs

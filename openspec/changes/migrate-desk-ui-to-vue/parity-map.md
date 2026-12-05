@@ -8,7 +8,7 @@ Status semantics:
 - `merged`: covered by a stronger combined test, with the original assertion named.
 - `retired + reason`: observable behavior intentionally removed by owner decision; forbidden without written approval.
 
-All 138 rows are `ported`. The legacy IIFE and its 138-check harness are retained until the Phase 4 removal gate. Retirement was not used.
+All 138 rows are `ported`. The legacy IIFE and its 138-check harness were retained through Phase 2 and removed on 2026-12-05 (task 2.15); the parity map remains the evidence that the Vue build covers every legacy behavior.
 
 | # | Current check name | Destination test file | New test name | Status |
 |---:|---|---|---|---|

@@ -1,3 +1,7 @@
+## 2026-12-05 — Vue-only UI and GitHub-driven live deploys
+
+Merged the owner-directed header restyle onto `main`: expand releases the inline width so `.cp-expanded` applies (and a width drag releases expansion); pin is an accent-filled chip with a slashed glyph and accurate `aria-pressed`/label; the gear is a standard settings icon; theme and settings are direct header buttons with the `⋯` menu removed; New chat moved to the composer. Removed the legacy vanilla IIFE and its 138-check harness so only the Vue UI ships — `public/legacy/` is deleted, `preview.html` loads the Vue bundle, and the packaging tests pin the absence. Added `scripts/live/auto-deploy.sh` and parameterized the compose app mount with `NEXMATE_APP_DIR`: a systemd watcher in the NexMate WSL distro polls `origin/main` every 60 seconds, fast-forwards the watcher-owned `/home/nexmate/nexmate-deploy` checkout, and runs `scripts/deploy-live.sh`, so 8099 follows GitHub without manual deploys. Offline evidence: Vitest 186/186, `vue-tsc` clean, Vite build 44 modules, 1066 Python OK (1 skipped), strict OpenSpec 23/23, `git diff --check` and `bash -n` clean. The deploy script's HTTP 200 gate is the live acceptance check.
+
 ## 2026-12-05 — Permanent local live environment at 127.0.0.1:8099
 
 Built the owner-facing disposable live site (`nexmate-live.localhost`, Frappe 16.31.0 / ERPNext 16.33.0, MariaDB 11.8, Redis 6.2-alpine) in the private Docker Engine inside the NexMate WSL distro, and committed its definition and deploy procedure.

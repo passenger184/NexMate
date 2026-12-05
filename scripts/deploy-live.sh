@@ -13,6 +13,9 @@ ENV_FILE="$LIVE_DIR/.env"
 SITE="nexmate-live.localhost"
 URL="http://localhost:8099"
 APP_DIR="$REPO_ROOT/frappe_app"
+# The compose mount follows the checkout this script runs from, so the
+# auto-deploy checkout never serves another checkout's working tree.
+export NEXMATE_APP_DIR="$APP_DIR"
 BENCH_DIR="/home/frappe/frappe-bench"
 ASSETS_DIR="$BENCH_DIR/sites/assets/erpnext_ai_copilot"
 

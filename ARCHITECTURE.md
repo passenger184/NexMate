@@ -452,8 +452,8 @@ launcher, owner-bounded history list and transcript restore, scoped
 light/dark theme, citations, code-edit preview cards and a **read-only**
 durable-proposal card. Streamed RAG deltas arrive over Frappe realtime when it
 is available and reconcile against the validated final response; without
-realtime the complete buffered answer is used. The old vanilla IIFE remains
-only behind the standalone preview's `?legacy=1` fixture. Decision/execution
+realtime the complete buffered answer is used. The old vanilla IIFE has been
+removed; the standalone preview serves the same Vue bundle. Decision/execution
 controls, proposal list/refresh and authorized page context are **deferred**,
 not delivered.
 

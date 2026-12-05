@@ -1,8 +1,8 @@
 # Permanent disposable NexMate live site for this WSL host.
 #
 # Local-only verification stack: Frappe/ERPNext v16.33.0, MariaDB 11.8 and
-# Redis, serving the NexMate app from the canonical checkout at
-# /home/nexmate/NexMate/frappe_app. It is NOT production and must stay
+# Redis, serving the NexMate app from the checkout in NEXMATE_APP_DIR
+# (default /home/nexmate/NexMate/frappe_app). It is NOT production and must stay
 # reachable only through 127.0.0.1:8099. Secrets come from the untracked
 # /home/nexmate/nexmate-live/.env file (mode 600); no credential belongs here.
 #
@@ -13,7 +13,7 @@
 # changing a version, and re-pull deliberately rather than as part of a deploy.
 name: nexmate_live
 
-x-app-mount: &app-mount /home/nexmate/NexMate/frappe_app:/home/frappe/frappe-bench/apps/erpnext_ai_copilot
+x-app-mount: &app-mount ${NEXMATE_APP_DIR:-/home/nexmate/NexMate/frappe_app}:/home/frappe/frappe-bench/apps/erpnext_ai_copilot
 
 services:
   configurator:

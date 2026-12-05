@@ -276,23 +276,21 @@ The documented Python discovery command after activating it is:
 python -m unittest discover -s tests
 ```
 
-The Vue migration checks and the retained legacy parity harness are:
+The Vue checks are:
 
 ```bash
 cd frappe_app
 corepack yarn typecheck
 corepack yarn test
 corepack yarn build
-node erpnext_ai_copilot/public/legacy/copilot.legacy.test.cjs
-node --check erpnext_ai_copilot/public/legacy/copilot.legacy.js
 ```
 
-The retained harness boots the legacy bundle against a stub DOM for two fixtures —
-the Desk drawer (navbar entry, history, realtime deltas, send/stop,
-hostile-input inertness, static CSS-scoping assertions on the stylesheet
-source) and the stateless preview. The stub DOM cannot exercise computed
-styles: live stacking/leakage and theme checks are the change's gated
-live-verification section, not harness claims. Streaming prerequisites:
+The Vitest suite boots the real bundle against a jsdom stub for the Desk
+drawer (navbar entry, history, realtime deltas, send/stop, hostile-input
+inertness, static CSS-scoping assertions on the stylesheet source) and the
+stateless preview. jsdom cannot exercise computed styles: live
+stacking/leakage and theme checks are the change's gated live-verification
+section, not harness claims. Streaming prerequisites:
 the socket.io/websocket service must run on the Bench for delta delivery;
 the trigger is the server-constructed `Accept: application/x-ndjson`
 header on `/orchestrate` (never browser input), and without realtime the
@@ -318,6 +316,11 @@ production writes or expose it on a LAN interface.
   `sites/assets/assets.json`, runs `bench migrate` and `clear-cache`,
   restarts frontend/backend/websocket, and fails unless
   `http://localhost:8099/` and both bundle files return HTTP 200.
+- Auto-deploy: `scripts/live/auto-deploy.sh` runs as the
+  `nexmate-live-deploy` systemd service in the NexMate WSL distro. It polls
+  `origin/main` every 60 seconds, fast-forwards the watcher-owned checkout
+  `/home/nexmate/nexmate-deploy`, and runs the deploy script. Never edit or
+  push from that checkout; push to GitHub and let the watcher deploy.
 - Secrets: `/home/nexmate/nexmate-live/.env` (untracked, mode 600) holds
   `DB_ROOT_PASSWORD` and `SITE_ADMIN_PASSWORD`; generate them once with
   random values. The deploy script never prints them. Sign in to Desk as

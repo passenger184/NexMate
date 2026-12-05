@@ -52,14 +52,15 @@
 - [x] 2.12 Port the capability pill, grouped model selector, and BYOK provider settings with static imports only.
 - [x] 2.13 Port diff/write cards; the write preview is text interpolation, not `innerHTML`, with a dedicated hostile-payload Vitest.
 - [x] 2.14 Point Desk and preview at the Vue IIFE and guard against duplicate `#cp-root` mounts; live Bench HTTP verification remains a later gate.
-- [ ] 2.15 Remove the legacy IIFE and VM harness only after the parity map is complete.
-      - 2026-11-29: the parity map is complete (138/138 `ported`), but removal is
-        deliberately **not** performed. Retention is required by the Phase 2
-        instruction and by the no-retirement rule; removal stays a later gate.
+- [x] 2.15 Remove the legacy IIFE and VM harness only after the parity map is complete.
+      - 2026-11-29: the parity map is complete (138/138 `ported`).
+      - 2026-12-05: owner-directed retirement. `public/legacy/` is deleted,
+        `preview.html` loads only the Vue bundle, and the Python packaging
+        tests pin the absence of the legacy directory.
 
 Phase 2 implementation and parity evidence is recorded in
-`verification-notes.md`. The legacy IIFE and 138-check harness are intentionally
-retained until the Phase 4 removal gate.
+`verification-notes.md`. The legacy IIFE and 138-check harness were retained
+through Phase 2 and removed on 2026-12-05 (task 2.15).
 
 ## 3. Phase 3 — Vue-native quality, no visual polish
 

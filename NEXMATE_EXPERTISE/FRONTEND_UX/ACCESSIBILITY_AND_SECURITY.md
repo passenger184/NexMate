@@ -44,7 +44,6 @@
 
 **Residual:**
 
-- The legacy IIFE is shipped and contains raw `innerHTML` sinks. It is reachable only via `preview.html?legacy=1` and excluded from the manifest, but it is still a downloadable asset. Retire it or move it to a test-only package.
 - Settings error messages can echo server detail (FE-03 in the frontend assessment).
 - CSP: no repository evidence of a Content-Security-Policy for the Desk page. Frappe may set one; that is a deployment check, not a NexMate code fact. A CSP with nonces is defense-in-depth, not a substitute for sanitization (P: OWASP CSP Cheat Sheet).
 - Streaming partial markdown: NexMate deliberately renders raw text while streaming and only renders markdown on `replace`/final, which avoids partial-tag parsing. This is a good design; keep it.

@@ -103,8 +103,8 @@ class FrappeIsolationTest(unittest.TestCase):
             'app_include_css = ["copilot.bundle.css"]',
             hooks_text)
         public = APP_DIR / "public"
-        # Phase 2: Vue sources live under frappe_app/frontend; the legacy IIFE
-        # is retained only as the temporary preview flag fixture.
+        # Phase 2: Vue sources live under frappe_app/frontend; the retired
+        # vanilla IIFE must not ship.
         self.assertTrue((ROOT / "frappe_app" / "frontend" / "src" / "main.ts").exists(),
                         "frontend/src/main.ts is missing")
         self.assertTrue((ROOT / "frappe_app" / "vite.config.ts").exists(),
@@ -114,8 +114,8 @@ class FrappeIsolationTest(unittest.TestCase):
         self.assertTrue(
             (ROOT / "frappe_app" / "frontend" / "src" / "styles" / "copilot.css").exists(),
             "frontend/src/styles/copilot.css is missing")
-        self.assertTrue((public / "legacy" / "copilot.legacy.js").exists(),
-                        "package public/legacy/copilot.legacy.js is missing")
+        self.assertFalse((public / "legacy").exists(),
+                         "the retired legacy IIFE must not ship")
         self.assertTrue((public / "preview.html").exists(),
                         "package public/preview.html is missing")
         pyproject = (ROOT / "frappe_app" / "pyproject.toml")

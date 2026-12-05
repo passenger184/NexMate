@@ -131,8 +131,6 @@ class LegacyReplacementTest(unittest.TestCase):
         frontend = root / "frappe_app" / "frontend"
         sources = sorted(frontend.joinpath("src").rglob("*"))
         sources += sorted(frontend.joinpath("tests").rglob("*"))
-        sources.append(root / "frappe_app" / "erpnext_ai_copilot" / "public"
-                       / "legacy" / "copilot.legacy.js")
         for path in sources:
             if not path.is_file() or path.suffix not in {".ts", ".vue", ".js"}:
                 continue

@@ -32,14 +32,7 @@
       window.COPILOT_API_BASE = here;
     })();
   </script>
-  <!-- Add ?legacy=1 to load the preserved Vanilla IIFE temporarily. -->
-  <script>
-    (function () {
-      var legacy = new URLSearchParams(window.location.search).get("legacy") === "1";
-      var script = document.createElement("script");
-      script.src = legacy ? "legacy/copilot.legacy.js" : "preview/copilot.js";
-      document.body.appendChild(script);
-    })();
-  </script>
+  <!-- Stable Vue bundle copy emitted by the Vite build. -->
+  <script src="preview/copilot.js"></script>
 </body>
 </html>
