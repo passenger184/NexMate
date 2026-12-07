@@ -303,3 +303,31 @@ EGRESS_PURPOSES = ("answer", "retry", "nlu", "condense", "embed",
                    "evaluate", "health", "write_intent")
 EGRESS_LOCAL_PROVIDER = "local"
 EGRESS_MARKER_PREFIX = "NXM4MARK"
+
+# --- RAG rebuild generation (rag-rebuild-v2 Phase 3) -----------------------
+# The rebuilt flow generates through the owner-approved LiteLLM proxy
+# (RAG_REBUILD_SPEC.md §2); Ollama survives only as the legacy rollback path
+# (`GENERATION_PROVIDER=ollama`). The proxy serves DeepSeek V4.1 Flash for
+# generation and GLM-5.3-Flash for the independent RAGAS judge. The proxy key
+# is LITELLM_MASTER_KEY in the environment at call time: never a config value,
+# never logged, never placed in a prompt.
+GENERATION_PROVIDER = os.environ.get("GENERATION_PROVIDER", "litellm_proxy")
+GENERATION_MODEL = os.environ.get("GENERATION_MODEL", "deepseek-v4.1-flash")
+GENERATION_BASE_URL = os.environ.get(
+    "GENERATION_BASE_URL", "http://127.0.0.1:49015")
+# Output budget per call. The generation model is a reasoning model: it
+# spends tokens on reasoning before emitting the answer, so the budget must
+# cover both. 2048 keeps one answer bounded without truncating instructions.
+GENERATION_MAX_TOKENS = int(os.environ.get("GENERATION_MAX_TOKENS", "2048"))
+# The RAGAS judge MUST remain a different model from the generator
+# (RAG_REBUILD_SPEC.md §2: never self-judge).
+RAGAS_JUDGE_MODEL = os.environ.get("RAGAS_JUDGE_MODEL", "glm-5.3-flash")
+
+# Explicit owner-approved cloud grant for the rebuilt flow (RAG_REBUILD_SPEC
+# §2 approves cloud access for this rebuild). Only the named proxy is granted,
+# only for the listed data classes and purposes; every other provider stays
+# deny-by-default. Set EGRESS_REBUILD_CLOUD_APPROVED=0 to revoke it.
+EGRESS_REBUILD_CLOUD_APPROVED = os.environ.get(
+    "EGRESS_REBUILD_CLOUD_APPROVED", "1").strip().lower() not in (
+        "0", "false", "no", "off", "")
+EGRESS_REBUILD_CLOUD_PROVIDER = "litellm_proxy"

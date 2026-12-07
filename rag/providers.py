@@ -331,7 +331,7 @@ def map_completion_error(exc: Exception) -> ProviderError:
 
 
 def _call(config, messages, *, stream: bool, timeout: float,
-          num_retries: int):
+          num_retries: int, max_tokens: int | None = None):
     provider = getattr(config, "provider", None)
     preset = PROVIDER_PRESETS.get(provider) if isinstance(provider, str) else None
     if preset is None:
@@ -344,6 +344,11 @@ def _call(config, messages, *, stream: bool, timeout: float,
     else:
         model = preset.model_string(config.model)
         kwargs = completion_kwargs(preset, config)
+    if max_tokens is not None:
+        if (not isinstance(max_tokens, int) or isinstance(max_tokens, bool)
+                or max_tokens <= 0):
+            raise ProviderError("provider_error", "invalid max_tokens")
+        kwargs["max_tokens"] = max_tokens
     try:
         return completion(
             model=model,
@@ -361,9 +366,9 @@ def _call(config, messages, *, stream: bool, timeout: float,
 
 
 def complete_text(config, messages, *, timeout: float = 120,
-                  num_retries: int = 1) -> str:
+                  num_retries: int = 1, max_tokens: int | None = None) -> str:
     response = _call(config, messages, stream=False, timeout=timeout,
-                     num_retries=num_retries)
+                     num_retries=num_retries, max_tokens=max_tokens)
     try:
         answer = response.choices[0].message.content
     except Exception:
@@ -372,9 +377,10 @@ def complete_text(config, messages, *, timeout: float = 120,
 
 
 def stream_chat_completion(config, messages, *, timeout: float = 120,
-                           num_retries: int = 1):
+                           num_retries: int = 1,
+                           max_tokens: int | None = None):
     response = _call(config, messages, stream=True, timeout=timeout,
-                     num_retries=num_retries)
+                     num_retries=num_retries, max_tokens=max_tokens)
     try:
         for chunk in response:
             choices = getattr(chunk, "choices", None)

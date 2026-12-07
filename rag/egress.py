@@ -11,8 +11,10 @@ excluded from every payload regardless of ordinary content approval.
 
 Grants are explicit and auditable. A cloud provider has no implicit grant:
 the request-scoped BYOK consent selects the data classes the owner enabled on
-that connection. Local providers remain the local default and need no cloud
-consent. Secrets are excluded from every payload regardless of content consent.
+that connection, and the rebuilt RAG flow carries one owner-approved grant for
+exactly one LiteLLM proxy (``rebuild_cloud_grants``). Local providers remain
+the local default and need no cloud consent. Secrets are excluded from every
+payload regardless of content consent.
 """
 
 import os
@@ -27,7 +29,7 @@ _SECRET_ENV_NAMES = (
     "NEXMATE_SERVICE_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY",
     "DEEPSEEK_API_KEY", "GROQ_API_KEY", "LITELLM_API_KEY",
-    "CUSTOM_OPENAI_API_KEY",
+    "LITELLM_MASTER_KEY", "CUSTOM_OPENAI_API_KEY",
 )
 
 
@@ -60,18 +62,40 @@ def get_grants() -> frozenset:
 
 
 def default_generation_provider() -> str:
-    """Provider selected by configuration (empty when unconfigured)."""
-    return os.environ.get("GENERATION_PROVIDER", "")
+    """Provider selected by configuration (rebuilt default: the proxy)."""
+    return os.environ.get("GENERATION_PROVIDER") or config.GENERATION_PROVIDER
+
+
+def rebuild_cloud_grants() -> frozenset:
+    """The explicit, owner-approved cloud grant for the rebuilt RAG flow.
+
+    RAG_REBUILD_SPEC.md §2 approves cloud generation and judging for this
+    rebuild through ONE LiteLLM proxy. The grant is provider-scoped: only
+    ``config.EGRESS_REBUILD_CLOUD_PROVIDER`` receives it, only for the data
+    classes and purposes the rebuilt flow actually transmits, and only while
+    ``config.EGRESS_REBUILD_CLOUD_APPROVED`` is true. It is never a template
+    for another cloud provider.
+    """
+    if not config.EGRESS_REBUILD_CLOUD_APPROVED:
+        return frozenset()
+    provider = config.EGRESS_REBUILD_CLOUD_PROVIDER
+    grants = set()
+    for data_class in ("prompt", "history", "company_content"):
+        for purpose in ("answer", "retry", "condense", "nlu"):
+            grants.add((data_class, provider, purpose))
+    grants.add(("eval", provider, "evaluate"))
+    return frozenset(grants)
 
 
 def default_generation_grants() -> frozenset:
     """Baseline grants for a LOCAL generation provider + local tools.
 
-    A cloud provider is never granted implicitly. It needs a request-scoped
-    BYOK consent and the exact data classes selected on that connection.
-    Local embeddings and the local eval judge never leave the box. Local
-    generation providers (Ollama, LM Studio) remain the local default and
-    need no cloud consent.
+    A cloud provider is never granted implicitly. It needs either the
+    request-scoped BYOK consent with the exact data classes selected on that
+    connection, or the one explicit owner-approved rebuild grant
+    (``rebuild_cloud_grants``). Local embeddings and the local eval judge
+    never leave the box. Local generation providers (Ollama, LM Studio)
+    remain the local default and need no cloud consent.
     """
     provider = default_generation_provider()
     grants = {
@@ -85,6 +109,7 @@ def default_generation_grants() -> frozenset:
             for purpose in ("answer", "retry", "nlu", "condense",
                             "write_intent"):
                 grants.add((data_class, provider, purpose))
+    grants.update(rebuild_cloud_grants())
     return frozenset(grants)
 
 

@@ -1,9 +1,12 @@
 """Answer generation via litellm — the ONLY provider-aware module.
 
-Reads GENERATION_PROVIDER / GENERATION_MODEL (+ OLLAMA_BASE_URL or provider
-API keys) from the environment. Switching providers is a `.env` edit and a
-service restart, never a code change (see ARCHITECTURE.md "Generation
-provider config").
+The rebuilt flow (rag-rebuild-v2) reads GENERATION_PROVIDER (default
+``litellm_proxy``), GENERATION_MODEL (default ``deepseek-v4.1-flash``),
+GENERATION_BASE_URL and the proxy key ``LITELLM_MASTER_KEY`` from the
+environment. ``OLLAMA_BASE_URL`` is consulted only for the legacy rollback
+provider selection (``GENERATION_PROVIDER=ollama``). Switching providers is a
+`.env` edit and a service restart, never a code change (see ARCHITECTURE.md
+"Generation provider config").
 
 The prompt hard-gates answers to retrieved context: grounded-only output is
 a Phase 1 non-negotiable (PROJECT.md), so the model is instructed to say it
@@ -214,6 +217,8 @@ def _complete(messages: list[dict[str, str]],
               purpose: str = "answer",
               data_classes: tuple = ("prompt",),
               _streamable: bool = False) -> str:
+    import config
+
     from rag import egress, providers
     from rag.model_config import ModelConfig
     model_cfg = _MODEL_CONFIG.get()
@@ -222,12 +227,32 @@ def _complete(messages: list[dict[str, str]],
         adapter_config = model_cfg
         grant = model_cfg.egress_grant()
     else:
-        provider = os.environ["GENERATION_PROVIDER"]
+        provider = (os.environ.get("GENERATION_PROVIDER")
+                    or config.GENERATION_PROVIDER)
+        base_url = None
+        api_key = None
+        if provider == "litellm_proxy":
+            # Rebuilt default: the owner-approved proxy. The base URL is
+            # configuration; the key is read from the environment at call
+            # time and never logged or placed in a prompt.
+            base_url = (os.environ.get("GENERATION_BASE_URL")
+                        or config.GENERATION_BASE_URL)
+            api_key = os.environ.get("LITELLM_MASTER_KEY") or None
+            if not api_key:
+                raise RuntimeError(
+                    "LITELLM_MASTER_KEY is not configured; the rebuilt "
+                    "generation path requires the LiteLLM proxy key")
+        elif provider == "ollama":
+            # Legacy rollback path only: the rebuilt flow never selects
+            # Ollama (RAG_REBUILD_SPEC.md §2 removes it from the rebuilt
+            # flow); the rollback keeps its historical env lookup.
+            base_url = os.environ.get("OLLAMA_BASE_URL") or None
         adapter_config = ModelConfig(
             provider=provider,
-            model=os.environ["GENERATION_MODEL"],
-            base_url=(os.environ.get("OLLAMA_BASE_URL") or None)
-            if provider == "ollama" else None,
+            model=(os.environ.get("GENERATION_MODEL")
+                   or config.GENERATION_MODEL),
+            base_url=base_url,
+            api_key=api_key,
         )
         grant = None
     payload = "\n".join(m.get("content", "") for m in messages
@@ -238,20 +263,24 @@ def _complete(messages: list[dict[str, str]],
         egress.check(data_class, provider, purpose, payload, grant=grant,
                      secret_values=secret_values)
     sink = _STREAM_SINK.get() if _streamable else None
+    max_tokens = config.GENERATION_MAX_TOKENS
     # The single LiteLLM transmission point lives in rag.providers; this
     # function owns the prompt/egress/gates, the adapter owns the route.
     if sink is None:
         answer = providers.complete_text(
             adapter_config, messages, timeout=timeout,
-            num_retries=num_retries)
+            num_retries=num_retries, max_tokens=max_tokens)
     else:
         pieces: list[str] = []
         for piece in providers.stream_chat_completion(
                 adapter_config, messages, timeout=timeout,
-                num_retries=num_retries):
+                num_retries=num_retries, max_tokens=max_tokens):
             pieces.append(piece)
             sink.on_delta(piece)
         answer = "".join(pieces)
+    # Reasoning models may emit message.reasoning_content before the answer.
+    # Only message.content is read (rag.providers), and an empty answer fails
+    # loud below instead of ever falling back to reasoning text.
     if not answer or not answer.strip():
         preset = providers.PROVIDER_PRESETS.get(adapter_config.provider)
         model = (preset.model_string(adapter_config.model) if preset
