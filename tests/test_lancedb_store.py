@@ -310,6 +310,152 @@ class SourceDeletionTest(_StoreTestBase):
             lancedb_store.delete_by_doc_id(self._table("gen-1"), "nope"), 0)
 
 
+class CloneGenerationTest(_StoreTestBase):
+    """clone_generation: new table, parent never mutated, fail-loud guards."""
+
+    def _parent(self):
+        rows = [
+            make_row(doc_id="doc-a", text="a-first"),
+            make_row(doc_id="doc-a", text="a-second",
+                     source_type="company_doc", site="frontend"),
+            make_row(doc_id="doc-b", text="b-first"),
+            make_row(doc_id="doc-b", text="b-second"),
+        ]
+        return self._write("gen-parent", rows=rows)
+
+    def test_drop_removes_every_row_of_the_doc(self) -> None:
+        self._parent()
+        manifest = lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-a"])
+        child = self._table("gen-child")
+        self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-a"), 0)
+        self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-b"), 2)
+        self.assertEqual(manifest["rows"], 2)
+        self.assertEqual(manifest["counts"], {"erpnext_docs": 2})
+
+    def test_other_rows_kept_byte_for_byte(self) -> None:
+        self._parent()
+        parent_arrow = self._table("gen-parent").to_arrow()
+        lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-a"])
+        child = self._table("gen-child")
+        self.assertEqual(child.schema, parent_arrow.schema)
+        parent_rows = parent_arrow.to_pylist()
+        self.assertEqual(child.to_arrow().to_pylist(),
+                         [row for row in parent_rows if row["doc_id"] == "doc-b"])
+
+    def test_parent_never_mutated(self) -> None:
+        self._parent()
+        before_arrow = self._table("gen-parent").to_arrow()
+        before_manifest = lancedb_store.read_manifest("gen-parent")
+        lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-b"],
+            replace_rows=[make_row(doc_id="doc-b", text="replaced")])
+        self.assertTrue(self._table("gen-parent").to_arrow().equals(before_arrow))
+        self.assertEqual(lancedb_store.read_manifest("gen-parent"),
+                         before_manifest)
+
+    def test_refuses_unknown_parent(self) -> None:
+        with self.assertRaises(RuntimeError):
+            lancedb_store.clone_generation("gen-nope", "gen-child")
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
+    def test_refuses_revoked_parent(self) -> None:
+        self._parent()
+        lancedb_store.revoke_generation("gen-parent", reason="acl leak")
+        with self.assertRaises(RuntimeError):
+            lancedb_store.clone_generation("gen-parent", "gen-child")
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
+    def test_refuses_existing_new_id(self) -> None:
+        self._parent()
+        self._write("gen-other", rows=[make_row(doc_id="doc-z")])
+        with self.assertRaises(RuntimeError):
+            lancedb_store.clone_generation("gen-parent", "gen-other")
+        # The existing generation is untouched.
+        self.assertEqual(self._table("gen-other").count_rows(), 1)
+
+    def test_refuses_orphan_table(self) -> None:
+        self._parent()
+        db = lancedb.connect(str(self.lancedb_dir))
+        db.create_table("chunks__gen-orphan", data=[make_row()], mode="create")
+        with self.assertRaises(RuntimeError):
+            lancedb_store.clone_generation("gen-parent", "gen-orphan")
+        self.assertFalse(lancedb_store.manifest_path("gen-orphan").exists())
+
+    def test_replace_rows_with_colliding_doc_id_fails(self) -> None:
+        self._parent()
+        with self.assertRaises(RuntimeError) as ctx:
+            lancedb_store.clone_generation(
+                "gen-parent", "gen-child", drop_doc_ids=["doc-a"],
+                replace_rows=[make_row(doc_id="doc-b", text="new b")])
+        self.assertIn("doc-b", str(ctx.exception))
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
+    def test_replace_rows_after_drop_inserts_new_chunks(self) -> None:
+        self._parent()
+        manifest = lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-a"],
+            replace_rows=[make_row(doc_id="doc-a", text="a-replacement")])
+        child = self._table("gen-child")
+        self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-a"), 1)
+        stored = [row for row in child.to_arrow().to_pylist()
+                  if row["doc_id"] == "doc-a"]
+        self.assertEqual([row["text"] for row in stored], ["a-replacement"])
+        self.assertEqual(manifest["counts"], {"erpnext_docs": 3})
+
+    def test_counts_recomputed_and_lineage_recorded(self) -> None:
+        parent_manifest = self._parent()
+        manifest = lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-b"])
+        self.assertEqual(manifest["parent"], "gen-parent")
+        self.assertEqual(manifest["embedding_fingerprint"],
+                         parent_manifest["embedding_fingerprint"])
+        self.assertEqual(manifest["sources"], parent_manifest["sources"])
+        self.assertEqual(manifest["counts"],
+                         {"erpnext_docs": 1, "company_doc": 1})
+        self.assertEqual(manifest["rows"], 2)
+        self.assertEqual(manifest["table"], "chunks__gen-child")
+        self.assertEqual(lancedb_store.read_manifest("gen-child"), manifest)
+
+    def test_unknown_drop_doc_is_a_noop(self) -> None:
+        self._parent()
+        manifest = lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["no-such-doc"])
+        self.assertEqual(manifest["rows"], 4)
+
+    def test_invalid_replace_row_fails(self) -> None:
+        self._parent()
+        bad = make_row(doc_id="doc-c")
+        del bad["section"]
+        with self.assertRaises(ValueError):
+            lancedb_store.clone_generation(
+                "gen-parent", "gen-child", replace_rows=[bad])
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
+    def test_empty_result_refused(self) -> None:
+        self._write("gen-small", rows=[make_row(doc_id="only-doc")])
+        with self.assertRaises(RuntimeError):
+            lancedb_store.clone_generation(
+                "gen-small", "gen-child", drop_doc_ids=["only-doc"])
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
+    def test_extra_replacement_columns_are_preserved(self) -> None:
+        self._parent()
+        replacement = make_row(doc_id="doc-c", source_type="code")
+        replacement.update({"symbol": "Class.method", "lang": "python"})
+        lancedb_store.clone_generation(
+            "gen-parent", "gen-child", drop_doc_ids=["doc-c"],
+            replace_rows=[replacement])
+        child = self._table("gen-child").to_arrow().to_pylist()
+        stored = [row for row in child if row["doc_id"] == "doc-c"][0]
+        self.assertEqual(stored["symbol"], "Class.method")
+        self.assertEqual(stored["lang"], "python")
+        # Surviving rows null-fill the new column instead of losing it.
+        other = [row for row in child if row["doc_id"] != "doc-c"][0]
+        self.assertIsNone(other["symbol"])
+
+
 class MetadataIndexTest(_StoreTestBase):
     def test_indexes_exist_after_creation(self) -> None:
         self._write("gen-1")

@@ -52,6 +52,7 @@ from service.auth import (
     validate_provider_payload,
     validate_version_info,
 )
+from service.knowledge import router as knowledge_router
 from service.provider_sync import check_provider
 from tools import edit as edit_tool
 from tools import explain as explain_tool
@@ -313,6 +314,10 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.add_middleware(ServiceAuthMiddleware)
+
+# Knowledge-registry administration (company scope only); authenticated by
+# the same ServiceAuthMiddleware, with no second auth scheme.
+app.include_router(knowledge_router)
 
 
 @app.exception_handler(RequestValidationError)

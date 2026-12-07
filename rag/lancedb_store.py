@@ -531,3 +531,171 @@ def delete_by_doc_id(table, doc_id: str) -> int:
             f"Source deletion incomplete for doc_id {doc_id!r}: "
             f"{remaining} of {before} rows remain")
     return before
+
+
+# --- cloning a generation (incremental update/delete) -------------------------
+
+def _checked_doc_id(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("doc_id must be a non-empty string")
+    return value
+
+
+def _replacement_arrow(rows: list[dict], schema):
+    """Arrow table for replacement rows against the parent's schema.
+
+    Parent columns keep the parent's exact types (null-filled where a
+    replacement row omits them); columns a replacement row introduces are
+    appended with an inferred type. Returns ``(table, extra_fields)``.
+    """
+    import pyarrow as pa
+
+    fields = list(schema)
+    known = {field.name for field in fields}
+    extra_names: list[str] = []
+    for row in rows:
+        for name in row:
+            if name not in known and name not in extra_names:
+                extra_names.append(name)
+
+    arrays = []
+    for field in fields:
+        values = [row.get(field.name) for row in rows]
+        try:
+            arrays.append(pa.array(values, type=field.type))
+        except (pa.ArrowInvalid, pa.ArrowTypeError) as exc:
+            raise ValueError(
+                f"replacement rows: column {field.name!r} does not match the "
+                f"parent column type {field.type}: {exc}") from exc
+
+    extra_fields = []
+    for name in extra_names:
+        values = [row.get(name) for row in rows]
+        non_null = [value for value in values if value is not None]
+        try:
+            field_type = pa.array(non_null).type if non_null else pa.string()
+            arrays.append(pa.array(values, type=field_type))
+        except (pa.ArrowInvalid, pa.ArrowTypeError) as exc:
+            raise ValueError(
+                f"replacement rows: column {name!r} has mixed types: "
+                f"{exc}") from exc
+        extra_fields.append(pa.field(name, field_type))
+
+    table = pa.Table.from_arrays(
+        arrays, schema=pa.schema(fields + extra_fields))
+    return table, extra_fields
+
+
+def clone_generation(
+    parent_id: str,
+    new_id: str,
+    *,
+    drop_doc_ids: Iterable[str] = (),
+    replace_rows: Iterable[Mapping] | None = None,
+) -> dict[str, Any]:
+    """Create a NEW generation by cloning a parent, dropping/replacing docs.
+
+    Reads the parent table (all columns), removes every row whose ``doc_id``
+    is in ``drop_doc_ids``, appends the already-embedded ``replace_rows`` and
+    writes a manifest whose ``parent`` is the parent generation and whose
+    fingerprint/sources are inherited from it. Per-source counts are
+    recomputed from the resulting rows, so the manifest always matches the
+    table.
+
+    The parent table is NEVER mutated: it is only read. Refuses an existing
+    ``new_id`` (manifest or orphan table), a missing or revoked parent, an
+    empty result, and replacement rows whose ``doc_id`` still exists after
+    the drop (the caller must drop a document before replacing it).
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    parent_id = _checked_id(parent_id)
+    new_id = _checked_id(new_id)
+    if new_id == parent_id:
+        raise ValueError("new generation id must differ from its parent")
+
+    parent_manifest = read_manifest(parent_id)  # unknown parent fails loud
+    if is_revoked(parent_id):
+        raise RuntimeError(
+            f"Generation {parent_id!r} is revoked; cloning it is refused")
+    fingerprint = _validate_fingerprint(
+        parent_manifest.get("embedding_fingerprint") or {})
+    sources = {str(key): str(value)
+               for key, value in (parent_manifest.get("sources") or {}).items()}
+
+    drop = {_checked_doc_id(value) for value in drop_doc_ids}
+    replacements = list(replace_rows or [])
+    if replacements:
+        replacements = _validate_rows(new_id, replacements, fingerprint)
+    replacement_doc_ids = {str(row["doc_id"]) for row in replacements}
+
+    path = manifest_path(new_id)
+    if path.exists():
+        raise RuntimeError(
+            f"Generation {new_id!r} already has a manifest; "
+            "refusing to overwrite it")
+    db = _connect()
+    table_name = generation_table_name(new_id)
+    if table_name in db.list_tables().tables:
+        raise RuntimeError(
+            f"Generation {new_id!r}: table {table_name!r} already exists; "
+            "refusing to overwrite it")
+
+    parent_arrow = open_generation_table(parent_id).to_lance().to_table()
+    if "doc_id" not in parent_arrow.column_names:
+        raise RuntimeError(
+            f"Generation {parent_id!r}: table has no 'doc_id' column")
+
+    mask = pc.invert(pc.is_in(
+        parent_arrow["doc_id"],
+        value_set=pa.array(sorted(drop),
+                           type=parent_arrow.schema.field("doc_id").type)))
+    surviving = parent_arrow.filter(mask)
+
+    collisions = sorted(
+        replacement_doc_ids & set(surviving.column("doc_id").to_pylist()))
+    if collisions:
+        raise RuntimeError(
+            f"Generation {new_id!r}: replace doc_id(s) {collisions} still "
+            "exist after the drop; drop a document before replacing it")
+
+    if replacements:
+        replacement, extra_fields = _replacement_arrow(
+            replacements, surviving.schema)
+        for field in extra_fields:
+            surviving = surviving.append_column(
+                field, pa.nulls(surviving.num_rows, field.type))
+        combined = pa.concat_tables([surviving, replacement])
+    else:
+        combined = surviving
+
+    if combined.num_rows == 0:
+        raise RuntimeError(
+            f"Generation {new_id!r}: cloning {parent_id!r} would produce an "
+            "empty generation")
+
+    counts: dict[str, int] = {}
+    if "source_type" in combined.column_names:
+        for value in combined.column("source_type").to_pylist():
+            key = str(value)
+            counts[key] = counts.get(key, 0) + 1
+
+    db.create_table(table_name, data=combined, mode="create")
+    manifest = {
+        "id": new_id,
+        "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "parent": parent_id,
+        "sources": sources,
+        "embedding_fingerprint": fingerprint,
+        "counts": counts,
+        "table": table_name,
+        "rows": combined.num_rows,
+    }
+    try:
+        _write_json_atomic(path, manifest)
+    except OSError:
+        # Never leave a table whose manifest does not exist.
+        db.drop_table(table_name)
+        raise
+    return manifest
