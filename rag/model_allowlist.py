@@ -8,9 +8,11 @@ rebuilt flow:
 
 The judge must always be a different model from the generator: self-judging
 would make every RAGAS gate meaningless. Configuration is not enforcement, so
-this helper fails loud at service startup and immediately before the rebuilt
-generation path calls the proxy. The allowlist governs the rebuilt cloud path;
-local/legacy rollback providers are not cloud transmissions and are outside it.
+this helper is checked at service startup when the rebuilt proxy provider is
+selected, and immediately before the rebuilt generation path calls the proxy.
+The allowlist governs the rebuilt cloud path; local/legacy rollback providers
+(``GENERATION_PROVIDER=ollama``) are not cloud transmissions and are outside
+it, so they still boot.
 """
 
 from __future__ import annotations

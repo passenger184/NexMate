@@ -226,6 +226,27 @@ class HandleQuestionRouting(unittest.TestCase):
         should_not_run.assert_not_called()
         self.assertEqual(out["confidence"], "low")
 
+    def test_restricted_scope_is_a_bounded_refusal_not_a_crash(self) -> None:
+        restricted = {"site": "frontend", "tiers": ["restricted"],
+                      "roles": [], "derived_by": "frappe-gateway"}
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=dict(self.TASK_NLU)), \
+                mock.patch.object(
+                    orchestrator.retrieval, "retrieve",
+                    side_effect=orchestrator.retrieval.ScopeNotSupported(
+                        "restricted tier")), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")), \
+                mock.patch.object(orchestrator.generator,
+                                  "generate_answer") as gen:
+            out = orchestrator.handle_question(
+                "How do I make a DocType?", scope=restricted)
+        gen.assert_not_called()
+        self.assertEqual(out["route"], "rag")
+        self.assertEqual(out["confidence"], "low")
+        self.assertEqual(out["answer"], orchestrator.NO_ANSWER)
+        self.assertIn("scope-unsupported", out["route_how"])
+
 
 class LooksLikeListingTest(unittest.TestCase):
     def test_listing_questions_detected(self) -> None:

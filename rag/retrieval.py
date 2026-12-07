@@ -47,7 +47,9 @@ from rag.reranker import get_reranker
 
 # Public documentation source types (identical on every site). The legacy
 # public scope and ``include_company=False`` restrict retrieval to these.
-PUBLIC_SOURCE_TYPES = ("erpnext_docs", "framework_docs")
+# Derived from the metadata contract, never hand-duplicated: it is the same
+# public-site set the ingestion contract validates against.
+PUBLIC_SOURCE_TYPES = tuple(sorted(metadata.PUBLIC_SITE_SOURCE_TYPES))
 COMPANY_SOURCE_TYPES = tuple(sorted(
     metadata.SOURCE_TYPES - set(PUBLIC_SOURCE_TYPES)))
 
@@ -61,6 +63,14 @@ _SELECT_COLUMNS = (
 )
 
 _CONFIDENCE_SIGNALS = ("rerank", "cosine")
+
+
+class ScopeNotSupported(ValueError):
+    """The authorization scope asks for something row metadata cannot enforce.
+
+    A typed client error (not a bare ``ValueError``): callers map it to a
+    bounded refusal instead of letting it surface as an uncaught 500.
+    """
 
 
 # --- settings ----------------------------------------------------------------
@@ -226,15 +236,17 @@ def _scope_source_types(scope: dict,
     - a scope limited to the ``public`` tier restricts to public source
       types even when ``include_company`` is true (the tier is the narrower
       authorization);
-    - a ``restricted`` tier with roles is refused: Phase 3 row metadata has
-      no role column, and silently ignoring roles would over-serve. Phase 4
-      adds the role-aware isolation.
+    - ANY scope naming the ``restricted`` tier is refused: Phase 3 row
+      metadata has no role column, so a restricted scope (with or without
+      roles) cannot be enforced. Serving it would silently widen access to
+      every company row of the site. Phase 4 adds the role-aware isolation.
     """
     tiers = tuple(scope.get("tiers") or ())
-    if "restricted" in tiers and scope.get("roles"):
-        raise ValueError(
-            "restricted-tier scopes with roles are not supported by Phase 3 "
-            "row metadata; refusing rather than ignoring the roles")
+    if "restricted" in tiers:
+        raise ScopeNotSupported(
+            "restricted-tier scopes are not supported by Phase 3 row "
+            "metadata; refusing rather than ignoring the tier until Phase 4 "
+            "maps tiers and roles")
     if scope.get("derived_by") == acl.LEGACY_DERIVED_BY_MARKER:
         return PUBLIC_SOURCE_TYPES
     if not include_company:
@@ -691,11 +703,11 @@ def retrieve(question: str, *, scope: dict | None = None,
         raise ValueError("retrieve() requires a non-empty question")
     settings = settings or RetrievalSettings()
     started = time.perf_counter()
-    active = get_active_index()
     normalized = _normalized_scope(scope)
-    # Resolved once: raises for a scope the row metadata cannot honour
-    # (restricted tier + roles) before any model work happens.
+    # Resolved once: raises ScopeNotSupported for a scope the row metadata
+    # cannot honour (any restricted tier) before any model or index work.
     source_types = _scope_source_types(normalized, include_company)
+    active = get_active_index()
     where = _scope_filter(scope=normalized, include_company=include_company,
                           audience=audience, settings=settings,
                           source_types=source_types)

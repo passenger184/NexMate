@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import config
 import orchestrator
+from rag import retrieval
 from rag.egress import EgressDenied
 from service import main
 from tests.test_service_auth import KEY
@@ -106,6 +107,27 @@ class ChatBoundaryTest(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(), {"detail": "cloud_consent_required"})
         self.assertNotIn(KEY, response.text)
+
+    def test_restricted_scope_is_an_honest_refusal_not_a_500(self) -> None:
+        # A restricted-tier scope cannot be enforced by Phase 3 row metadata.
+        # The HTTP surface must carry a bounded refusal, never an uncaught
+        # 500 from the typed retrieval error.
+        restricted = {"site": ENVELOPE["site"], "tiers": ["restricted"],
+                      "roles": [], "derived_by": "frappe-gateway"}
+        payload = dict(ENVELOPE, question="Explain this project",
+                       scope=restricted)
+        self.retrieve.side_effect = retrieval.ScopeNotSupported(
+            "restricted tier")
+        with mock.patch.object(orchestrator, "_understand_with_llm",
+                               return_value=NLU_TASK), \
+                mock.patch.object(orchestrator, "decide_route",
+                                  return_value=("rag", "classifier")):
+            response = self.post(payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["route"], "rag")
+        self.assertEqual(data["confidence"], "low")
+        self.assertEqual(data["answer"], orchestrator.NO_ANSWER)
 
     def test_version_info_live_block_is_used_and_returned(self) -> None:
         versions = {"frappe": "16.31.0", "erpnext": "16.33.0",

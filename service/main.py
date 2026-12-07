@@ -41,7 +41,7 @@ logger.setLevel(logging.INFO)
 
 import config
 from rag import generator, retrieval
-from rag.egress import EgressDenied
+from rag.egress import EgressDenied, default_generation_provider
 from rag.model_allowlist import assert_model_allowlist
 from rag.model_config import ModelConfig
 from rag.providers import ProviderError
@@ -277,9 +277,13 @@ class OrchestrateResponse(BaseModel):
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    # Fail loud at startup if the configured models are outside the approved
-    # allowlist (or the judge equals the generator), before serving anything.
-    assert_model_allowlist()
+    # The rebuilt cloud path may only ever name an allowlisted model, so fail
+    # loud at startup (before serving anything) when that path is selected.
+    # The legacy rollback provider (GENERATION_PROVIDER=ollama) is not a
+    # cloud transmission and is outside the allowlist: it must still boot
+    # (rag/model_allowlist.py).
+    if default_generation_provider() == config.EGRESS_REBUILD_CLOUD_PROVIDER:
+        assert_model_allowlist()
     # Fail loud at startup if the active LanceDB generation is
     # missing/unreadable, rather than serving errors on every request.
     retrieval.get_active_index()

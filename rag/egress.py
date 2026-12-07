@@ -22,6 +22,7 @@ every payload regardless of content consent.
 
 import os
 import re
+import threading
 from typing import Any, Callable
 
 import config
@@ -49,6 +50,24 @@ class EgressDenied(RuntimeError):
 # lazily so tests (set_grants) and operators fully control the table,
 # while ordinary startup keeps today's configured behavior working.
 _grants: frozenset | None = None
+
+# Every triple check() has actually seen, for the grant-completeness test:
+# the test exercises the real call sites and asserts this set is classified by
+# its rebuilt-transmission table. Read-only accessor; reset for tests only.
+_USED_LOCK = threading.Lock()
+_used_transmissions: set[tuple[str, str, str]] = set()
+
+
+def reset_used_transmissions() -> None:
+    """Clear the recorded transmissions (tests only)."""
+    with _USED_LOCK:
+        _used_transmissions.clear()
+
+
+def used_transmissions() -> frozenset[tuple[str, str, str]]:
+    """Every (data_class, provider, purpose) check() has seen since reset."""
+    with _USED_LOCK:
+        return frozenset(_used_transmissions)
 
 
 def set_grants(grants) -> None:
@@ -79,6 +98,13 @@ def rebuild_cloud_grants() -> frozenset:
     ``config.EGRESS_REBUILD_CLOUD_APPROVED`` is true. It is never a template
     for another cloud provider.
 
+    Only pairs an actual call site transmits are granted. Condensation carries
+    prompt and history only (``rag.generator.condense_followup``), so company
+    content is not granted for ``condense``; the independent evaluation judge
+    is wired in Phase 5, so ``eval``/``evaluate`` is granted again then. An
+    unused grant is an over-grant: it widens what could leave the box without a
+    caller needing it.
+
     It does NOT cover everything the rebuilt flow can transmit. Live ERP
     results (``live_result``) and write-intent payloads are deliberately
     excluded: SECURITY.md requires recorded owner approval before that data
@@ -89,11 +115,15 @@ def rebuild_cloud_grants() -> frozenset:
     if not config.EGRESS_REBUILD_CLOUD_APPROVED:
         return frozenset()
     provider = config.EGRESS_REBUILD_CLOUD_PROVIDER
-    grants = set()
-    for data_class in ("prompt", "history", "company_content"):
-        for purpose in ("answer", "retry", "condense", "nlu"):
-            grants.add((data_class, provider, purpose))
-    grants.add(("eval", provider, "evaluate"))
+    grants = {
+        (data_class, provider, purpose)
+        for data_class in ("prompt", "history")
+        for purpose in ("answer", "retry", "condense", "nlu")
+    }
+    grants |= {
+        ("company_content", provider, purpose)
+        for purpose in ("answer", "retry", "nlu")
+    }
     return frozenset(grants)
 
 
@@ -169,6 +199,8 @@ def check(data_class: str, provider: str, purpose: str,
         raise EgressDenied(f"unknown data class {data_class!r}")
     if purpose not in config.EGRESS_PURPOSES:
         raise EgressDenied(f"unknown purpose {purpose!r}")
+    with _USED_LOCK:
+        _used_transmissions.add((data_class, provider, purpose))
     assert_no_secrets(payload_text, secret_values)
     if grant is not None:
         if not isinstance(grant, dict) or grant.get("provider") != provider:

@@ -84,9 +84,8 @@ class WriteScopeValidationTest(unittest.TestCase):
 
 class IntentValidationTest(unittest.TestCase):
     def setUp(self):
-        orchestrator._last_write_intent_egress = None
-        self.addCleanup(
-            setattr, orchestrator, "_last_write_intent_egress", None)
+        token = orchestrator._LAST_WRITE_INTENT_EGRESS.set(None)
+        self.addCleanup(orchestrator._LAST_WRITE_INTENT_EGRESS.reset, token)
 
     def test_valid_create_and_update(self):
         create = orchestrator.validate_write_intent(valid_intent())
@@ -173,7 +172,7 @@ class IntentValidationTest(unittest.TestCase):
                   "route": "rag", "route_how": "heuristic"}
 
         def denied(*args):
-            orchestrator._last_write_intent_egress = "egress_denied"
+            orchestrator._LAST_WRITE_INTENT_EGRESS.set("egress_denied")
             return None
 
         with mock.patch.object(orchestrator, "_route_question",
@@ -185,6 +184,53 @@ class IntentValidationTest(unittest.TestCase):
                 write_scope={"schema_version": 1, "policy_version": "x"})
         self.assertNotIn("write_intent", result)
         self.assertEqual(result["write_intent_egress"], "egress_denied")
+
+    def test_concurrent_turn_cannot_drop_another_turns_marker(self):
+        # The service runs turns on a threadpool. The refusal marker must be
+        # per-turn (ContextVar), not process-global: a concurrent turn that
+        # completes normally must not clear a refusal another turn is about
+        # to surface.
+        import threading
+        from rag.egress import EgressDenied
+
+        denied_ready = threading.Event()
+        clean_done = threading.Event()
+        observed: dict[str, str | None] = {}
+
+        def fake_complete(messages, **kwargs):
+            if threading.current_thread().name == "denied-turn":
+                raise EgressDenied("no grant", "egress_denied")
+            return "NONE"
+
+        def denied_turn():
+            orchestrator.extract_write_intent("create a customer", "Create Acme")
+            observed["denied_before"] = orchestrator.write_intent_egress_denial()
+            denied_ready.set()
+            clean_done.wait(5)
+            observed["denied_after"] = orchestrator.write_intent_egress_denial()
+
+        def clean_turn():
+            denied_ready.wait(5)
+            orchestrator.extract_write_intent("create a customer", "Create Acme")
+            observed["clean"] = orchestrator.write_intent_egress_denial()
+            clean_done.set()
+
+        with mock.patch.object(orchestrator.generator, "_complete",
+                               side_effect=fake_complete), \
+                self.assertLogs("orchestrator", level="WARNING"):
+            threads = [threading.Thread(target=denied_turn, name="denied-turn"),
+                       threading.Thread(target=clean_turn, name="clean-turn")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+                self.assertFalse(thread.is_alive())
+
+        self.assertEqual(observed["denied_before"], "egress_denied")
+        self.assertIsNone(observed["clean"])
+        # The concurrent clean turn ran in between and must not have
+        # dropped the denied turn's marker.
+        self.assertEqual(observed["denied_after"], "egress_denied")
 
     def test_company_content_types_derive_from_the_metadata_contract(self):
         from rag import metadata

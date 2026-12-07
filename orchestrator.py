@@ -26,6 +26,7 @@ import json
 import logging
 import re
 import time
+from contextvars import ContextVar
 from typing import Any
 
 import config
@@ -1303,7 +1304,22 @@ def _handle_question_inner(
     lowered = question.lower()
     scoped = (mode == "developer") and any(
         h in lowered for h in config.PROJECT_SCOPE_HINTS)
-    chunks = retrieval.retrieve(question, include_company=scoped, scope=scope)
+    try:
+        chunks = retrieval.retrieve(question, include_company=scoped,
+                                    scope=scope)
+    except retrieval.ScopeNotSupported:
+        # A scope asking for the restricted tier cannot be honoured by
+        # Phase 3 row metadata (no role column). Refuse as a bounded
+        # low-confidence answer - never an uncaught 500 - until Phase 4
+        # maps tiers and roles.
+        return {
+            "answer": NO_ANSWER,
+            "sources": [],
+            "confidence": "low",
+            "route": route,
+            "route_how": f"{how}+scope-unsupported",
+            "fallback": "scope",
+        }
     confidence = retrieval.classify_confidence(chunks, question)
     if confidence != "high":
         sources = [] if confidence == "no_match" else [
@@ -1531,14 +1547,19 @@ def _parse_intent_payload(text: object) -> dict[str, Any] | None:
 
 
 #: Code of the last write-intent egress refusal (None when the last attempt
-#: was not refused). Process-wide and diagnostic only: the refusal itself is
-#: the security decision, this marker just keeps it from being silent.
-_last_write_intent_egress: str | None = None
+#: in this context was not refused). Per-turn, not process-wide: the service
+#: runs turns on a threadpool, and a process-global marker could be cleared by
+#: a concurrent turn between the refusal and its read (contextvars are
+#: per-thread/per-task, like ``rag.generator._STREAM_SINK``). Diagnostic only:
+#: the refusal itself is the security decision, this marker keeps it from
+#: being silent.
+_LAST_WRITE_INTENT_EGRESS: ContextVar[str | None] = ContextVar(
+    "nexmate_write_intent_egress", default=None)
 
 
 def write_intent_egress_denial() -> str | None:
-    """Egress refusal code of the last write-intent extraction, if any."""
-    return _last_write_intent_egress
+    """Egress refusal code of the last write-intent extraction in this context."""
+    return _LAST_WRITE_INTENT_EGRESS.get()
 
 
 def extract_write_intent(question: str, answer: str,
@@ -1554,11 +1575,10 @@ def extract_write_intent(question: str, answer: str,
     purpose: SECURITY.md requires recorded owner approval before prompt,
     company content or live ERP results go to the cloud for a write intent,
     and none is recorded. An egress refusal is therefore expected, but it is
-    never silent: it is logged (bounded, no payload) and recorded in
-    ``_last_write_intent_egress`` so callers can surface it.
+    never silent: it is logged (bounded, no payload) and recorded in the
+    per-turn ``_LAST_WRITE_INTENT_EGRESS`` marker so callers can surface it.
     """
-    global _last_write_intent_egress
-    _last_write_intent_egress = None
+    _LAST_WRITE_INTENT_EGRESS.set(None)
     if not isinstance(question, str) or not isinstance(answer, str):
         return None
     if not _is_write_request(question):
@@ -1580,7 +1600,7 @@ def extract_write_intent(question: str, answer: str,
                            "live_result")),
         )
     except EgressDenied as exc:
-        _last_write_intent_egress = exc.code
+        _LAST_WRITE_INTENT_EGRESS.set(exc.code)
         logger.warning(
             "write-intent extraction refused by egress policy (%s); "
             "cloud transmission of write-intent payloads needs recorded "

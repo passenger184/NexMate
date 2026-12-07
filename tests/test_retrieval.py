@@ -656,14 +656,47 @@ class RetrievalTest(_RetrievalBase):
             self.assertIn(row["source_type"], retrieval.PUBLIC_SOURCE_TYPES)
         self.assertNotIn("PROJECT.md", [row["url_or_path"] for row in results])
 
-    def test_restricted_tier_with_roles_is_refused(self) -> None:
+    def test_restricted_tier_is_refused_with_or_without_roles(self) -> None:
         # Roles are not represented in Phase 3 row metadata: refusing is
-        # required, silently ignoring the roles would over-serve.
-        restricted = {"site": "frontend", "tiers": ["restricted"],
-                      "roles": ["Accounts Manager"],
-                      "derived_by": "frappe-gateway"}
-        with self.assertRaises(ValueError):
-            self.run_retrieve("invoice", scope=restricted)
+        # required for ANY restricted-tier scope. Silently ignoring the tier
+        # (roles empty) would serve every company row of the site.
+        for scope in (
+            {"site": "frontend", "tiers": ["restricted"],
+             "roles": ["Accounts Manager"], "derived_by": "frappe-gateway"},
+            {"site": "frontend", "tiers": ["restricted"],
+             "roles": [], "derived_by": "frappe-gateway"},
+            {"site": "frontend", "tiers": ["public", "restricted"],
+             "roles": [], "derived_by": "frappe-gateway"},
+        ):
+            with self.subTest(scope=scope):
+                with self.assertRaises(retrieval.ScopeNotSupported):
+                    self.run_retrieve("invoice", scope=scope)
+
+    def test_unmeasurable_cosine_is_null_not_zero(self) -> None:
+        # An embedder returning an unusable (zero) document vector: cosine
+        # cannot be measured, so the chunk and the trace carry None and the
+        # confidence band refuses - never a fabricated 0.0.
+        self.embedder.DOCUMENT_VECTOR = [0.0] * 8
+        record: dict = {}
+        results = self.run_retrieve(
+            "whitelist", k=10, trace=record,
+            settings=RetrievalSettings(vector_top_k=0, rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertEqual([row["doc_id"] for row in results], ["pub-b"])
+        self.assertIsNone(results[0]["vector_score"])
+        self.assertIsNone(record["candidates"][0]["vector_score"])
+        self.assertIsNone(record["final_detail"][0]["vector_score"])
+        self.assertIsNone(record["cosine_score"])
+        self.assertIsNone(record["signal_score"])
+        self.assertEqual(record["confidence"], "no_match")
+
+    def test_public_source_types_derive_from_the_metadata_contract(self) -> None:
+        self.assertEqual(
+            set(retrieval.PUBLIC_SOURCE_TYPES),
+            set(metadata.PUBLIC_SITE_SOURCE_TYPES))
+        self.assertEqual(
+            set(retrieval.COMPANY_SOURCE_TYPES),
+            set(metadata.SOURCE_TYPES) - set(metadata.PUBLIC_SITE_SOURCE_TYPES))
 
     def test_lexical_only_candidates_get_a_measured_cosine(self) -> None:
         # "whitelist" appears only in pub-b, so with vector_top_k=0 the

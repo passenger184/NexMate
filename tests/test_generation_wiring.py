@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 import config
+import orchestrator
 from rag import egress, generator, model_allowlist, providers
 from rag.model_config import ModelConfig
 
@@ -235,14 +236,23 @@ class RebuildCloudGrantTest(unittest.TestCase):
     def test_approved_proxy_grant_covers_rebuilt_purposes(self) -> None:
         grants = self._grants(True)
         expected = {(data_class, PROXY, purpose)
-                    for data_class in ("prompt", "history", "company_content")
+                    for data_class in ("prompt", "history")
                     for purpose in ("answer", "retry", "condense", "nlu")}
-        expected.add(("eval", PROXY, "evaluate"))
+        expected |= {("company_content", PROXY, purpose)
+                     for purpose in ("answer", "retry", "nlu")}
         self.assertTrue(expected <= grants)
         with mock.patch.object(egress, "_grants", grants):
             for data_class, provider, purpose in expected:
                 egress.check(data_class, provider, purpose,
                              "synthetic payload")
+
+    def test_unused_grants_are_not_carried(self) -> None:
+        # Over-grants widen what could leave the box with no caller needing
+        # it: company content is never condensed, and the eval judge is not
+        # wired until Phase 5.
+        grants = self._grants(True)
+        self.assertNotIn(("company_content", PROXY, "condense"), grants)
+        self.assertNotIn(("eval", PROXY, "evaluate"), grants)
 
     def test_grant_absent_when_not_approved(self) -> None:
         grants = self._grants(False)
@@ -292,10 +302,10 @@ REBUILT_TRANSMISSIONS = frozenset({
     ("prompt", "nlu"),
     ("history", "answer"), ("history", "retry"), ("history", "condense"),
     ("history", "nlu"),
+    # Company content rides answer/retry/NLU only: condense carries prompt
+    # and history, so a company_content/condense pair has no call site.
     ("company_content", "answer"), ("company_content", "retry"),
-    ("company_content", "condense"), ("company_content", "nlu"),
-    # Granted: the independent evaluation judge.
-    ("eval", "evaluate"),
+    ("company_content", "nlu"),
     # REFUSED pending recorded owner approval (SECURITY.md): live ERP
     # results for answering/retrying ...
     ("live_result", "answer"), ("live_result", "retry"),
@@ -323,9 +333,10 @@ class RebuildGrantCompletenessTest(unittest.TestCase):
         # fails here and must be justified by an owner approval.
         self.assertEqual(granted, {
             (data_class, purpose)
-            for data_class in ("prompt", "history", "company_content")
+            for data_class in ("prompt", "history")
             for purpose in ("answer", "retry", "condense", "nlu")
-        } | {("eval", "evaluate")})
+        } | {("company_content", purpose)
+             for purpose in ("answer", "retry", "nlu")})
         # No pair is unclassified: everything not granted is on the explicit
         # refused list, and nothing on it is granted.
         self.assertEqual(REBUILT_TRANSMISSIONS - granted,
@@ -339,6 +350,100 @@ class RebuildGrantCompletenessTest(unittest.TestCase):
                         egress.check(data_class, PROXY, purpose, "synthetic")
                 else:
                     egress.check(data_class, PROXY, purpose, "synthetic")
+
+
+class RebuildTransmissionRecordingTest(unittest.TestCase):
+    """The triples the real call sites reach are all classified by the table.
+
+    ``egress.check`` records every (data_class, provider, purpose) it sees;
+    this test drives the RAG answer, NLU, condensation, ERPNext answer and
+    write-intent flows through their real entry points (transport faked) and
+    asserts nothing unclassified escaped. The static table alone could drift
+    from the call sites; this pins it to what actually runs.
+    """
+
+    ANSWER_CHUNK = {"text": "invoice payment terms", "title": "T",
+                    "section": "S", "source_type": "erpnext_docs"}
+    COMPANY_CHUNK = {"text": "runbook deployment notes", "title": "C",
+                     "section": "S", "source_type": "company_doc"}
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(
+            config, "EGRESS_REBUILD_CLOUD_APPROVED", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        egress.reset_used_transmissions()
+        self.addCleanup(egress.reset_used_transmissions)
+        env = env_vars(GENERATION_PROVIDER=PROXY,
+                       GENERATION_MODEL="deepseek-v4.1-flash",
+                       LITELLM_MASTER_KEY=SYNTHETIC_KEY)
+        env.__enter__()
+        self.addCleanup(env.__exit__, None, None, None)
+        patcher = mock.patch.object(
+            egress, "_grants", egress.default_generation_grants())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_used_transmissions_are_a_subset_of_the_table(self) -> None:
+        with mock.patch.object(providers, "complete_text",
+                               return_value="Answer [1]."):
+            generator.generate_answer("how do I create an invoice?",
+                                      [dict(self.ANSWER_CHUNK)])
+            generator.generate_answer(
+                "how do I create an invoice?", [dict(self.COMPANY_CHUNK)],
+                history=[{"role": "user", "content": "prior question"}])
+        with mock.patch.object(
+                providers, "complete_text",
+                return_value=json.dumps({"kind": "task", "subtype": None,
+                                         "topic": None,
+                                         "context_dependency": "none",
+                                         "confidence": 1.0})):
+            orchestrator._understand_with_llm("how do I create an invoice?",
+                                              None)
+        with mock.patch.object(providers, "complete_text",
+                               return_value="rewritten invoice query"):
+            generator.condense_followup(
+                [{"role": "user", "content": "prior question"}],
+                "what about that invoice?")
+        with mock.patch.object(providers, "complete_text",
+                               return_value="ok"):
+            with self.assertRaises(egress.EgressDenied):
+                # The live-data answer leg is refused pending owner approval.
+                orchestrator.run_erpnext_branch(
+                    "show customer C",
+                    preextracted={"op": "document", "doctype": "Customer",
+                                  "name": "C"},
+                    authorized_context={
+                        "operation": "document", "doctype": "Customer",
+                        "fields_returned": ["name"], "row_count": 1,
+                        "data": {"name": "C"}},
+                    version_info=orchestrator.unavailable_versions())
+            # Write-intent extraction is refused the same way.
+            self.assertIsNone(orchestrator.extract_write_intent(
+                "create a customer", "Create customer Acme"))
+        self.assertEqual(orchestrator.write_intent_egress_denial(),
+                         "egress_denied")
+
+        used = egress.used_transmissions()
+        self.assertEqual({provider for _, provider, _ in used}, {PROXY})
+        self.assertLessEqual(
+            {(data_class, purpose)
+             for data_class, provider, purpose in used
+             if provider == PROXY},
+            REBUILT_TRANSMISSIONS)
+        # The flows really reached these call sites (a subset assertion on an
+        # empty set would pass vacuously).
+        for triple in (
+                ("prompt", PROXY, "answer"),
+                ("history", PROXY, "answer"),
+                ("company_content", PROXY, "answer"),
+                ("prompt", PROXY, "nlu"),
+                ("prompt", PROXY, "condense"),
+                ("history", PROXY, "condense"),
+                ("live_result", PROXY, "answer"),
+                ("prompt", PROXY, "write_intent"),
+        ):
+            self.assertIn(triple, used)
 
 
 class LiveDataEgressSurfaceTest(unittest.TestCase):
@@ -402,12 +507,31 @@ class ModelAllowlistTest(unittest.TestCase):
             async with service_main._lifespan(None):
                 pass
 
-        with mock.patch.object(service_main,
-                               "assert_model_allowlist") as allow, \
+        with env_vars(GENERATION_PROVIDER=PROXY), \
+                mock.patch.object(service_main,
+                                  "assert_model_allowlist") as allow, \
                 mock.patch.object(service_main.retrieval,
                                   "get_active_index"):
             asyncio.run(run_startup())
         allow.assert_called_once_with()
+
+    def test_service_startup_boots_the_legacy_rollback_provider(self) -> None:
+        # GENERATION_PROVIDER=ollama is the legacy rollback path, not a cloud
+        # transmission: the allowlist must not refuse to boot it.
+        from service import main as service_main
+
+        async def run_startup():
+            async with service_main._lifespan(None):
+                pass
+
+        with env_vars(GENERATION_PROVIDER="ollama",
+                      GENERATION_MODEL="legacy-model"), \
+                mock.patch.object(service_main,
+                                  "assert_model_allowlist") as allow, \
+                mock.patch.object(service_main.retrieval,
+                                  "get_active_index"):
+            asyncio.run(run_startup())
+        allow.assert_not_called()
 
 
 class AdapterBudgetForwardingTest(unittest.TestCase):
