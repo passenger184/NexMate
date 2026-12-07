@@ -189,6 +189,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_delete_source_marks_failed_when_service_fails(self):
         self._seed("docs/keep")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
         with mock.patch.object(
                 self.registry, "_service_request",
                 side_effect=self.registry.KnowledgeServiceError(
@@ -206,6 +207,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_delete_source_marks_deleted_after_service_confirmation(self):
         self._seed("docs/gone")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
         with mock.patch.object(
                 self.registry, "_service_request",
                 return_value={"deleted_rows": 7,
@@ -238,6 +240,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_audit_events_are_metadata_only(self):
         self._seed("docs/audited")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
         with mock.patch.object(
                 self.registry, "_service_request",
                 return_value={"deleted_rows": 1}):
@@ -264,7 +267,8 @@ class KnowledgeRegistryTest(unittest.TestCase):
                    site="site1.example.invalid")
         data = self.registry.dashboard_data()
         self.assertEqual(data["kpis"],
-                         {"sources": 2, "chunks": 10, "failed_jobs": 1})
+                         {"sources": 2, "chunks": 10, "failed_jobs": 1,
+                          "company_sources": 0})
         doc_ids = {row["doc_id"] for row in data["sources"]}
         self.assertEqual(doc_ids, {"pub/doc", "mine/doc", "mine/failed"})
         self.assertNotIn("theirs/doc", doc_ids)
@@ -279,7 +283,8 @@ class KnowledgeRegistryTest(unittest.TestCase):
                          ["allowed/doc"])
         # ...while the KPIs are database aggregates over the site scope.
         self.assertEqual(data["kpis"],
-                         {"sources": 2, "chunks": 53, "failed_jobs": 0})
+                         {"sources": 2, "chunks": 53, "failed_jobs": 0,
+                          "company_sources": 0})
 
     def test_dashboard_refuses_guest(self):
         self.frappe.session.user = "Guest"
@@ -294,6 +299,25 @@ class KnowledgeRegistryTest(unittest.TestCase):
         self.assertEqual(len(data["sources"]), limit)
         self.assertEqual(data["kpis"]["sources"], limit + 1)
         self.assertEqual(set(data), {"kpis", "sources"})
+
+    def test_company_sources_kpi_ignores_public_baseline_docs(self):
+        self._seed("public/doc", name="NKD-00001", source_type="erpnext_docs")
+        data = self.registry.dashboard_data()
+        self.assertEqual(data["kpis"]["sources"], 1)
+        # Public baseline docs alone must not hide the onboarding prompt.
+        self.assertEqual(data["kpis"]["company_sources"], 0)
+        self._seed("company/doc", name="NKD-00002", source_type="company_doc",
+                   site="site1.example.invalid")
+        self._seed("company/code", name="NKD-00003", source_type="code",
+                   site="site1.example.invalid")
+        self._seed("company/failed", name="NKD-00004", source_type="code",
+                   site="site1.example.invalid", status="failed")
+        self._seed("other/doc", name="NKD-00005", source_type="company_doc",
+                   site="other.example.invalid")
+        data = self.registry.dashboard_data()
+        # Active company knowledge on this site only; failed and other-site
+        # rows do not count.
+        self.assertEqual(data["kpis"]["company_sources"], 2)
 
     # -- realtime progress -------------------------------------------------
 
@@ -422,7 +446,8 @@ class KnowledgeRegistryTest(unittest.TestCase):
             (2, 1, 1))
         data = self.registry.dashboard_data()
         self.assertEqual(data["kpis"],
-                         {"sources": 3, "chunks": 14, "failed_jobs": 0})
+                         {"sources": 3, "chunks": 14, "failed_jobs": 0,
+                          "company_sources": 1})
         self.assertEqual(self._stored("NKD-00001").get("version"), 3)
         self.assertEqual(self._stored("NKD-00001").get("chunks"), 5)
         self.assertEqual(self._stored("NKD-00002").get("status"), "deleted")
@@ -539,6 +564,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_deactivate_deletes_chunks_first_then_supersedes(self):
         self._seed("docs/off")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
         calls = []
 
         def service(path, payload, **kwargs):
@@ -556,6 +582,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_deactivate_failure_marks_failed_and_kpi(self):
         self._seed("docs/off")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
         with mock.patch.object(
                 self.registry, "_service_request",
                 side_effect=self.registry.KnowledgeServiceError("http_503")):
@@ -600,13 +627,15 @@ class KnowledgeRegistryTest(unittest.TestCase):
         self.assertEqual(listing.call_args.kwargs["filters"],
                          {"site": ["in", ["", "site1.example.invalid"]]})
         self.assertEqual(data["kpis"],
-                         {"sources": 3, "chunks": 6, "failed_jobs": 0})
+                         {"sources": 3, "chunks": 6, "failed_jobs": 0,
+                          "company_sources": 0})
 
     # -- onboarding --------------------------------------------------------
 
     def test_validate_codebase_location_local(self):
         root = tempfile.mkdtemp()
         self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        self.frappe.conf["nexmate_code_source_roots"] = [root]
         self.assertEqual(
             self.registry.validate_codebase_location("local", root),
             os.path.realpath(root))
@@ -622,8 +651,11 @@ class KnowledgeRegistryTest(unittest.TestCase):
 
     def test_validate_codebase_location_github(self):
         url = "https://github.com/org/repo"
-        self.assertEqual(
-            self.registry.validate_codebase_location("github", url), url)
+        public = [(2, 1, 6, "", ("140.82.112.3", 443))]
+        with mock.patch.object(self.registry.socket, "getaddrinfo",
+                               return_value=public):
+            self.assertEqual(
+                self.registry.validate_codebase_location("github", url), url)
         for bad in ("http://github.com/org/repo",
                     "https://user:pass@github.com/org/repo",
                     "ftp://github.com/org/repo", "https://", "not a url"):
@@ -633,23 +665,73 @@ class KnowledgeRegistryTest(unittest.TestCase):
         with self.assertRaises(FakeValidationError):
             self.registry.validate_codebase_location("dropbox", url)
 
-    def test_onboarding_api_validates_site_and_enqueues(self):
-        root = tempfile.mkdtemp()
-        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
-        self.frappe.roles["operator@example.invalid"] = ["NexMate User"]
-        for site in ("", "other.example.invalid"):
-            with self.subTest(site=site):
-                with self.assertRaises(FakeValidationError):
-                    self.api.knowledge_index_codebase("local", root, site)
+    def test_onboarding_api_derives_site_from_the_session(self):
+        root = self._code_tree(1)
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
+        self.frappe.form_dict = {
+            "cmd": "erpnext_ai_copilot.api.knowledge_index_codebase",
+            "kind": "local", "location": root, "site": "other.example.invalid",
+        }
+        with self.assertRaises(FakeValidationError):
+            self.api.knowledge_index_codebase("local", root)
+        self.frappe.form_dict = {"cmd": "erpnext_ai_copilot.api.knowledge_index_codebase"}
         with mock.patch.object(
                 self.registry, "enqueue_codebase_index",
                 return_value={"ok": True, "job_id": "job-1"}) as enqueue:
-            result = self.api.knowledge_index_codebase(
-                "local", root, "site1.example.invalid")
+            result = self.api.knowledge_index_codebase("local", root)
         self.assertEqual(result["job_id"], "job-1")
         enqueue.assert_called_once_with(
             "local", os.path.realpath(root), "site1.example.invalid",
             "operator@example.invalid")
+
+    def test_onboarding_api_is_system_manager_only(self):
+        root = self._code_tree(1)
+        self.frappe.roles["operator@example.invalid"] = ["NexMate User"]
+        with mock.patch.object(self.registry, "enqueue_codebase_index") as enqueue:
+            with self.assertRaises(FakePermissionError):
+                self.api.knowledge_index_codebase("local", root)
+        enqueue.assert_not_called()
+
+    def test_local_codebase_must_be_inside_a_configured_root(self):
+        inside = self._code_tree(1)
+        outside = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(outside, ignore_errors=True))
+        self.frappe.conf["nexmate_code_source_roots"] = [inside]
+        self.assertEqual(
+            self.registry.validate_codebase_location("local", inside),
+            os.path.realpath(inside))
+        with self.assertRaises(FakeValidationError):
+            self.registry.validate_codebase_location("local", outside)
+
+    def test_github_host_must_be_allowlisted(self):
+        public = [(2, 1, 6, "", ("140.82.112.3", 443))]
+        self.frappe.conf["nexmate_code_github_hosts"] = ["github.com"]
+        with mock.patch.object(self.registry.socket, "getaddrinfo",
+                               return_value=public):
+            self.registry.validate_codebase_location(
+                "github", "https://github.com/org/repo")
+        with self.assertRaises(FakeValidationError):
+            self.registry.validate_codebase_location(
+                "github", "https://evil.example/org/repo")
+
+    def test_github_host_must_not_resolve_private(self):
+        self.frappe.conf["nexmate_code_github_hosts"] = ["github.com"]
+        for address in ("127.0.0.1", "10.1.2.3", "169.254.169.254",
+                        "192.168.1.10", "::1", "fd00::1"):
+            with self.subTest(address=address):
+                resolved = [(2, 1, 6, "", (address, 443))]
+                with mock.patch.object(self.registry.socket, "getaddrinfo",
+                                       return_value=resolved):
+                    with self.assertRaises(FakeValidationError):
+                        self.registry.validate_codebase_location(
+                            "github", "https://github.com/org/repo")
+
+    def test_github_host_resolution_failure_is_refused(self):
+        with mock.patch.object(self.registry.socket, "getaddrinfo",
+                               side_effect=OSError("no dns")):
+            with self.assertRaises(FakeValidationError):
+                self.registry.validate_codebase_location(
+                    "github", "https://github.com/org/repo")
 
     def test_enqueue_codebase_index_uses_the_long_queue(self):
         result = self.registry.enqueue_codebase_index(
@@ -674,6 +756,10 @@ class KnowledgeRegistryTest(unittest.TestCase):
             path = os.path.join(root, f"mod_{index:02d}{suffix}")
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(f"def f{index}():\n    return {index}\n")
+        # Local onboarding only reads inside a configured source root.
+        roots = list(self.frappe.conf.get("nexmate_code_source_roots") or [])
+        roots.append(root)
+        self.frappe.conf["nexmate_code_source_roots"] = roots
         return root
 
     def test_codebase_job_batches_publishes_progress_and_registers(self):
@@ -696,7 +782,7 @@ class KnowledgeRegistryTest(unittest.TestCase):
         self.assertEqual(metadata["site"], "site1.example.invalid")
         self.assertEqual(metadata["audience"], "developer")
         self.assertEqual(metadata["erpnext_version"], "16")
-        self.assertEqual(metadata["doc_id"], "mod_00.py")
+        self.assertRegex(metadata["doc_id"], r"^repo:local:[^/]+-[0-9a-f]{8}/mod_00\.py$")
         self.assertEqual(metadata["document_id"], metadata["doc_id"])
         self.assertEqual(metadata["ref_doc_id"], metadata["doc_id"])
         self.assertEqual(metadata["section"], "")
@@ -791,6 +877,9 @@ class KnowledgeRegistryTest(unittest.TestCase):
         with mock.patch.object(self.registry.subprocess, "run",
                                side_effect=fake_run) as run, \
                 mock.patch.object(
+                    self.registry.socket, "getaddrinfo",
+                    return_value=[(2, 1, 6, "", ("140.82.112.3", 443))]), \
+                mock.patch.object(
                     self.registry, "_index_codebase_directory",
                     return_value={"ok": True}) as index:
             result = self.registry.index_codebase_job(
@@ -811,12 +900,131 @@ class KnowledgeRegistryTest(unittest.TestCase):
     def test_github_job_clone_timeout_is_reported(self):
         with mock.patch.object(
                 self.registry.subprocess, "run",
-                side_effect=subprocess.TimeoutExpired("git", 300)):
+                side_effect=subprocess.TimeoutExpired("git", 300)), \
+                mock.patch.object(
+                    self.registry.socket, "getaddrinfo",
+                    return_value=[(2, 1, 6, "", ("140.82.112.3", 443))]):
             result = self.registry.index_codebase_job(
                 "github", "https://github.com/org/repo",
                 "site1.example.invalid")
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "clone_failed")
+
+
+    def test_two_repos_with_the_same_relative_file_do_not_collide(self):
+        first = self._code_tree(1)
+        second = self._code_tree(1)
+        with mock.patch.object(
+                self.registry, "_service_request",
+                return_value={"generation": "gen-2"}):
+            self.registry.index_codebase_job(
+                "local", first, "site1.example.invalid")
+            self.registry.index_codebase_job(
+                "local", second, "site1.example.invalid")
+        rows = self.frappe.get_all(
+            DOCTYPE, fields=["doc_id", "status", "site"])
+        self.assertEqual(len(rows), 2)
+        doc_ids = {row["doc_id"] for row in rows}
+        self.assertEqual(len(doc_ids), 2)
+        for doc_id in doc_ids:
+            self.assertRegex(doc_id, r"^repo:local:[^/]+-[0-9a-f]{8}/mod_00\.py$")
+            self.assertTrue(doc_id.endswith("/mod_00.py"))
+        self.assertTrue(all(row["status"] == "active" for row in rows))
+        self.assertTrue(all(
+            row["site"] == "site1.example.invalid" for row in rows))
+
+    def test_repository_keys_are_stable_and_distinct(self):
+        first = self._code_tree(1)
+        second = self._code_tree(1)
+        self.assertEqual(
+            self.registry.repository_key("local", first),
+            self.registry.repository_key("local", first))
+        self.assertNotEqual(
+            self.registry.repository_key("local", first),
+            self.registry.repository_key("local", second))
+        self.assertEqual(
+            self.registry.repository_key(
+                "github", "https://github.com/org/repo.git"),
+            "repo:github.com/org/repo")
+        self.assertNotEqual(
+            self.registry.repository_key(
+                "github", "https://github.com/org/a"),
+            self.registry.repository_key(
+                "github", "https://github.com/org/b"))
+        # A key too long for a doc_id is replaced by its own hash.
+        long_key = self.registry.repository_key(
+            "github", "https://github.com/org/" + "n" * 200)
+        self.assertTrue(long_key.startswith("repo:hashed:"))
+        self.assertLessEqual(len(long_key), self.registry.MAX_REPO_KEY_CHARS)
+
+    def test_code_doc_ids_stay_within_the_registry_bound(self):
+        key = "repo:github.com/org/repo"
+        self.assertEqual(
+            self.registry.code_doc_id(key, "a/b.py"), key + "/a/b.py")
+        long_key = "repo:github.com/organization/" + "n" * 60
+        rel = "d/" * 29 + "file.py"
+        self.assertGreater(
+            len(long_key) + 1 + len(rel), self.registry.MAX_DOC_ID_CHARS)
+        bounded = self.registry.code_doc_id(long_key, rel)
+        self.assertIsNotNone(bounded)
+        self.assertLessEqual(len(bounded), self.registry.MAX_DOC_ID_CHARS)
+        self.assertTrue(bounded.startswith("repo:hashed:"))
+        self.assertIsNone(self.registry.code_doc_id(
+            key, "x" * self.registry.MAX_DOC_ID_CHARS))
+
+    # -- destructive action authority -------------------------------------
+
+    def test_public_source_cannot_be_deleted_by_a_non_manager(self):
+        self._seed("docs/public", site="")
+        self.frappe.roles["operator@example.invalid"] = ["NexMate User"]
+        for action in (self.registry.delete_source,
+                       self.registry.deactivate_source):
+            with self.subTest(action=action.__name__):
+                with mock.patch.object(
+                        self.registry, "_service_request") as service:
+                    with self.assertRaises(FakePermissionError):
+                        action("docs/public")
+                service.assert_not_called()
+        self.assertEqual(self._stored("NKD-00001").get("status"), "active")
+
+    def test_another_sites_source_cannot_be_deleted_or_deactivated(self):
+        self._seed("docs/other", site="other.example.invalid")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
+        for action in (self.registry.delete_source,
+                       self.registry.deactivate_source):
+            with self.subTest(action=action.__name__):
+                with mock.patch.object(
+                        self.registry, "_service_request") as service:
+                    with self.assertRaises(FakePermissionError):
+                        action("docs/other")
+                service.assert_not_called()
+
+    def test_system_manager_may_delete_a_public_source(self):
+        self._seed("docs/public", site="")
+        self.frappe.roles["operator@example.invalid"] = ["System Manager"]
+        with mock.patch.object(
+                self.registry, "_service_request",
+                return_value={"deleted_rows": 2}):
+            result = self.registry.delete_source("docs/public")
+        self.assertTrue(result["ok"])
+        self.assertEqual(self._stored("NKD-00001").get("status"), "deleted")
+
+    def test_owning_site_may_delete_its_source(self):
+        self._seed("docs/mine", site="site1.example.invalid")
+        self.frappe.roles["operator@example.invalid"] = ["NexMate User"]
+        with mock.patch.object(
+                self.registry, "_service_request",
+                return_value={"deleted_rows": 2}):
+            result = self.registry.delete_source("docs/mine")
+        self.assertTrue(result["ok"])
+
+    def test_api_delete_denies_public_source_for_a_non_manager(self):
+        self._seed("docs/public", site="")
+        self.frappe.roles["operator@example.invalid"] = ["NexMate User"]
+        with mock.patch.object(self.registry, "delete_source") as delete:
+            with self.assertRaises(FakePermissionError):
+                self.api.knowledge_delete("docs/public")
+        delete.assert_not_called()
 
 
     # -- API wiring for the new methods ------------------------------------

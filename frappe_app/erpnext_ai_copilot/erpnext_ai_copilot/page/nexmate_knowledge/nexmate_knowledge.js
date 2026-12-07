@@ -478,7 +478,7 @@
             this.root = null;
             this.sections = {};
             this.sources = [];
-            this.kpis = { sources: 0, chunks: 0, failed_jobs: 0 };
+            this.kpis = { sources: 0, chunks: 0, failed_jobs: 0, company_sources: 0 };
             this.progress = new Map();
             this.chunks = new Map();
             this.onboarding = { kind: "", location: "", jobId: "", message: "" };
@@ -603,6 +603,7 @@
                 sources: count(kpis.sources),
                 chunks: count(kpis.chunks),
                 failed_jobs: count(kpis.failed_jobs),
+                company_sources: count(kpis.company_sources),
             };
             const rows = Array.isArray(payload.sources)
                 ? payload.sources.slice(0, MAX_ROWS) : [];
@@ -658,6 +659,7 @@
             clear(box);
             const cards = [
                 ["Sources", this.kpis.sources],
+                ["Company sources", this.kpis.company_sources],
                 ["Chunks", this.kpis.chunks],
                 ["Failed jobs", this.kpis.failed_jobs],
             ];
@@ -728,12 +730,13 @@
             const box = this.sections.onboarding;
             if (!box) return;
             clear(box);
-            // The prompt is for a fresh install: no company knowledge yet.
-            if (this.kpis.sources > 0) return;
+            // The prompt is for a fresh install: no COMPANY knowledge yet.
+            // Public baseline docs alone must not hide it.
+            if (this.kpis.company_sources > 0) return;
             box.appendChild(el("h2", "nmk-section-title",
                 __("Get started with company knowledge")));
             box.appendChild(el("p", "nmk-muted",
-                __("No Knowledge Sources are registered yet. Index your codebase from a local directory or a GitHub URL; progress appears above.")));
+                __("No company Knowledge Sources are registered yet. Index your codebase from a local directory or a GitHub URL; progress appears above.")));
             const actions = el("div", "nmk-onboarding-actions");
             [
                 ["local", __("Index local directory")],
@@ -753,14 +756,6 @@
                 ].filter(Boolean);
                 box.appendChild(el("p", "nmk-onboarding-status", parts.join(" \u2014 ")));
             }
-        }
-
-        siteName() {
-            if (typeof frappe === "undefined") return "";
-            const boot = frappe.boot && frappe.boot.site_name;
-            if (typeof boot === "string" && boot) return boot;
-            const local = frappe.local && frappe.local.site;
-            return typeof local === "string" ? local : "";
         }
 
         promptLocation(kind, action) {
@@ -785,11 +780,6 @@
             this.promptLocation(kind, (location) => {
                 const trimmed = typeof location === "string" ? location.trim() : "";
                 if (!trimmed) return;
-                const site = this.siteName();
-                if (!site) {
-                    this.setError(__("The current site could not be determined."));
-                    return;
-                }
                 this.onboardingBusy = true;
                 this.onboarding = { kind: kind, location: trimmed, jobId: "",
                     message: __("Queueing\u2026") };
@@ -797,7 +787,7 @@
                 frappe.call({
                     method: INDEX_METHOD,
                     type: "POST",
-                    args: { kind: kind, location: trimmed, site: site },
+                    args: { kind: kind, location: trimmed },
                     callback: (response) => {
                         this.onboardingBusy = false;
                         const result = response && response.message;

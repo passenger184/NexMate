@@ -1503,7 +1503,8 @@ def get_debug_view(correlation: str) -> dict:
 KNOWLEDGE_READ_FIELDS = frozenset({"cmd"})
 KNOWLEDGE_ACTION_FIELDS = frozenset({"cmd", "doc_id"})
 KNOWLEDGE_CHUNK_FIELDS = frozenset({"cmd", "doc_id", "limit"})
-KNOWLEDGE_INDEX_FIELDS = frozenset({"cmd", "kind", "location", "site"})
+#: The site is never a request field: it is derived from the session.
+KNOWLEDGE_INDEX_FIELDS = frozenset({"cmd", "kind", "location"})
 
 
 def _knowledge_module():
@@ -1518,11 +1519,12 @@ def _knowledge_module():
     return knowledge_registry
 
 
-def _knowledge_guard() -> tuple[str, str]:
+def _knowledge_guard(system_manager_only: bool = False) -> tuple[str, str]:
     """Authenticated session plus knowledge role; returns ``(user, site)``.
 
     Roles are read live from the Frappe session user; a failed role lookup
-    fails closed.
+    fails closed. ``system_manager_only`` is set by the methods that reach the
+    server's filesystem and network (codebase onboarding).
     """
     user = _authenticated_user()
     site = getattr(frappe.local, "site", None)
@@ -1536,7 +1538,30 @@ def _knowledge_guard() -> tuple[str, str]:
     # knowledge registry. No other role (and never Guest) is accepted.
     if not roles & {"System Manager", _knowledge_module().KNOWLEDGE_ROLE}:
         frappe.throw("Not permitted.", frappe.PermissionError)
+    if system_manager_only and "System Manager" not in roles:
+        frappe.throw("Not permitted.", frappe.PermissionError)
     return user, site
+
+
+def _knowledge_destructive_guard(doc_id: str) -> None:
+    """Mirror the registry's delete/deactivate authority before the service call.
+
+    A source may be destroyed by its owning site; a shared public source
+    (empty site) only by a System Manager. The registry re-checks this
+    authoritatively; this guard refuses earlier with the same error.
+    """
+    user, site = _knowledge_guard()
+    doc = _knowledge_module().get_document(doc_id)
+    if doc is None:
+        # The registry reports the unknown source.
+        return
+    doc_site = doc.get("site") or ""
+    if doc_site:
+        if doc_site != site:
+            frappe.throw("Not permitted.", frappe.PermissionError)
+        return
+    if "System Manager" not in _user_roles(user):
+        frappe.throw("Not permitted.", frappe.PermissionError)
 
 
 def _knowledge_doc_id(value: object) -> str:
@@ -1565,16 +1590,18 @@ def knowledge_reindex(doc_id: str) -> dict:
 def knowledge_delete(doc_id: str) -> dict:
     """Delete one source's chunks, then mark it deleted. POST only."""
     _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
-    _knowledge_guard()
-    return _knowledge_module().delete_source(_knowledge_doc_id(doc_id))
+    resolved = _knowledge_doc_id(doc_id)
+    _knowledge_destructive_guard(resolved)
+    return _knowledge_module().delete_source(resolved)
 
 
 @frappe.whitelist(methods=["POST"])
 def knowledge_deactivate(doc_id: str) -> dict:
     """Delete one source's chunks, then supersede it. POST only."""
     _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
-    _knowledge_guard()
-    return _knowledge_module().deactivate_source(_knowledge_doc_id(doc_id))
+    resolved = _knowledge_doc_id(doc_id)
+    _knowledge_destructive_guard(resolved)
+    return _knowledge_module().deactivate_source(resolved)
 
 
 @frappe.whitelist()
@@ -1604,18 +1631,18 @@ def knowledge_sync() -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def knowledge_index_codebase(kind: str, location: str, site: str) -> dict:
+def knowledge_index_codebase(kind: str, location: str) -> dict:
     """Queue indexing of a local directory or GitHub URL into company knowledge.
 
-    The site is never taken on trust: it must be the caller's own site. The
-    location is validated here (absolute existing directory / credentialed-free
-    https URL) before anything is queued; progress is published on the
+    System Manager only: this reaches the server's filesystem and network.
+    The site is the caller's session site, never a request value. The location
+    is validated before anything is queued (absolute existing directory inside
+    a configured source root / allowlisted GitHub host that resolves to a
+    public address); progress is published on the
     ``nexmate_knowledge_indexing`` realtime event to the requesting user.
     """
     _refuse_extra_fields(KNOWLEDGE_INDEX_FIELDS)
-    user, caller_site = _knowledge_guard()
-    if not isinstance(site, str) or not site.strip() or site != caller_site:
-        frappe.throw("Invalid site.")
+    user, caller_site = _knowledge_guard(system_manager_only=True)
     module = _knowledge_module()
     normalized = module.validate_codebase_location(kind, location)
     return module.enqueue_codebase_index(kind, normalized, caller_site, user)

@@ -134,11 +134,25 @@ class KnowledgeDashboardPageTest(unittest.TestCase):
 
     def test_onboarding_card_offers_both_indexing_paths(self):
         self.assertIn("renderOnboarding()", self.js)
-        self.assertIn("this.kpis.sources > 0", self.js)
+        # The card is gated on COMPANY sources, not on every source: public
+        # baseline docs must not hide it.
+        self.assertIn("this.kpis.company_sources > 0", self.js)
+        self.assertNotIn("this.kpis.sources > 0", self.js)
         self.assertIn("Index local directory", self.js)
         self.assertIn("Index GitHub URL", self.js)
         self.assertIn("startOnboarding(", self.js)
         self.assertIn("knowledge_index_codebase", self.js)
+
+    def test_onboarding_never_derives_the_site_client_side(self):
+        # The server derives the site from the session: Frappe v16 exposes
+        # `frappe.boot.sitename` (not `site_name`) and `frappe.local` is
+        # server-side only.
+        self.assertNotIn("siteName", self.js)
+        self.assertNotIn("frappe.boot.site_name", self.js)
+        self.assertNotIn("frappe.boot.sitename", self.js)
+        self.assertNotIn("frappe.local", self.js)
+        self.assertNotIn("site: site", self.js)
+        self.assertIn("args: { kind: kind, location: trimmed }", self.js)
 
     def test_sync_and_chunk_viewer_are_wired(self):
         self.assertIn("Sync registry", self.js)

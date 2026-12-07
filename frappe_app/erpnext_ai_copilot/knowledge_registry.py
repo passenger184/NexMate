@@ -19,8 +19,9 @@ leaves the row in place with a bounded ``failure_reason``.
 Realtime progress channel, consumed by the Desk dashboard: event
 ``nexmate_knowledge_indexing`` published to the requesting user's room
 (``user:<user>``) with the payload ``{"doc_id", "done", "total", "percent"}``.
-The registry sync and the codebase indexing job call
-:func:`publish_indexing_progress`; publishing is display-only and never fatal.
+Only the codebase indexing job calls :func:`publish_indexing_progress` (once
+per ingested batch); the registry sync publishes no progress. Publishing is
+display-only and never fatal.
 
 Audit: each dashboard mutation records one metadata-only ``security_event``
 entry (``doc_id``, the specific action and the outcome) in the existing NexMate
@@ -35,9 +36,11 @@ database's unique index with an opaque SQL error).
 """
 
 import hashlib
+import ipaddress
 import logging
 import os
 import re
+import socket
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -64,6 +67,8 @@ AUDIENCES = ("employee", "developer", "both")
 STATUSES = ("active", "superseded", "failed", "deleted")
 #: Company knowledge always names its owning site; public docs may not.
 SITE_REQUIRED_SOURCE_TYPES = frozenset({"company_doc", "code"})
+#: Source types that count as company knowledge (onboarding gate and KPIs).
+COMPANY_SOURCE_TYPES = frozenset({"company_doc", "code"})
 
 ALLOWED_TRANSITIONS = {
     "active": frozenset({"superseded", "failed", "deleted"}),
@@ -124,6 +129,15 @@ CODEBASE_IGNORED_DIRS = frozenset({
     "env", "dist", "build", ".tox", ".mypy_cache", ".pytest_cache",
     ".ruff_cache", ".cache", "site-packages", "vendor",
 })
+#: Local onboarding may only read inside these roots. Configured per site as
+#: ``nexmate_code_source_roots``; the default is the owning user's home.
+DEFAULT_CODE_SOURCE_ROOTS = ("/home/nexmate",)
+#: GitHub onboarding may only clone from these hosts. Configured per site as
+#: ``nexmate_code_github_hosts``.
+DEFAULT_GITHUB_HOSTS = ("github.com",)
+#: Longest repository key kept verbatim in a doc_id; a longer key is hashed.
+MAX_REPO_KEY_CHARS = 80
+HASHED_REPO_PREFIX = "repo:hashed:"
 
 logger = logging.getLogger("nexmate.knowledge")
 
@@ -260,6 +274,39 @@ def _require_actionable(doc) -> None:
         frappe.throw(
             f"Knowledge Source is {status}; only active or failed sources can "
             "be acted on.")
+
+
+def _caller_roles() -> set[str]:
+    """The session user's live roles; a failed lookup yields no roles."""
+    user = getattr(frappe.session, "user", None)
+    if not user or user == "Guest":
+        return set()
+    try:
+        return {role for role in (frappe.get_roles(user) or [])
+                if isinstance(role, str)}
+    except Exception:
+        logger.warning("knowledge_role_lookup_failed")
+        return set()
+
+
+def require_destructive_access(doc) -> None:
+    """Authority for delete/deactivate of one registry row.
+
+    Destructive actions are bound to the row's owning site: a row may only be
+    destroyed by the site it belongs to. Shared public rows (empty site) are
+    readable from every site, so only a System Manager may destroy them.
+    Raises a permission error otherwise; the caller's site comes from the
+    server session, never from the request.
+    """
+    doc_site = doc.get("site") or ""
+    caller_site = getattr(frappe.local, "site", None)
+    if doc_site:
+        if (not isinstance(caller_site, str) or not caller_site
+                or doc_site != caller_site):
+            frappe.throw("Not permitted.", frappe.PermissionError)
+        return
+    if "System Manager" not in _caller_roles():
+        frappe.throw("Not permitted.", frappe.PermissionError)
 
 
 def upsert_document(doc_id: str, *, title: str, source: str,
@@ -441,12 +488,19 @@ def _kpi_counts(site: str) -> dict:
     scope = _site_filter(site)
     sources = frappe.db.count(KNOWLEDGE_DOCTYPE, {**scope, "status": "active"})
     failed = frappe.db.count(KNOWLEDGE_DOCTYPE, {**scope, "status": "failed"})
+    # Company knowledge (uploaded documents and indexed code) drives the
+    # onboarding prompt: public baseline docs alone must not hide it.
+    company = frappe.db.count(KNOWLEDGE_DOCTYPE, {
+        **scope, "status": "active",
+        "source_type": ["in", list(COMPANY_SOURCE_TYPES)],
+    })
     # Frappe v16 refuses SQL functions as strings in a SELECT; its documented
     # aggregate form is the function dict.
     chunks = frappe.db.get_value(
         KNOWLEDGE_DOCTYPE, {**scope, "status": "active"}, {"SUM": "chunks"})
     return {"sources": _as_total(sources), "chunks": _as_total(chunks),
-            "failed_jobs": _as_total(failed)}
+            "failed_jobs": _as_total(failed),
+            "company_sources": _as_total(company)}
 
 
 def _as_select(value: object, allowed: tuple[str, ...]) -> str:
@@ -457,7 +511,9 @@ def dashboard_data() -> dict:
     """Dashboard payload for the caller's permitted rows.
 
     KPIs count ``active`` sources and their chunks plus ``failed`` jobs, all
-    from database aggregates. The per-source list is read through one bounded
+    from database aggregates; ``company_sources`` counts only active company
+    knowledge (uploaded documents and indexed code) so the onboarding prompt
+    can be gated on it. The per-source list is read through one bounded
     query and capped at :data:`MAX_DASHBOARD_ROWS`; every value is bounded, so
     the payload stays small as the corpus grows.
     """
@@ -679,6 +735,7 @@ def delete_source(doc_id: str) -> dict:
     """
     doc = _required_document(doc_id)
     _require_actionable(doc)
+    require_destructive_access(doc)
     try:
         data = _service_request(DELETE_PATH, {"doc_id": doc_id})
     except KnowledgeServiceError as exc:
@@ -702,6 +759,7 @@ def deactivate_source(doc_id: str) -> dict:
     doc = _required_document(doc_id)
     if (doc.get("status") or "active") != "active":
         frappe.throw("Only active Knowledge Sources can be deactivated.")
+    require_destructive_access(doc)
     try:
         data = _service_request(DELETE_PATH, {"doc_id": doc_id})
     except KnowledgeServiceError as exc:
@@ -968,13 +1026,64 @@ def _valid_site(value: object) -> bool:
             and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
 
 
+def _configured_list(name: str, default: tuple[str, ...]) -> list[str]:
+    """A non-empty list of strings from site config, or the default."""
+    value = frappe.conf.get(name, list(default))
+    if (not isinstance(value, (list, tuple)) or not value
+            or not all(isinstance(item, str) and item.strip()
+                       for item in value)):
+        frappe.throw(f"{name} is misconfigured.")
+    return [item.strip() for item in value]
+
+
+def code_source_roots() -> list[str]:
+    """Realpaths of the directories local onboarding may read."""
+    return [os.path.realpath(root) for root in _configured_list(
+        "nexmate_code_source_roots", DEFAULT_CODE_SOURCE_ROOTS)]
+
+
+def github_clone_hosts() -> list[str]:
+    """Normalized hosts GitHub onboarding may clone from."""
+    return [host.lower().rstrip(".")
+            for host in _configured_list(
+                "nexmate_code_github_hosts", DEFAULT_GITHUB_HOSTS)]
+
+
+def _require_public_host(host: str) -> None:
+    """Resolve ``host`` and refuse private/link-local/loopback targets.
+
+    DNS is resolved before anything is cloned so a hostname that points at
+    the server itself (or its private network / metadata address) is refused.
+    A resolution failure is a refusal too: the target cannot be verified.
+    """
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        frappe.throw("The GitHub host could not be resolved.")
+    addresses = {info[4][0] for info in infos if len(info) > 4 and info[4]}
+    if not addresses:
+        frappe.throw("The GitHub host could not be resolved.")
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+        except ValueError:
+            frappe.throw("The GitHub host resolved to an invalid address.")
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            frappe.throw(
+                "The GitHub host must not resolve to a private or local "
+                "address.")
+
+
 def validate_codebase_location(kind: str, location: str) -> str:
     """Validate and normalize an onboarding location; returns it canonical.
 
-    ``local`` must be an absolute, existing directory: its realpath is
-    returned, and a path that resolves outside itself through a symlink is
-    refused (the walk separately refuses per-file escapes). ``github`` must be
-    an https:// URL without embedded credentials, query or fragment.
+    ``local`` must be an absolute, existing directory inside a configured
+    source root: its realpath is returned, and a path that resolves outside
+    itself through a symlink is refused (the walk separately refuses per-file
+    escapes). ``github`` must be an https:// URL without embedded credentials,
+    query or fragment, on an allowlisted host that resolves to a public
+    address.
     """
     if kind not in ("local", "github"):
         frappe.throw("kind must be 'local' or 'github'.")
@@ -997,6 +1106,9 @@ def validate_codebase_location(kind: str, location: str) -> str:
         if not inside:
             frappe.throw(
                 "The local codebase path must not escape through a symlink.")
+        if not any(_within_root(root, real) for root in code_source_roots()):
+            frappe.throw(
+                "The local codebase must be inside a configured source root.")
         return real
     parsed = urlsplit(location)
     if (parsed.scheme != "https" or not parsed.hostname
@@ -1005,6 +1117,10 @@ def validate_codebase_location(kind: str, location: str) -> str:
         frappe.throw(
             "The GitHub location must be an https:// URL without "
             "credentials, query or fragment.")
+    host = parsed.hostname.lower().rstrip(".")
+    if host not in github_clone_hosts():
+        frappe.throw("The GitHub host is not allowed.")
+    _require_public_host(host)
     return location
 
 
@@ -1037,7 +1153,7 @@ def _within_root(root: str, path: str) -> bool:
         return False
 
 
-def _iter_codebase_files(root: str):
+def _iter_codebase_files(root: str, repo_key: str = ""):
     """Allowed files under ``root``, capped, skipping hidden/ignored/escaped."""
     root = os.path.realpath(root)
     count = 0
@@ -1066,7 +1182,7 @@ def _iter_codebase_files(root: str):
             if not os.path.isfile(real) or stat.st_size > CODEBASE_MAX_FILE_BYTES:
                 continue
             rel = os.path.relpath(real, root)
-            if len(rel) > MAX_DOC_ID_CHARS:
+            if code_doc_id(repo_key, rel) is None:
                 # The registry's doc_id bound is the tightest one; a longer
                 # path would silently collide instead of being distinct.
                 continue
@@ -1074,9 +1190,49 @@ def _iter_codebase_files(root: str):
             yield rel, real, stat
 
 
+def repository_key(kind: str, location: str) -> str:
+    """Stable repository key prefixed to every code doc_id.
+
+    Two repositories with the same relative file must never collide in the
+    registry (indexing repo B would otherwise delete repo A's chunks): a
+    GitHub repository is keyed by its canonical host/owner/name, a local
+    directory by its basename plus eight hex digits of its realpath. A key
+    too long for a doc_id is replaced by its own hash.
+    """
+    if kind == "github":
+        parsed = urlsplit(location)
+        path = parsed.path.strip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        host = (parsed.hostname or "").lower().rstrip(".")
+        key = f"repo:{host}/{path}".rstrip("/") if path else f"repo:{host}"
+    else:
+        real = os.path.realpath(location)
+        base = os.path.basename(real.rstrip(os.sep)) or "root"
+        digest = hashlib.sha256(real.encode("utf-8")).hexdigest()[:8]
+        key = f"repo:local:{base}-{digest}"
+    if len(key) > MAX_REPO_KEY_CHARS:
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+        return f"{HASHED_REPO_PREFIX}{digest}"
+    return key
+
+
+def code_doc_id(key: str, rel: str) -> str | None:
+    """``<repository key>/<relative path>`` bounded to the doc_id limit."""
+    candidate = f"{key}/{rel}"
+    if len(candidate) <= MAX_DOC_ID_CHARS:
+        return candidate
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    candidate = f"{HASHED_REPO_PREFIX}{digest}/{rel}"
+    return candidate if len(candidate) <= MAX_DOC_ID_CHARS else None
+
+
 def _read_code_document(rel: str, path: str, stat, site: str,
-                        url_base: str | None) -> dict | None:
+                        url_base: str | None, repo_key: str) -> dict | None:
     """One ingest document from a file, or None when it must be skipped."""
+    doc_id = code_doc_id(repo_key, rel)
+    if doc_id is None:
+        return None
     try:
         with open(path, "rb") as handle:
             raw = handle.read(CODEBASE_MAX_FILE_BYTES + 1)
@@ -1095,8 +1251,8 @@ def _read_code_document(rel: str, path: str, stat, site: str,
         "metadata": {
             "source_type": "code", "visibility": "company", "site": site,
             "audience": "developer", "erpnext_version": "16",
-            "doc_id": rel, "document_id": rel, "ref_doc_id": rel,
-            "title": _bounded(rel, MAX_TITLE_CHARS) or rel,
+            "doc_id": doc_id, "document_id": doc_id, "ref_doc_id": doc_id,
+            "title": _bounded(doc_id, MAX_TITLE_CHARS) or doc_id,
             "updated": updated,
             "url_or_path": _bounded(url_or_path, MAX_SOURCE_CHARS),
             "hash": hashlib.sha256(raw).hexdigest(),
@@ -1176,8 +1332,14 @@ def _clone_codebase(url: str, target: str) -> bool:
 def _index_codebase_directory(root: str, site: str,
                               requesting_user: str | None,
                               url_base: str | None) -> dict:
-    """Batch one directory tree into ``/knowledge/ingest`` with progress."""
-    files = list(_iter_codebase_files(root))
+    """Batch one directory tree into ``/knowledge/ingest`` with progress.
+
+    Every doc_id carries the repository key (``repo:.../<relative path>``) so
+    two repositories with the same relative file never overwrite each other.
+    """
+    repo_key = repository_key(
+        "github" if url_base else "local", url_base or root)
+    files = list(_iter_codebase_files(root, repo_key))
     total = len(files)
     label = _progress_label(url_base or root)
     batch: list[dict] = []
@@ -1212,7 +1374,7 @@ def _index_codebase_directory(root: str, site: str,
     processed = 0
     for rel, path, stat in files:
         processed += 1
-        entry = _read_code_document(rel, path, stat, site, url_base)
+        entry = _read_code_document(rel, path, stat, site, url_base, repo_key)
         if entry is None:
             continue
         size = len(entry["text"].encode("utf-8"))
