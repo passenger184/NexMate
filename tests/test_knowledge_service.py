@@ -100,6 +100,10 @@ class _KnowledgeTestBase(unittest.TestCase):
         for attribute, value in (
             ("LANCEDB_DIR", self.lancedb_dir),
             ("LANCEDB_GENERATIONS_DIR", self.generations_dir),
+            # The knowledge API must not depend on a process-wide site
+            # setting; pin it to None so ambient leakage from another test
+            # module can never influence these tests (B8/B1).
+            ("NEXMATE_FRAPPE_SITE", None),
         ):
             patcher = mock.patch.object(config, attribute, value)
             patcher.start()
@@ -339,26 +343,24 @@ class IngestEndpointTest(_KnowledgeTestBase):
             }]),
             422, "company_site_required")
 
-    def test_ingest_company_site_must_match_the_configured_site(self) -> None:
+    def test_ingest_company_site_is_not_compared_to_a_process_global(self) -> None:
+        # B8: the authenticated Frappe caller derives the site from the
+        # session and stamps the row metadata; the query-time site filter
+        # (Phase 4) enforces it. A process-wide config value is not an
+        # authorization source, so a differing site is still accepted here.
         self._publish_base()
-        with mock.patch.object(config, "NEXMATE_FRAPPE_SITE", "frontend"):
+        with mock.patch.object(config, "NEXMATE_FRAPPE_SITE", "other-site"):
             response = self._ingest([{
                 "text": _BODY,
                 "metadata": make_meta("doc-company",
                                       source_type="company_doc",
-                                      site="other-site"),
-            }])
-        self._assert_error(response, 422, "company_site_mismatch")
-
-    def test_ingest_company_site_matching_the_configured_site(self) -> None:
-        self._publish_base()
-        with mock.patch.object(config, "NEXMATE_FRAPPE_SITE", "frontend"):
-            response = self._ingest([{
-                "text": _BODY,
-                "metadata": make_meta("doc-company",
-                                      source_type="company_doc"),
+                                      site="frontend"),
             }])
         self.assertEqual(response.status_code, 200, response.text)
+        child = self._table(response.json()["generation"]).to_arrow().to_pylist()
+        stored = [row for row in child if row["doc_id"] == "doc-company"]
+        self.assertTrue(stored)
+        self.assertTrue(all(row["site"] == "frontend" for row in stored))
 
     def test_ingest_public_docs_may_keep_an_empty_site(self) -> None:
         self._publish_base()

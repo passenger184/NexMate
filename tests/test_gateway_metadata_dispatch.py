@@ -74,12 +74,15 @@ _FRAPPE = _make_frappe()
 
 def _build():
     import config
-    _CFG = mock.patch.multiple(config, NEXMATE_FRAPPE_SITE=SITE,
-                               NEXMATE_SERVICE_KEY=KEY)
-    _CFG.start()
-    import atexit
-    atexit.register(_CFG.stop)
+    # Scope the config patch to the imports below: `_Shared.setUpClass`
+    # re-asserts the values per test class, and a process-wide patch left
+    # running would leak into every later test module (order dependence).
+    with mock.patch.multiple(config, NEXMATE_FRAPPE_SITE=SITE,
+                             NEXMATE_SERVICE_KEY=KEY):
+        return _build_modules(config)
 
+
+def _build_modules(config):
     model = types.ModuleType("frappe.model")
     document = types.ModuleType("frappe.model.document")
     document.Document = object
@@ -128,7 +131,7 @@ def _build():
         api = _load("erpnext_ai_copilot.api", APP / "api.py", _FRAPPE)
 
     return {
-        "config": config, "cfg": _CFG, "frappe": _FRAPPE,
+        "config": config, "frappe": _FRAPPE,
         "conversations": conversations, "erpnext_read": erpnext_read,
         "doctype_meta": doctype_meta, "audit": audit, "auth": auth, "api": api,
         "api_stub": api_stub, "model": model, "document": document,
@@ -145,9 +148,15 @@ class _Shared(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         # Other suites rebind this config; the envelope validator reads it at
-        # call time, so re-assert it per class.
-        _M["config"].NEXMATE_FRAPPE_SITE = SITE
-        _M["config"].NEXMATE_SERVICE_KEY = KEY
+        # call time, so re-assert it per class and restore it afterwards so
+        # this module leaves the process-wide config untouched.
+        config = _M["config"]
+        cls.addClassCleanup(setattr, config, "NEXMATE_FRAPPE_SITE",
+                            config.NEXMATE_FRAPPE_SITE)
+        cls.addClassCleanup(setattr, config, "NEXMATE_SERVICE_KEY",
+                            config.NEXMATE_SERVICE_KEY)
+        config.NEXMATE_FRAPPE_SITE = SITE
+        config.NEXMATE_SERVICE_KEY = KEY
 
     def setUp(self) -> None:
         self.frappe = _M["frappe"]

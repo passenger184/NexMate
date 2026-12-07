@@ -26,7 +26,6 @@ import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-import config
 from ingestion.chunking import chunk_code, chunk_markdown
 from rag import lancedb_store, metadata
 from rag.embedder import get_embedder
@@ -226,9 +225,12 @@ def _validated_metadata(meta: dict) -> dict:
     """Bound-check caller metadata and enforce the company-scope contract.
 
     Personal rows belong to the per-session personal scope (Phase 4), so they
-    are refused here (RAG_REBUILD_SPEC.md §3C). Company rows are site-bound:
-    a non-empty site that equals ``config.NEXMATE_FRAPPE_SITE`` when that is
-    configured. Public docs may keep an empty site. A ``session_id`` is a
+    are refused here (RAG_REBUILD_SPEC.md §3C). Company rows must name their
+    owning site: a non-empty ``site`` for ``company_doc``/``code`` rows. Public
+    docs may keep an empty site. The authenticated Frappe caller derives the
+    site from the session and sets the row metadata; this service does not
+    compare it to a process-wide configured site, and the query-time site
+    filter (Phase 4) is the enforcement point. A ``session_id`` is a
     personal-scope marker and is refused in the company table.
     """
     result = dict(meta)
@@ -242,10 +244,6 @@ def _validated_metadata(meta: dict) -> dict:
         if not isinstance(site, str) or not site.strip():
             raise HTTPException(
                 status_code=422, detail="company_site_required")
-        configured = config.NEXMATE_FRAPPE_SITE
-        if configured and site != configured:
-            raise HTTPException(
-                status_code=422, detail="company_site_mismatch")
     if len(result) > MAX_METADATA_FIELDS:
         raise HTTPException(status_code=422, detail="invalid_metadata")
     for key, value in result.items():
