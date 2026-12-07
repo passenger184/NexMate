@@ -56,9 +56,9 @@ now counted in the manifest. The prior generation is retained as parent for roll
 Command: `PYTHON_DOTENV_DISABLED=1 /home/nexmate/.venvs/erpnext-ai-cuda/bin/python -m unittest discover -s tests`
 
 Result: `Ran 1038 tests` -> `FAILED (errors=37)` with **0 failures**. All 37
-errors are import errors of pre-existing Chroma/Frappe-dependent modules
-(`ModuleNotFoundError: No module named 'chromadb'` x23, plus modules importing
-frappe or the legacy memory tool); chromadb is deliberately absent from the
+errors are pre-existing environment errors in Chroma/Frappe-dependent code:
+23 missing-`chromadb` imports and 14 `AttributeError: module 'tools' has no
+attribute 'memory'` raised from `tests/test_edit.py` setUp; chromadb is deliberately absent from the
 rebuild lock. The four gateway failures that the registry's new API methods
 initially caused were fixed by updating the API-surface counts
 (`tests/test_frappe_gateway.py`). Log: `/tmp/root-suite-final.log`.
@@ -84,9 +84,18 @@ initially caused were fixed by updating the API-surface counts
   (`test_chunking test_lancedb_store test_embedder test_build_generation
   test_knowledge_service test_extraction`).
 
-## Open in this phase
+## Independent review
 
-- Independent `rag-judge` review of Phase 2 - pending.
+`rag-judge` (DeepSeek V4.1 Flash) reviewed Phase 2 three times; the third
+review returned **PASS** at HEAD `dd9aa3b` (all earlier blockers closed with
+reproducible evidence, no test weakened, Chroma rollback intact).
+
+Carried into later phases (non-blocking):
+- A node `vm` harness that actually executes the Desk page (now only
+  source-pattern assertions plus `node --check`).
+- DNS TOCTOU on the GitHub clone (resolve once more / pin the validated IPs).
+- Phase 4 must land the query-time site filter that now carries site trust
+  together with the verified service key.
 - The separate Docling extraction venv installation (documented as a separate
   setup step; the in-venv PDF/OCR path works without it).
 
@@ -116,7 +125,7 @@ re-review's blockers were fixed too:
 - Company generations reject `visibility=personal`; code documents are
   symbol-chunked; oversize atomic chunks are counted and persisted in the
   manifest; the site rule is per request (no process-global comparison).
-- Evidence counts above are from HEAD `391853b`; the root suite is
+- Evidence counts above are from HEAD `dd9aa3b`; the root suite is
   `/tmp/root-suite-final.log` (1038 tests, 0 failures, 37 pre-existing import
   errors).
 

@@ -35,7 +35,7 @@ set with dev/holdout separation and hard safety/quality gates.
 - **Metadata contract:** every row carries `doc_id`, `document_id`,
   `ref_doc_id`, `section`, `site`, `source_type`, `title`, `updated`,
   `url_or_path`, `visibility`, `audience`, `erpnext_version`, `hash`.
-- **Knowledge Source registry:** a `AI Knowledge Document` DocType plus a
+- **Knowledge Source registry:** a `NexMate Knowledge Document` DocType plus a
   dashboard (KPIs, live chunking progress, view chunks, re-index, deactivate,
   delete) with sha256/canonical-URL dedupe and delete-by-`doc_id` updates.
 - **Scopes and isolation:** separate company knowledge and personal

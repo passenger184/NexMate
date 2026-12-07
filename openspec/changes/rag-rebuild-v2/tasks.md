@@ -53,8 +53,9 @@ the next phase starts.
 - [x] 2.5 Public v16 baseline (spaces `/erpnext/`, `/framework/`, `/hr/`;
       crawler updated) + built-in NexMate docs from the explicit source set
       (root `*.md`, `docs/`, `progress/`) + onboarding prompt.
-- [ ] 2.6 Fixture tests for the 12 extraction/chunk/metadata/dedup/version
-      criteria; publish the first LanceDB generation.
+- [x] 2.6 Fixture tests for the 12 extraction/chunk/metadata/dedup/version
+      criteria; publish the first LanceDB generation. Evidence: phase-2.md,
+      phase-2-criteria.md; rag-judge PASS 2026-12-07.
 
 ## Phase 3 — Retrieval, rerank, tracing
 
