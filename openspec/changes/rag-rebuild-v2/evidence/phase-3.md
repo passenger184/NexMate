@@ -1,0 +1,91 @@
+# Phase 3 evidence — retrieval, rerank, tracing
+
+- Date: 2026-12-07
+- Repo: `/home/nexmate/ERPNext-AI`, branch `feat/rag-rebuild-v2`, HEAD `f885275`
+- Venv: `/home/nexmate/.venvs/erpnext-ai-cuda` (Python 3.12.3, torch 2.11.0+cu128)
+- Servers: none in this phase; GPU RTX 4050 Laptop.
+
+## Delivered
+
+- `rag/reranker.py`: `Qwen/Qwen3-Reranker-0.6B` CrossEncoder on CUDA fp16, batched,
+  bounded input length, no CPU fallback.
+- `rag/retrieval.py`: query embedding -> filtered LanceDB vector pool (30) +
+  BM25 pool (30) -> weighted RRF -> Qwen3 rerank -> top-4 -> confidence.
+  Scope predicates are applied inside the vector query (`prefilter=True`) and
+  to lexical candidates before fusion; `scope=None` degrades to public-only.
+  Personal rows are never served.
+- `rag/tracing.py`: one bounded JSONL trace per query (candidates, vector/BM25/
+  RRF/rerank scores, confidence, signal, latency).
+- `rag/keyword_index.py`: `KeywordIndex.from_lancedb_table`, lazy chromadb.
+- `rag/retriever.py`: legacy Chroma path kept for rollback with lazy imports.
+- `service/main.py` and `orchestrator.py` now call `rag.retrieval`; response
+  shape unchanged; `python -c "import service.main"` succeeds in the venv.
+- `evaluation/compare_retrieval.py`: dev-split retrieval probe.
+
+## Confidence decision (design D6)
+
+Signal: **reranker score after reranking** (`confidence_signal="rerank"`).
+Both the reranker score and the cosine similarity are always computed and
+written to the trace, so the decision can be re-examined without re-running.
+Thresholds are explicitly **uncalibrated placeholders**
+(`confidence_calibrated=False`); Phase 5 calibrates them on the dev split
+(should-answer vs should-refuse) and records the calibration here. The
+reranker emits raw logits (observed ~0-8), not probabilities, and the cosine
+scale is the Qwen3 embedding scale (legacy bge-small numbers were not carried
+over). The legacy coverage/unseen-term veto is preserved.
+
+## Verification (exact commands)
+
+```
+python -m unittest tests.test_reranker tests.test_retrieval -v
+  -> Ran 46 tests ... OK
+python -m unittest tests.test_chunking tests.test_lancedb_store tests.test_embedder \
+    tests.test_build_generation tests.test_knowledge_service tests.test_extraction
+  -> Ran 168 tests ... OK
+PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s frappe_app/erpnext_ai_copilot/tests
+  -> Ran 109 tests ... OK (skipped=11)
+PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s tests
+  -> Ran 1269 tests ... FAILED (errors=24, skipped=1), 0 failures
+npx --yes @fission-ai/openspec@1.13.0 validate rag-rebuild-v2 --strict
+  -> Change 'rag-rebuild-v2' is valid
+```
+
+The 24 root-suite errors are pre-existing environment errors, unchanged in
+class: 14 `AttributeError: module 'tools' has no attribute 'memory'`
+(`tests/test_edit.py` setUp), 9 missing `chromadb`, 1 FastAPI 0.141
+`_IncludedRouter` mismatch. Log: `/tmp/root-suite-phase3.log`.
+
+## Dev-split retrieval probe (real GPU run)
+
+`python -m evaluation.compare_retrieval` over the dev answer items (99),
+generation `lgen-20261207T140243Z-f10298a0`, scope site `frontend`; artifact
+`data/retrieval_probe_2026-12-07.json`:
+
+| configuration | hit@4 | hit@10 | MRR |
+|---|---|---|---|
+| vector only (no BM25, no rerank) | 0.848 | 0.929 | 0.751 |
+| hybrid + Qwen3 rerank | 0.859 | 0.929 | 0.702 |
+
+Honest reading: hybrid+rerank gains ~1 point of hit@4 and keeps hit@10, but
+MRR drops 0.049 - the reranker's top-4 ordering is slightly worse for
+first-relevant rank on this proxy. This is a Phase 5 tuning input (reranker
+cut-off and fusion weights are explicit sweep variables), not a gate result.
+The holdout split was not touched.
+
+## Tracing
+
+One real query produced `data/traces/retrieval-20261207.jsonl` with one bounded
+line: 30 candidates max, 200-char previews, vector/BM25/RRF/rerank scores,
+`confidence=high`, `signal=rerank` (5.59), cosine 0.556, coverage 0.766. First
+query latency 42.5 s includes model loading; steady-state latency is measured
+in Phase 5.
+
+## Metadata indexes (task 3.4)
+
+Created in Phase 2 on every generation: BTREE indexes on `site`, `audience`,
+`erpnext_version`, `visibility` (`rag/lancedb_store.create_metadata_indexes`),
+verified on the active table by the Phase 2 judge.
+
+## Independent review
+
+Pending `rag-judge` review of Phase 3.
