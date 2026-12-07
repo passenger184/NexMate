@@ -59,8 +59,47 @@ export function humanizeError(status: number, body: unknown): string {
       .join("; ");
   }
   if (detail && typeof detail === "object") return JSON.stringify(detail);
+  const frappeMessage = isRecord(body) ? frappeServerMessage(body) : null;
+  if (frappeMessage) return frappeMessage;
   if (isRecord(body) && typeof body.message === "string") return body.message;
   return `HTTP ${status}`;
+}
+
+/**
+ * Frappe reports `frappe.throw` text in `_server_messages` as a JSON string of
+ * JSON entries whose `message` may contain markup. The UI only ever renders
+ * this as text, so strip tags and bound the length before returning it.
+ */
+function frappeServerMessage(body: Record<string, unknown>): string | null {
+  const raw = body._server_messages;
+  let entries: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      entries = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(entries)) return null;
+  for (const entry of entries) {
+    let payload: unknown = entry;
+    if (typeof entry === "string") {
+      try {
+        payload = JSON.parse(entry);
+      } catch {
+        payload = entry;
+      }
+    }
+    const message = isRecord(payload) ? payload.message : payload;
+    if (typeof message !== "string") continue;
+    const text = message
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 300);
+    if (text) return text;
+  }
+  return null;
 }
 
 export function serverError(status: number, body: unknown): HumanizedError {

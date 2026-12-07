@@ -66,10 +66,22 @@ def record(**overrides):
         "correlation": "corr-1",
         "repair_status": "",
         "conversation_id": "NM-00001",
+        "actor": "test-user",
+        "site": "test-site",
         "_projection": dict(PROJECTION),
     }
     base.update(overrides)
     return base
+
+
+def listed(name="NMTP-00001", status="pending", actor="test-user",
+           site="test-site", expires_at="2026-11-29T12:15:00+00:00",
+           **overrides):
+    projection = dict(
+        PROJECTION, proposal_id=name, status=status, expires_at=expires_at,
+        can_decide=status == "pending", can_execute=False)
+    return record(name=name, status=status, actor=actor, site=site,
+                  _projection=projection, **overrides)
 
 
 class WriteApiTest(unittest.TestCase):
@@ -102,6 +114,7 @@ class WriteApiTest(unittest.TestCase):
         })
         self.proposals.repair_audit_pending = mock.Mock(
             return_value=record(status="reconciled", repair_status="repaired"))
+        self.proposals.list_proposals = mock.Mock(return_value=[])
         self.proposals.write_proposal_projection = mock.Mock(
             side_effect=lambda value: dict(value["_projection"]))
 
@@ -211,6 +224,129 @@ class WriteApiTest(unittest.TestCase):
             self.api.execute_write_proposal("NMTP-00001")
         self.proposals.get_write_proposal.assert_called_with(
             "NMTP-00001", actor="test-user", site="test-site")
+
+    # -- list ------------------------------------------------------------
+
+    def test_list_is_post_only_with_cmd_only_input(self):
+        self.assertEqual(self.api.list_write_proposals._whitelist_kwargs,
+                         {"methods": ["POST"]})
+        self.assertEqual(self.api.list_write_proposals._whitelist_args, ())
+
+        self.frappe.form_dict = {"cmd": "x"}
+        self.assertIn("proposals", self.api.list_write_proposals())
+
+        for form in ({"cmd": "x", "proposal_id": "NMTP-00001"},
+                     {"cmd": "x", "actor": "Administrator"},
+                     {"cmd": "x", "site": "other-site"},
+                     {"cmd": "x", "status": "pending"},
+                     {"cmd": "x", "limit": 5}):
+            with self.subTest(form=form):
+                self.frappe.form_dict = form
+                with self.assertRaises(Exception) as caught:
+                    self.api.list_write_proposals()
+                self.assertEqual(str(caught.exception),
+                                 "unsupported_gateway_fields")
+        self.proposals.list_proposals.assert_called_once()
+
+    def test_list_guest_is_refused(self):
+        self.frappe.session.user = "Guest"
+        with self.assertRaises(Exception):
+            self.api.list_write_proposals()
+        self.proposals.list_proposals.assert_not_called()
+
+    def test_list_queries_only_the_session_actor_and_site(self):
+        self.api.list_write_proposals()
+        self.proposals.list_proposals.assert_called_once_with(
+            actor="test-user", site="test-site")
+        self.proposals.get_write_proposal.assert_not_called()
+
+    def test_list_omits_foreign_and_other_site_records(self):
+        self.proposals.list_proposals.return_value = [
+            listed("NMTP-OWN"),
+            listed("NMTP-FOREIGN", actor="other-user"),
+            listed("NMTP-OTHERSITE", site="other-site"),
+            listed("NMTP-ANON", actor=""),
+        ]
+        result = self.api.list_write_proposals()
+        self.assertEqual([item["proposal_id"] for item in result["proposals"]],
+                         ["NMTP-OWN"])
+
+    def test_list_returns_the_exact_projection_and_no_raw_fields(self):
+        self.proposals.list_proposals.return_value = [
+            listed("NMTP-00001", database="secret"),
+        ]
+        result = self.api.list_write_proposals()
+        self.assertEqual(set(result), {"proposals"})
+        self.assertEqual(len(result["proposals"]), 1)
+        projection = result["proposals"][0]
+        self.assertEqual(set(projection), set(PROJECTION))
+        for raw in ("payload", "field_payload", "field_diff", "actor", "site",
+                    "snapshot", "approval_snapshot_hash", "correlation",
+                    "preconditions", "payload_hash", "idempotency_key",
+                    "permission_summary", "validation_summary", "database"):
+            self.assertNotIn(raw, projection)
+
+    def test_list_filters_to_pending_and_approved(self):
+        self.proposals.list_proposals.return_value = [
+            listed("NMTP-PENDING", status="pending",
+                   expires_at="2026-11-29T12:20:00+00:00"),
+            listed("NMTP-APPROVED", status="approved",
+                   expires_at="2026-11-29T12:19:00+00:00"),
+            listed("NMTP-REJECTED", status="rejected"),
+            listed("NMTP-SUPERSEDED", status="superseded"),
+            listed("NMTP-EXECUTING", status="executing"),
+            listed("NMTP-SUCCEEDED", status="succeeded"),
+            listed("NMTP-FAILED", status="failed"),
+            listed("NMTP-UNCERTAIN", status="uncertain"),
+            listed("NMTP-AUDIT", status="audit_pending"),
+        ]
+        result = self.api.list_write_proposals()
+        self.assertEqual([item["proposal_id"] for item in result["proposals"]],
+                         ["NMTP-PENDING", "NMTP-APPROVED"])
+
+    def test_list_empty_shape(self):
+        self.assertEqual(self.api.list_write_proposals(), {"proposals": []})
+
+    def test_list_sorts_newest_first_and_caps_at_fifty(self):
+        self.proposals.list_proposals.return_value = [
+            listed(f"NMTP-{index:03d}",
+                   expires_at=f"2026-11-29T12:{index:02d}:00+00:00")
+            for index in range(60)
+        ]
+        result = self.api.list_write_proposals()
+        self.assertEqual(len(result["proposals"]), 50)
+        expires = [item["expires_at"] for item in result["proposals"]]
+        self.assertEqual(expires, sorted(expires, reverse=True))
+        self.assertEqual(result["proposals"][0]["proposal_id"], "NMTP-059")
+        self.assertNotIn("NMTP-000",
+                         [item["proposal_id"] for item in result["proposals"]])
+
+    def test_list_skips_one_unreadable_record(self):
+        bad = listed("NMTP-BAD")
+        good = listed("NMTP-GOOD")
+        self.proposals.write_proposal_projection.side_effect = (
+            lambda value: (_ for _ in ()).throw(RuntimeError("boom"))
+            if value["name"] == "NMTP-BAD" else dict(value["_projection"]))
+        self.proposals.list_proposals.return_value = [bad, good]
+        result = self.api.list_write_proposals()
+        self.assertEqual([item["proposal_id"] for item in result["proposals"]],
+                         ["NMTP-GOOD"])
+
+    def test_list_never_decides_or_executes(self):
+        self.proposals.list_proposals.return_value = [
+            listed("NMTP-00001", status="approved")]
+        result = self.api.list_write_proposals()
+        self.assertEqual(result["proposals"][0]["status"], "approved")
+        self.proposals.decide_write_proposal.assert_not_called()
+        self.proposals.execute_write_proposal.assert_not_called()
+
+    def test_list_denies_a_store_failure_without_disclosure(self):
+        self.proposals.list_proposals.side_effect = ProposalError(
+            "frappe_unavailable", "detail")
+        with self.assertRaises(Exception) as caught:
+            self.api.list_write_proposals()
+        self.assertEqual(str(caught.exception),
+                         "Proposals are unavailable right now.")
 
     # -- decisions -------------------------------------------------------
 

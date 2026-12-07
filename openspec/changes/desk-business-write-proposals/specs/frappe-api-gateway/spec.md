@@ -64,7 +64,7 @@ Conversational replies and existing cited RAG SHALL remain chat behavior, withou
 ### Requirement: Durable tool proposal and approval via Frappe
 Frappe SHALL expose authenticated, whitelisted methods to approve, reject, and query durable tool proposals for business writes, using standard Frappe authentication and session CSRF checks, and SHALL persist an immutable actor/site-bound proposal as defined in `durable-tool-execution` (exact payload/diff, target, reason, expiry, preconditions, correlation). Code-edit methods are retired by `retire-desk-code-edit-api`; no code-edit proposal is created through Frappe. Business-write proposals SHALL be created inside the Frappe `ask()` control plane from a bounded, server-derived, non-executing intent; the browser SHALL NOT create a business-write proposal by submitting fields, a target, a snapshot, or a validation summary.
 
-Business writes SHALL use dedicated session-authenticated methods: `get_write_proposal(proposal_id)`, `decide_write_proposal(proposal_id, decision, reason)`, and `execute_write_proposal(proposal_id)`. `ask` (which may create a proposal), `decide_write_proposal` and `execute_write_proposal` SHALL be POST-only, because Frappe's CSRF check does not cover GET. They SHALL derive actor and site from `frappe.session.user` and `frappe.local.site` and SHALL NOT require or accept `nexmate_service_key`, `_gateway_context`, an actor or site field, a client snapshot, fields, or a validation summary. The browser decision input SHALL be exactly `{proposal_id, decision, reason}` with `decision` one of `approve`, `edit`, `reject`, and execution input SHALL be exactly `{proposal_id}`. `edit` SHALL supersede the current proposal and require a new proposal, hash, and approval. Approval and rejection SHALL be explicit, durable, owner/site-bound, and one-shot. Execution SHALL only occur after stored approval, fresh policy, permission, Permission Level, expiry, snapshot, and target-version rechecks, and target locking, and SHALL be performed through the draft-only native ORM executor for business writes. Direct browser-to-inference tool, proposal, approval, or execution calls SHALL remain impossible.
+Business writes SHALL use dedicated session-authenticated methods: `list_write_proposals()`, `get_write_proposal(proposal_id)`, `decide_write_proposal(proposal_id, decision, reason)`, and `execute_write_proposal(proposal_id)`. `ask` (which may create a proposal), `list_write_proposals`, `decide_write_proposal` and `execute_write_proposal` SHALL be POST-only, because Frappe's CSRF check does not cover GET. `list_write_proposals` SHALL accept exactly `{cmd}`, SHALL return exactly `{"proposals": [projection, ...]}` using the same bounded projection as `ask` and `get_write_proposal`, and SHALL contain only the session owner's `pending` and `approved` proposals, newest first, capped at 50. They SHALL derive actor and site from `frappe.session.user` and `frappe.local.site` and SHALL NOT require or accept `nexmate_service_key`, `_gateway_context`, an actor or site field, a client snapshot, fields, or a validation summary. The browser decision input SHALL be exactly `{proposal_id, decision, reason}` with `decision` one of `approve`, `edit`, `reject`, and execution input SHALL be exactly `{proposal_id}`. `edit` SHALL supersede the current proposal and require a new proposal, hash, and approval. Approval and rejection SHALL be explicit, durable, owner/site-bound, and one-shot. Execution SHALL only occur after stored approval, fresh policy, permission, Permission Level, expiry, snapshot, and target-version rechecks, and target locking, and SHALL be performed through the draft-only native ORM executor for business writes. Direct browser-to-inference tool, proposal, approval, or execution calls SHALL remain impossible.
 
 The legacy M5 methods SHALL be absent (retired 2026-12-04 by `retire-desk-code-edit-api`): `create_tool_proposal`, `approve_tool_proposal`, `reject_tool_proposal`, `get_tool_proposal` and `execute_tool_proposal` SHALL NOT be exposed, and no business-write or code-edit path may use them.
 
@@ -84,6 +84,22 @@ The legacy M5 methods SHALL be absent (retired 2026-12-04 by `retire-desk-code-e
 - **WHEN** the authenticated owner calls `decide_write_proposal` with `approve`, `edit`, or `reject`
 - **THEN** the decision is persisted exactly once by the session-derived actor, an `edit` supersedes with a new proposal required, and a `reject` returns a bounded reason to chat
 
+#### Scenario: Owner lists their pending and approved proposals
+- **WHEN** the authenticated owner opens the proposal inbox
+- **THEN** `list_write_proposals` returns only that actor/site's `pending` and `approved` proposals, newest first and at most 50, each as the exact bounded projection, with no raw payload, snapshot, actor/site configuration or other user's data, and the call creates, decides or executes nothing
+
+#### Scenario: Inbox controls follow the server projection
+- **WHEN** the inbox renders a selected proposal
+- **THEN** the exact payload, diff, reason and expiry render read-only with no buttons or forms inside the card, approve, request changes (bounded reason), reject (bounded reason) and execute are separate controls outside it, and an expired or non-decidable proposal shows no decision control
+
+#### Scenario: Execution is a separate confirmed action
+- **WHEN** a proposal is not `approved` with `can_execute` true, or the owner has not confirmed execution a second time
+- **THEN** the inbox sends no execution request, and a decision never executes a write
+
+#### Scenario: Decisions and execution refresh from the server
+- **WHEN** the owner approves, requests changes, rejects or executes a proposal
+- **THEN** the inbox reads the proposal and the list again from the server and never shows an optimistic decision or terminal result
+
 #### Scenario: Browser cannot supply authority or payload
 - **WHEN** a browser supplies fields, actor, site, snapshot, validation data, or decides another user's proposal
 - **THEN** the method refuses the unsupported input before any state transition or write
@@ -93,8 +109,8 @@ The legacy M5 methods SHALL be absent (retired 2026-12-04 by `retire-desk-code-e
 - **THEN** Frappe rechecks the session identity, target permission and Permission Levels, current policy, snapshot hash, target lock, `modified`, and `docstatus` before the draft-only save, and refuses on any mismatch
 
 #### Scenario: State-changing methods are POST-only
-- **WHEN** a GET request targets `decide_write_proposal`, `execute_write_proposal` or `ask`
-- **THEN** Frappe refuses it before the handler runs and no proposal is created, decided or executed
+- **WHEN** a GET request targets `list_write_proposals`, `decide_write_proposal`, `execute_write_proposal` or `ask`
+- **THEN** Frappe refuses it before the handler runs and no proposal is listed, created, decided or executed
 
 #### Scenario: Legacy M5 methods are absent
 - **WHEN** an authenticated user calls `create_tool_proposal`, `approve_tool_proposal`, `reject_tool_proposal`, `get_tool_proposal` or `execute_tool_proposal`

@@ -1648,3 +1648,52 @@ Provisioned the owner-facing disposable live site `nexmate-live.localhost` (Frap
 ## 2026-12-05 — Vue-only UI, header restyle and GitHub-driven live deploys
 
 Merged the owner-directed header restyle onto `main`: expand now releases the inline width so the `.cp-expanded` rule applies (a width drag releases expansion), pin is an accent-filled chip with a slashed glyph and accurate `aria-pressed`/label, the gear is a standard settings icon, and the `⋯` menu is gone — theme and settings are direct header buttons while New chat moved to the composer. Removed the legacy vanilla IIFE and its 138-check harness; `preview.html` now loads only the Vue bundle, the packaging tests pin the absence of `public/legacy/`, and the deploy script purges stale bare and `legacy/` copies from the shared assets volume. Added `scripts/live/auto-deploy.sh`: a systemd watcher in the NexMate WSL distro polls `origin/main` every 60 seconds, fast-forwards the watcher-owned `/home/nexmate/nexmate-deploy` checkout, and runs `scripts/deploy-live.sh`, so 8099 follows GitHub without manual deploys. The compose app mount follows `NEXMATE_APP_DIR`, which the deploy script exports from its own checkout. Evidence: Vitest 186/186, `vue-tsc` clean, Vite build 44 modules (JS 147.97 kB/CSS 26.88 kB), 1066 Python OK (1 skipped), strict OpenSpec 23/23, `bash -n` and `git diff --check` clean. Live: Desk loads `copilot.bundle.CsNM1b8Q.js` / `vL-CbO1a.css`, the retired `legacy/` and bare bundle paths return 404, the served bundle contains the consent UI, `allow_user_model_configs` is enabled on the disposable site, `Administrator` login works, and the `nexmate-live-deploy` service is active and enabled. No production data, writes or cloud consent changed.
+
+## 2026-12-07 — P2-5 write-decision UI (narrowed: UI + local tests)
+
+Implemented the owner-narrowed P2-5 write-decision UI on branch
+`p2-5-write-decision-ui` (worktree `/home/nexmate/NexMate-p2-5`, base `84ee77a`),
+without touching `/home/nexmate/NexMate`, the P2-1 worktree, the live Docker
+stack or the live Administrator password.
+
+Added `list_write_proposals` as a POST-only Frappe method with the exact `{cmd}`
+input allowlist: it uses `_write_identity()`, calls
+`proposals.list_proposals(actor, site)`, keeps only that actor/site's
+`pending`/`approved` records, projects each through the existing bounded
+`write_proposal_projection`, sorts newest first (expiry = creation + TTL), caps
+at 50 and returns exactly `{"proposals": [...]}`. It never decides, executes or
+creates, logs and skips an unreadable row, and refuses a store failure with a
+bounded message. `tests/test_write_api.py` gained 10 list tests (POST-only
+declaration, cmd-only input, guest refusal, session actor/site, foreign/other-
+site omission, exact projection keys and no raw fields, pending/approved
+filter, empty shape, newest-first + 50 cap, unreadable-row skip, no decide/
+execute, bounded store failure); `tests/test_frappe_gateway.py` moved to 20
+whitelisted methods / 5 POST-only.
+
+Frontend: `src/services/proposals.ts` (Desk-only `frappeCall` transport with
+exact-shape response validation and exactly `{proposal_id}` /
+`{proposal_id, decision, reason}` bodies), store state/actions in
+`chatStore.ts`, `ProposalInbox.vue` (opened from `#cp-proposals-btn`, hidden in
+preview), `@proposals` in `HeaderActions.vue`, Escape handling and mounting in
+`App.vue`, scoped CSS, and `_server_messages` plain-text humanization in
+`gateway.ts`. The card is untouched and still read-only. Tests:
+`frontend/tests/proposal-inbox.spec.ts` (10 tests: POST list, exact restore and
+zero buttons/forms in the card, approve body with no reason and no execute,
+request-changes reason required and supersede message, reject reason required,
+expired hides controls, execute only after a second confirmation and only for
+approved/`can_execute`, stale collapse to "Proposal not found.", extra-key
+entries dropped, preview absence).
+
+Evidence: focused `/home/nexmate/NexMate/.venv/bin/python -m unittest
+tests.test_write_api` 26 OK; full `python -m unittest discover -s tests` 1077
+OK / 1 skipped; Vitest 196/196 in 17 files; `vue-tsc` clean; Vite build 47
+modules (JS 162.20 kB / CSS 30.44 kB); strict OpenSpec 5/0 changes and 18/0
+specs; `git diff --check` clean. OpenSpec tasks 10.5, the frappe-api-gateway
+list/POST/inbox scenarios and the erpnext-write-authorization POST requirement
+were updated; the change is not archived.
+
+Deliberately not done (owner scope): live suite in CI, multi-process/restart
+tests, migration/rollback, RAG changes, push/merge/deploy. No live Desk,
+8099 or real Frappe decision/execution was run, so P2-5 is locally verified
+only; independent code and security review of the committed branch is the next
+step.

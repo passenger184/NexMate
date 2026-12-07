@@ -225,7 +225,7 @@ suite is `frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`
       actor/evidence; reconcile only on one unambiguous match; never replay the
       create automatically.
 
-## 10. Phase 1B-UI — read-only card delivered; controls/list deferred
+## 10. Phase 1B-UI — read-only card and owner-bound decision inbox
 
 - [x] 10.1 Wait for `feat/nexmate-frontend-vue` merge and owner handoff.
 - [x] 10.2 Build the Vue **read-only proposal card** against the exact API/JSON
@@ -236,6 +236,28 @@ suite is `frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`
       stale/expired, a11y, hostile field values, no field submission.
 - [ ] 10.4 Keep `form-update-proposals` (`cur_frm`) a separate non-persisting
       lifecycle.
-- [ ] 10.5 Build the proposal list/restore and the decision/execution controls.
-      Not authorized by the Phase 1B-UI visibility milestone; requires a
-      separate owner approval and the live-Frappe gate.
+- [x] 10.5 Build the proposal list/restore and the decision/execution controls.
+      Delivered 2026-12-07 as the Desk-only proposal inbox, under the owner's
+      narrowed Phase 1B scope (UI + local tests; live CI/live suite,
+      multi-process/restart tests and the live-Frappe gate remain skipped).
+      - `list_write_proposals` is POST-only with an exact `{cmd}` input
+        allowlist. It calls `proposals.list_proposals(actor, site)`, maps each
+        record through the bounded `write_proposal_projection`, keeps only
+        `pending` and `approved`, sorts newest first (expiry is creation plus
+        the policy TTL) and caps at 50. It returns exactly
+        `{"proposals": [...]}` and never decides, executes or creates.
+      - `frontend/src/services/proposals.ts` calls only `frappeCall` (Desk
+        POST + CSRF), validates every response against the exact projection
+        and sends exactly `{proposal_id}` or
+        `{proposal_id, decision, reason}`.
+      - `ProposalInbox.vue` lists status/action/target/reason/expiry/can flags,
+        restores the full projection, renders the unchanged read-only
+        `WriteProposalCard` for the payload/diff, and keeps Approve, Request
+        changes (required bounded reason), Reject (required reason) and
+        Execute (approved + `can_execute`, second explicit confirmation)
+        outside it. Expired and non-decidable proposals show no controls;
+        stale/foreign/missing ones collapse to `Proposal not found.` with no
+        data. Every action re-reads the proposal and list from the server.
+      - `edit` is labelled "Request changes", supersedes with the bounded
+        reason and tells the user to ask for a revised proposal in chat; no
+        approved payload is mutated in the browser and nothing auto-executes.

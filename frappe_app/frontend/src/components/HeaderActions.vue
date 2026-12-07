@@ -5,10 +5,12 @@ const props = defineProps<{
   pinned: boolean;
   theme: "light" | "dark";
   expanded: boolean;
+  desk: boolean;
 }>();
 
 const emit = defineEmits<{
   pin: [];
+  proposals: [];
   history: [];
   expand: [];
   close: [];
@@ -93,6 +95,32 @@ const expandTitle = computed(() =>
           stroke="currentColor"
           stroke-width="2"
           stroke-linecap="round"
+        />
+      </svg>
+    </button>
+    <button
+      v-if="props.desk"
+      id="cp-proposals-btn"
+      type="button"
+      title="Business write proposals"
+      aria-label="Business write proposals"
+      @click="emit('proposals')"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M7 3h7l4 4v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M14 3v4h4M9 12l2 2 3.5-3.5M9 17h6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
         />
       </svg>
     </button>

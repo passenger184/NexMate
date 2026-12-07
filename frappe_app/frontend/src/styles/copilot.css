@@ -251,6 +251,86 @@
 }
 #cp-root .cp-history-error { color: var(--nx-danger); }
 
+/* ---------- business write proposal inbox ---------- */
+#cp-root #cp-proposals {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background: var(--nx-canvas);
+  transform: translateX(105%);
+  transition: transform .18s ease-out;
+  z-index: 3;
+  display: flex; flex-direction: column;
+}
+#cp-root #cp-proposals.cp-show { transform: translateX(0); }
+#cp-root .cp-proposal-headactions { display: inline-flex; gap: 2px; }
+#cp-root #cp-proposals-body { flex: 1; overflow-y: auto; padding: 10px 12px 22px; }
+#cp-root #cp-proposals-list { display: flex; flex-direction: column; gap: 4px; }
+#cp-root .cp-proposal-row {
+  display: flex; flex-direction: column; gap: 3px;
+  width: 100%; box-sizing: border-box; text-align: left;
+  border: 1px solid var(--nx-border); border-radius: var(--nx-radius-md);
+  background: var(--nx-surface); color: var(--nx-text);
+  padding: 8px 10px; cursor: pointer; font: inherit;
+}
+#cp-root .cp-proposal-row:hover { border-color: var(--nx-accent); }
+#cp-root .cp-proposal-row:focus-visible { outline: 2px solid var(--nx-focus); }
+#cp-root .cp-proposal-row-active { border-color: var(--nx-accent); background: var(--nx-accent-soft); }
+#cp-root .cp-proposal-rowtop { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#cp-root .cp-proposal-rowtop code {
+  font-family: var(--nx-font-mono); font-size: 11px; color: var(--nx-text-muted);
+}
+#cp-root .cp-proposal-rowflags { margin-left: auto; font-size: 10.5px; color: var(--nx-text-muted); }
+#cp-root .cp-proposal-rowid {
+  font-family: var(--nx-font-mono); font-size: 10.5px;
+  color: var(--nx-text-muted); overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-rowtarget { font-size: 12.5px; font-weight: 600; }
+#cp-root .cp-proposal-rowmeta { font-size: 11px; color: var(--nx-text-muted); }
+#cp-root .cp-proposal-rowreason {
+  font-size: 11.5px; color: var(--nx-text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#cp-root .cp-proposal-notice {
+  margin: 8px 0; padding: 7px 9px; border-radius: var(--nx-radius-sm);
+  border: 1px solid var(--nx-border); background: var(--nx-surface-subtle);
+  font-size: 12px; line-height: 1.5; color: var(--nx-text);
+  overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-notice[data-tone="ok"] { color: var(--nx-success, #2f855a); }
+#cp-root .cp-proposal-notice[data-tone="danger"] { color: var(--nx-danger); }
+#cp-root .cp-proposal-controls {
+  margin: 10px 0 0; padding: 10px 11px;
+  border: 1px solid var(--nx-border); border-radius: var(--nx-radius-md);
+  background: var(--nx-surface);
+}
+#cp-root .cp-proposal-control-title { font-size: 12px; font-weight: 600; margin-bottom: 7px; }
+#cp-root .cp-proposal-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+#cp-root .cp-proposal-primary {
+  border: none; background: var(--nx-accent); color: #fff;
+  border-radius: var(--nx-radius-sm); font-size: 12px; padding: 6px 14px;
+  cursor: pointer;
+}
+#cp-root .cp-proposal-primary:hover { background: var(--nx-accent-hover); }
+#cp-root .cp-proposal-primary:disabled { opacity: .6; cursor: default; }
+#cp-root .cp-proposal-danger { background: var(--nx-danger); }
+#cp-root .cp-proposal-hint {
+  font-size: 11px; line-height: 1.5; color: var(--nx-text-muted);
+  margin-top: 6px; overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-reasonform { margin-top: 9px; display: flex; flex-direction: column; gap: 5px; }
+#cp-root .cp-proposal-reasoninput { resize: vertical; min-height: 58px; font: inherit; }
+#cp-root .cp-proposal-confirm {
+  margin-top: 8px; padding: 8px 9px;
+  border: 1px solid var(--nx-danger); border-radius: var(--nx-radius-sm);
+  font-size: 12px; line-height: 1.5;
+}
+#cp-root .cp-proposal-audit, #cp-root .cp-proposal-result {
+  margin-top: 8px; font-size: 11.5px; color: var(--nx-text-muted);
+  overflow-wrap: anywhere;
+}
+#cp-root .cp-proposal-audit code, #cp-root .cp-proposal-result code {
+  font-family: var(--nx-font-mono); font-size: 11px;
+}
+
 /* ---------- model settings overlay ---------- */
 #cp-root #cp-settings {
   position: absolute; top: 0; left: 0; right: 0; bottom: 0;
@@ -350,6 +430,8 @@
 #cp-root .cp-badge-ok { color: var(--nx-success, #2f855a); border-color: currentColor; }
 #cp-root .cp-badge-warn { color: var(--nx-warning); border-color: currentColor; }
 #cp-root .cp-badge-danger { color: var(--nx-danger); border-color: currentColor; }
+#cp-root .cp-badge-info { color: var(--nx-accent); border-color: currentColor; }
+#cp-root .cp-badge-muted { color: var(--nx-text-muted); }
 #cp-root .cp-provider-picker { margin: 12px 0; }
 #cp-root .cp-provider-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
@@ -732,7 +814,7 @@
 
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
-  #cp-root #cp-panel, #cp-root #cp-history, #cp-root #cp-settings { transition: none; }
+  #cp-root #cp-panel, #cp-root #cp-history, #cp-root #cp-settings, #cp-root #cp-proposals { transition: none; }
   #cp-root .cp-fade-enter-active { transition: none; }
   #cp-root .cp-msg { animation: none; }
   #cp-root .cp-sweep { animation: none; }

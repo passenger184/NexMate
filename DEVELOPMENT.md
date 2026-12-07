@@ -133,12 +133,14 @@ field, an authorization scope, or a conversation block. Incidental
 ERPNext version lookups are suppressed; versions report unavailable.
 Existing conversational/cited cached RAG continues, not live file tools.
 Retrieval is authorization-scoped (site/visibility/roles pre-filtered
-before fusion), not full ERPNext permission parity. The gateway exposes the
-`ask` proposal projection plus the session-authenticated
-`get_write_proposal` / `decide_write_proposal` / `execute_write_proposal`
-methods; the Desk UI does not yet render decision/execution controls, a
-proposal list or `cur_frm` proposals, and there are no gateway tool/reset
-operations. The Desk capability pill shows the server-derived persona
+before fusion), not full ERPNext permission parity. The gateway exposes the `ask` proposal projection plus the session-authenticated
+`list_write_proposals` / `get_write_proposal` / `decide_write_proposal` /
+`execute_write_proposal` methods. The Desk proposal inbox (POST-only,
+owner/site-bound, opened from the header) lists the owner's pending and
+approved proposals, restores the exact bounded projection, and offers approve,
+request-changes, reject and a separately confirmed execute for an approved,
+`can_execute` proposal; the payload card itself stays read-only. There are no
+`cur_frm` proposals and no gateway tool/reset operations. The Desk capability pill shows the server-derived persona
 (developer/employee) and is not a selectable control; a browser-supplied mode
 is refused as an unsupported field.
 

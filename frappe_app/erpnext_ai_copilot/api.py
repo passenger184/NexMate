@@ -1310,7 +1310,16 @@ def _gateway_context_for_ask() -> tuple:
 
 WRITE_PROPOSAL_READ_FIELDS = frozenset({"cmd", "proposal_id"})
 WRITE_PROPOSAL_DECIDE_FIELDS = frozenset({"cmd", "proposal_id", "decision", "reason"})
+#: The inbox takes no browser input at all; actor and site come from the session.
+WRITE_PROPOSAL_LIST_FIELDS = frozenset({"cmd"})
 WRITE_PROPOSAL_ID = re.compile(r"NMTP-[A-Za-z0-9]{1,32}")
+
+#: The inbox lists only proposals that still need the owner's attention. Every
+#: other state (rejected, superseded, executing, succeeded, failed, denied,
+#: uncertain, reconciled, audit_pending, conflicting, expired) is terminal for
+#: the list and would only grow it without an available action.
+WRITE_PROPOSAL_LIST_STATUSES = frozenset({"pending", "approved"})
+WRITE_PROPOSAL_LIST_LIMIT = 50
 
 #: One collapsed lookup denial: a foreign, missing or malformed identifier is
 #: caller-indistinguishable.
@@ -1384,6 +1393,53 @@ def get_write_proposal(proposal_id: str) -> dict:
         "audit_correlation": record.get("correlation") or "",
         "repair_status": record.get("repair_status") or None,
     }
+
+
+@frappe.whitelist(methods=["POST"])
+def list_write_proposals() -> dict:
+    """The session owner's pending/approved write inbox. POST only.
+
+    Returns exactly ``{"proposals": [projection, ...]}``. Each entry is the
+    same bounded projection `ask()` and `get_write_proposal` use, so the UI
+    never receives raw proposal fields, customer data, snapshots, actor/site
+    configuration or another user's proposal.
+
+    Newest first: a normalized proposal's expiry is its creation time plus the
+    policy TTL, so ordering by expiry is creation order under one policy
+    version; the identifier breaks ties deterministically.
+    """
+    _refuse_extra_fields(WRITE_PROPOSAL_LIST_FIELDS)
+    user, site = _write_identity()
+    from .proposals import list_proposals as _list, write_proposal_projection
+    try:
+        records = _list(actor=user, site=site)
+    except Exception:
+        logger.warning("write_proposal_list_unavailable")
+        frappe.throw("Proposals are unavailable right now.")
+    projections = []
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        # Defense in depth: `list_proposals` is already owner/site filtered, and
+        # a record that does not name this actor/site is never projected.
+        if record.get("actor") != user or record.get("site") != site:
+            continue
+        try:
+            projection = write_proposal_projection(record)
+        except Exception:
+            # One unreadable row must not hide the owner's other proposals, and
+            # must never leak a partial record.
+            logger.warning("write_proposal_list_unreadable")
+            continue
+        if projection.get("status") not in WRITE_PROPOSAL_LIST_STATUSES:
+            continue
+        projections.append(projection)
+    projections.sort(
+        key=lambda item: (item.get("expires_at") or "",
+                          item.get("proposal_id") or ""),
+        reverse=True,
+    )
+    return {"proposals": projections[:WRITE_PROPOSAL_LIST_LIMIT]}
 
 
 @frappe.whitelist(methods=["POST"])

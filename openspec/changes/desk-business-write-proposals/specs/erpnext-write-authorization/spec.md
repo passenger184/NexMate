@@ -241,15 +241,16 @@ it SHALL never submit actor, site, fields, validation data or a snapshot.
 
 ### Requirement: State-changing methods are POST-only
 
-`ask`, `decide_write_proposal` and `execute_write_proposal` SHALL be exposed as
-POST-only Frappe methods. A bare GET-permitting whitelist SHALL NOT be used for
-them, because Frappe's CSRF check does not cover GET and a crafted link could
-otherwise decide or execute with the victim's session. `get_write_proposal` is
-read-only and MAY accept GET or POST.
+`ask`, `list_write_proposals`, `decide_write_proposal` and
+`execute_write_proposal` SHALL be exposed as POST-only Frappe methods. A bare
+GET-permitting whitelist SHALL NOT be used for them, because Frappe's CSRF check
+does not cover GET and a crafted link could otherwise list proposals or decide
+or execute with the victim's session. `get_write_proposal` is read-only and MAY
+accept GET or POST.
 
-#### Scenario: GET cannot decide or execute
-- **WHEN** a GET request targets `decide_write_proposal`, `execute_write_proposal` or `ask`
-- **THEN** it is refused before the handler body runs and no proposal state changes
+#### Scenario: GET cannot list, decide or execute
+- **WHEN** a GET request targets `list_write_proposals`, `decide_write_proposal`, `execute_write_proposal` or `ask`
+- **THEN** it is refused before the handler body runs and no proposal is listed, decided or executed
 
 #### Scenario: POST with session and CSRF succeeds
 - **WHEN** the authenticated owner sends a POST with a valid CSRF token

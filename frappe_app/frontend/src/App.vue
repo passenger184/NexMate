@@ -13,6 +13,7 @@ import Composer from "./components/Composer.vue";
 import HeaderActions from "./components/HeaderActions.vue";
 import HistoryPanel from "./components/HistoryPanel.vue";
 import Message from "./components/Message.vue";
+import ProposalInbox from "./components/ProposalInbox.vue";
 import ProviderSettings from "./components/ProviderSettings.vue";
 import {
   clearUiError,
@@ -112,6 +113,11 @@ function openSettings(): void {
   void store.openModelSettings();
 }
 
+function openProposals(): void {
+  setCapability(false);
+  void store.openProposals();
+}
+
 function toggleTheme(): void {
   store.toggleTheme();
 }
@@ -165,6 +171,10 @@ function onKeyDown(event: KeyboardEvent): void {
     }
     if (capabilityOpen.value) {
       setCapability(false);
+      return;
+    }
+    if (store.state.proposalsOpen) {
+      store.closeProposals();
       return;
     }
     if (store.state.historyOpen) {
@@ -361,7 +371,9 @@ onBeforeUnmount(() => {
         :pinned="store.state.pinned"
         :theme="store.state.theme"
         :expanded="store.state.expanded"
+        :desk="!store.isPreview"
         @pin="store.togglePinned()"
+        @proposals="openProposals"
         @history="openHistory"
         @expand="
           store.toggleExpanded();
@@ -372,6 +384,7 @@ onBeforeUnmount(() => {
         @settings="openSettings"
       />
       <HistoryPanel />
+      <ProposalInbox v-if="!store.isPreview" />
       <ProviderSettings />
       <div
         id="cp-resize"

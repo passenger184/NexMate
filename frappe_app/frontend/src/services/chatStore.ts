@@ -33,6 +33,7 @@ import type {
   ProviderSpec,
   Theme,
   Turn,
+  WriteProposalProjection,
 } from "../lib/types";
 import { asWriteProposal } from "../lib/writeProposal";
 import {
@@ -46,6 +47,15 @@ import {
   post,
 } from "./gateway";
 import { subscribeChatDeltas } from "./realtime";
+import {
+  decideProposal as decideProposalRequest,
+  executeProposal as executeProposalRequest,
+  getProposal,
+  listProposals,
+  proposalErrorText,
+  type ProposalDetail,
+  type ProposalDecision,
+} from "./proposals";
 
 let nextMessageId = 1;
 const STREAM_FLUSH_FALLBACK_MS = 100;
@@ -91,6 +101,14 @@ export interface ChatState {
   settingsLoading: boolean;
   settingsError: string | null;
   settingsMessage: string | null;
+  proposalsOpen: boolean;
+  proposalsLoading: boolean;
+  proposalsError: string | null;
+  proposals: WriteProposalProjection[];
+  proposalDetail: ProposalDetail | null;
+  proposalBusy: boolean;
+  proposalNotice: string | null;
+  proposalNoticeTone: "ok" | "danger" | "info";
   modelInfo: ModelInfo | null;
   connections: ProviderConnection[];
   active: ActiveModel | null;
@@ -145,6 +163,15 @@ export interface ChatStore {
   regenerate(question: string): Promise<void>;
   openHistory(): Promise<void>;
   closeHistory(): void;
+  openProposals(): Promise<void>;
+  closeProposals(): void;
+  refreshProposals(): Promise<void>;
+  selectProposal(id: string): Promise<void>;
+  decideSelectedProposal(
+    decision: ProposalDecision,
+    reason?: string,
+  ): Promise<void>;
+  executeSelectedProposal(): Promise<void>;
   selectConversation(id: string): Promise<void>;
   deleteConversation(id: string): Promise<void>;
   openModelSettings(): Promise<void>;
@@ -195,6 +222,14 @@ export function createChatStore(): ChatStore {
     settingsLoading: false,
     settingsError: null,
     settingsMessage: null,
+    proposalsOpen: false,
+    proposalsLoading: false,
+    proposalsError: null,
+    proposals: [],
+    proposalDetail: null,
+    proposalBusy: false,
+    proposalNotice: null,
+    proposalNoticeTone: "info",
     modelInfo: null,
     connections: [],
     active: null,
@@ -711,6 +746,7 @@ export function createChatStore(): ChatStore {
     cancelFlush();
     state.messages.splice(0, state.messages.length);
     state.historyOpen = false;
+    state.proposalsOpen = false;
     requestScrollBottom();
     if (preview) {
       state.conversationId = null;
@@ -1095,6 +1131,7 @@ export function createChatStore(): ChatStore {
 
   async function openHistory(): Promise<void> {
     state.historyOpen = true;
+    state.proposalsOpen = false;
     state.historyQuery = "";
     state.historyError = false;
     state.historyLoading = true;
@@ -1122,12 +1159,195 @@ export function createChatStore(): ChatStore {
     state.historyOpen = false;
   }
 
+  // -- proposal inbox (Desk only) ---------------------------------------
+  //
+  // The inbox is a Desk surface only: every call goes through `frappeCall`,
+  // and the preview page never builds a proposal request. No local state is
+  // ever treated as a decision or an execution result; after every action the
+  // projection and the list are read back from the server.
+
+  function noteProposal(
+    text: string,
+    tone: "ok" | "danger" | "info",
+  ): void {
+    state.proposalNotice = text;
+    state.proposalNoticeTone = tone;
+  }
+
+  async function reloadProposals(): Promise<void> {
+    state.proposals = await listProposals();
+  }
+
+  async function refreshAfterProposalAction(
+    id: string,
+    keepDetail: boolean,
+  ): Promise<boolean> {
+    let complete = true;
+    try {
+      await reloadProposals();
+    } catch {
+      complete = false;
+    }
+    if (!keepDetail) {
+      state.proposalDetail = null;
+      return complete;
+    }
+    try {
+      state.proposalDetail = await getProposal(id);
+    } catch {
+      state.proposalDetail = null;
+      complete = false;
+    }
+    return complete;
+  }
+
+  async function openProposals(): Promise<void> {
+    if (preview) return;
+    state.historyOpen = false;
+    state.settingsOpen = false;
+    state.proposalsOpen = true;
+    state.proposalNotice = null;
+    await refreshProposals();
+  }
+
+  function closeProposals(): void {
+    state.proposalsOpen = false;
+  }
+
+  async function refreshProposals(): Promise<void> {
+    if (preview) return;
+    state.proposalsLoading = true;
+    state.proposalsError = null;
+    try {
+      await reloadProposals();
+    } catch (err) {
+      state.proposalsError = proposalErrorText(err);
+    } finally {
+      state.proposalsLoading = false;
+    }
+    const id = state.proposalDetail?.proposal.proposal_id;
+    if (!id) return;
+    try {
+      state.proposalDetail = await getProposal(id);
+    } catch {
+      state.proposalDetail = null;
+      noteProposal("Proposal not found.", "danger");
+    }
+  }
+
+  async function selectProposal(id: string): Promise<void> {
+    if (preview || state.proposalBusy) return;
+    state.proposalBusy = true;
+    state.proposalNotice = null;
+    try {
+      state.proposalDetail = await getProposal(id);
+    } catch (err) {
+      state.proposalDetail = null;
+      noteProposal(proposalErrorText(err), "danger");
+      // A proposal the server no longer returns for this owner must stop
+      // showing its bounded summary too, so the list is read again.
+      try {
+        await reloadProposals();
+      } catch {
+        state.proposalsError = proposalErrorText(err);
+      }
+    } finally {
+      state.proposalBusy = false;
+    }
+  }
+
+  async function decideSelectedProposal(
+    decision: ProposalDecision,
+    reason?: string,
+  ): Promise<void> {
+    const detail = state.proposalDetail;
+    if (preview || state.proposalBusy || !detail) return;
+    const proposal = detail.proposal;
+    // The server owns `can_decide`; a stale or crafted client state cannot
+    // decide a proposal this control is not offered for.
+    if (proposal.can_decide !== true) return;
+    state.proposalBusy = true;
+    state.proposalNotice = null;
+    try {
+      const result = await decideProposalRequest(
+        proposal.proposal_id,
+        decision,
+        reason,
+      );
+      const feedback = result.feedback ? `: ${result.feedback}` : "";
+      if (decision === "approve") {
+        noteProposal(
+          "Approved. The write is not executed; execution is a separate, explicit step.",
+          "ok",
+        );
+      } else if (decision === "edit") {
+        noteProposal(
+          `Request changes recorded${feedback}. Ask for a revised proposal in chat.`,
+          "info",
+        );
+      } else {
+        noteProposal(`Rejected${feedback}.`, "info");
+      }
+      // The decision is never terminal locally: read the decided proposal and
+      // the list back from the server.
+      const refreshed = await refreshAfterProposalAction(
+        proposal.proposal_id,
+        true,
+      );
+      if (!refreshed) {
+        state.proposalNotice =
+          `${state.proposalNotice} Refresh to see the latest state.`;
+      }
+    } catch (err) {
+      noteProposal(proposalErrorText(err), "danger");
+    } finally {
+      state.proposalBusy = false;
+    }
+  }
+
+  async function executeSelectedProposal(): Promise<void> {
+    const detail = state.proposalDetail;
+    if (preview || state.proposalBusy || !detail) return;
+    const proposal = detail.proposal;
+    // Execution is only ever offered for a stored approval the server says is
+    // executable now; the API rechecks everything again.
+    if (proposal.status !== "approved" || proposal.can_execute !== true) return;
+    state.proposalBusy = true;
+    state.proposalNotice = null;
+    try {
+      const result = await executeProposalRequest(proposal.proposal_id);
+      const target = result.result.docname || "the target record";
+      const audit = result.audit_correlation || "unavailable";
+      if (result.status === "succeeded") {
+        noteProposal(
+          `Write executed: ${target} (docstatus ${result.result.docstatus}). Audit ${audit}.`,
+          "ok",
+        );
+      } else {
+        noteProposal(`Execution finished with status ${result.status}. Audit ${audit}.`, "danger");
+      }
+      const refreshed = await refreshAfterProposalAction(
+        proposal.proposal_id,
+        true,
+      );
+      if (!refreshed) {
+        state.proposalNotice =
+          `${state.proposalNotice} Refresh to see the latest state.`;
+      }
+    } catch (err) {
+      noteProposal(proposalErrorText(err), "danger");
+    } finally {
+      state.proposalBusy = false;
+    }
+  }
+
   async function selectConversation(id: string): Promise<void> {
     if (state.busy || state.streaming) return;
     // Invalidates any New chat start still in flight: an older start must not
     // overwrite the thread the user just selected.
     state.conversationToken += 1;
     state.historyOpen = false;
+    state.proposalsOpen = false;
     state.conversationId = id;
     persist();
     state.messages.splice(0, state.messages.length);
@@ -1202,6 +1422,7 @@ export function createChatStore(): ChatStore {
 
   async function openModelSettings(): Promise<void> {
     state.historyOpen = false;
+    state.proposalsOpen = false;
     state.settingsOpen = true;
     state.settingsMessage = null;
     state.settingsError = null;
@@ -1385,6 +1606,12 @@ export function createChatStore(): ChatStore {
     regenerate,
     openHistory,
     closeHistory,
+    openProposals,
+    closeProposals,
+    refreshProposals,
+    selectProposal,
+    decideSelectedProposal,
+    executeSelectedProposal,
     selectConversation,
     deleteConversation,
     openModelSettings,

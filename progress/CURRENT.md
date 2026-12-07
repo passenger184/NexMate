@@ -1,3 +1,63 @@
+## 2026-12-07 — P2-5 write-decision UI (owner-narrowed: UI + local tests)
+
+Implemented the Desk proposal inbox and its owner-bound list API on
+`p2-5-write-decision-ui` (based on `main` `84ee77a`), in the isolated worktree
+`/home/nexmate/NexMate-p2-5`. No live stack, production write, migration, RAG
+change or legacy `ERPNEXT_WRITE_ENABLED` switch was touched; proposal-first
+human approval is unchanged.
+
+**Backend.** `list_write_proposals()` is a new POST-only Frappe method in
+`frappe_app/erpnext_ai_copilot/api.py`. It accepts exactly `{cmd}`, derives the
+actor/site from the session, calls `proposals.list_proposals(actor=user,
+site=site)`, keeps only records owned by that actor/site, maps each through the
+existing bounded `write_proposal_projection`, filters to `pending`/`approved`
+(documenting that every other state is terminal for the inbox), sorts newest
+first (expiry is creation plus the policy TTL) and caps at 50. It returns
+exactly `{"proposals": [...]}` and never creates, decides or executes. An
+unreadable row is skipped with a log, and a store failure is refused with
+"Proposals are unavailable right now." `get_write_proposal`,
+`decide_write_proposal` and `execute_write_proposal` are unchanged.
+
+**Frontend.** `src/services/proposals.ts` is the Desk-only transport: all four
+calls use `frappeCall` (POST, CSRF, same-origin), every response is validated
+against the exact projection/decision/execution shapes, and request bodies are
+exactly `{proposal_id}` or `{proposal_id, decision, reason}` — approve sends no
+reason; edit/reject require a 1–500 character reason. The new
+`ProposalInbox.vue` (opened from `#cp-proposals-btn`, hidden on the preview
+page) lists status/action/target/reason/expiry/can flags, restores the full
+projection, renders the unchanged read-only `WriteProposalCard` for the
+payload/diff, and keeps Approve, Request changes, Reject and Execute outside
+it. Execute is offered only for `status="approved"` with `can_execute=true`
+and needs a second explicit confirmation; expired/non-decidable proposals show
+no controls; a stale/foreign/missing proposal collapses to "Proposal not
+found." with its detail cleared and the list re-read. State lives in
+`chatStore.ts`; every decision or execution re-reads the proposal and list
+from the server (no optimistic terminal state) and shows success, result and
+audit correlation. `humanizeError` now turns Frappe's `_server_messages`
+(when present) into bounded plain text, still rendered with interpolation
+only. `DEVELOPMENT.md` no longer claims the Desk UI lacks decision controls.
+
+**Evidence (offline only).** `/home/nexmate/NexMate/.venv/bin/python -m
+unittest tests.test_write_api` → 26 OK (10 new list tests, plus the existing
+suite updated for the new whitelist count in `tests/test_frappe_gateway.py`);
+full `python -m unittest discover -s tests` → 1077 OK, 1 skipped. From
+`frappe_app`: `corepack yarn test` → 196/196 in 17 files, `corepack yarn
+typecheck` clean, `corepack yarn build` → 47 modules, JS 162.20 kB / CSS
+30.44 kB. Strict OpenSpec validation passes 5 changes / 18 specs. `git diff
+--check` and the secret scan are recorded in the commit report. `node_modules`
+was symlinked from the canonical checkout for the frontend runs and is not
+committed; generated `public/dist` stays ignored.
+
+**Limitations.** Per the owner's narrowed scope, the live suite in CI,
+multi-process/restart tests, migration/rollback and every RAG change are
+skipped. Nothing here is live-verified: no Desk browser run, no 8099 deploy, no
+real Frappe decision/execution was performed, and the branch is not pushed.
+The live-Frappe gate (task 9.4 and the live write lifecycle) remains open.
+
+**Next.** Independent code review of the branch diff, plus independent security
+review of the list API/owner binding and the decision/execution panels; then
+fix findings and push per the standing workflow.
+
 ## 2026-12-05 — Vue-only UI and GitHub-driven live deploys
 
 Merged the owner-directed header restyle onto `main`: expand releases the inline width so `.cp-expanded` applies (and a width drag releases expansion); pin is an accent-filled chip with a slashed glyph and accurate `aria-pressed`/label; the gear is a standard settings icon; theme and settings are direct header buttons with the `⋯` menu removed; New chat moved to the composer. Removed the legacy vanilla IIFE and its 138-check harness so only the Vue UI ships — `public/legacy/` is deleted, `preview.html` loads the Vue bundle, the packaging tests pin the absence, and the deploy script purges stale bare and `legacy/` copies from the shared assets volume. Added `scripts/live/auto-deploy.sh` and parameterized the compose app mount with `NEXMATE_APP_DIR`: a systemd watcher in the NexMate WSL distro polls `origin/main` every 60 seconds, fast-forwards the watcher-owned `/home/nexmate/nexmate-deploy` checkout, and runs `scripts/deploy-live.sh`, so 8099 follows GitHub without manual deploys. Offline evidence: Vitest 186/186, `vue-tsc` clean, Vite build 44 modules, 1066 Python OK (1 skipped), strict OpenSpec 23/23, `git diff --check` and `bash -n` clean. The deploy script's HTTP 200 gate is the live acceptance check. Live verification (2026-12-05): Desk loads `copilot.bundle.CsNM1b8Q.js` / `vL-CbO1a.css`; the retired `legacy/` and bare bundle paths return 404; the served bundle contains the consent UI; `allow_user_model_configs` is enabled on the disposable site; `Administrator` login works; the `nexmate-live-deploy` service is active and enabled.

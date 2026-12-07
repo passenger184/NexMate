@@ -716,3 +716,32 @@ was not migrated or modified.
 bounded `write_intent` for a create-customer question (Ollama was unreachable
 and LiteLLM returned 401). This proves the real Frappe gateway/control plane,
 policy, executor, proposal and card, not NLU or generated-answer quality.
+
+## Offline proposal-inbox verification (2026-12-07)
+
+Task 10.5 was implemented and locally tested on
+`p2-5-write-decision-ui` (base `84ee77a`). This is **offline evidence only**;
+the earlier live Desk captures above predate the decision/execution controls.
+
+- `list_write_proposals` is POST-only with an exact `{cmd}` input allowlist,
+  session-derived actor/site, `pending`/`approved` only, newest first, 50 max
+  and the exact bounded projection. `tests/test_write_api.py` covers the
+  declaration, guest refusal, input allowlist, ownership/site filtering,
+  projection keys with no raw fields, empty shape, filter, ordering/cap,
+  unreadable-row skip and that it never decides or executes.
+- Frontend `proposal-inbox.spec.ts` covers the Desk-only POST transport, exact
+  restoration, the read-only card with zero buttons/forms, approve without a
+  reason, required bounded reasons for request-changes and reject, no execute
+  after a decision, execute only for `approved` + `can_execute` after a second
+  confirmation, no controls for expired proposals, the collapsed
+  "Proposal not found." path, extra-key list entries being dropped, and the
+  panel's absence from `preview.html`.
+- Commands: `/home/nexmate/NexMate/.venv/bin/python -m unittest
+  tests.test_write_api` → 26 OK; `python -m unittest discover -s tests` →
+  1077 OK / 1 skipped; `corepack yarn test` → 196/196; `corepack yarn
+  typecheck` clean; `corepack yarn build` → 47 modules; strict OpenSpec 5/0
+  changes and 18/0 specs.
+- Not verified: a live Desk inbox run, a real decision/execution on 8099, the
+  live write lifecycle, multi-process concurrency, migration/rollback and CI.
+  Inference was not involved: the inbox uses only session-authenticated Frappe
+  methods.
