@@ -2,7 +2,7 @@
 
 ### Requirement: Knowledge Source registry
 
-Every document, repository or documentation collection SHALL be registered as a Knowledge Source in the `AI Knowledge Document` Frappe DocType with `title`, `doc_id`, `source`, `audience`, `version`, `chunks`, `hash` (sha256), `status` (`active` | `superseded` | `failed` | `deleted`), `uploaded_by` and `updated`.
+Every document, repository or documentation collection SHALL be registered as a Knowledge Source in the `AI Knowledge Document` Frappe DocType, which SHALL be implemented in the existing `frappe_app` (not a separate app or service), with `title`, `doc_id`, `source`, `audience`, `version`, `chunks`, `hash` (sha256), `status` (`active` | `superseded` | `failed` | `deleted`), `uploaded_by` and `updated`.
 
 #### Scenario: ingestion registers the source
 

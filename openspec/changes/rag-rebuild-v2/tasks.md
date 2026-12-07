@@ -20,9 +20,13 @@ the next phase starts.
 
 ## Phase 1 — OpenSpec + golden set
 
-- [ ] 1.1 Create the OpenSpec change (proposal, design, tasks, capability
+- [x] 1.1 Create the OpenSpec change (proposal, design, tasks, capability
       specs) and pass `openspec validate rag-rebuild-v2 --strict`.
-- [ ] 1.2 Keep `openspec validate --all --strict` green.
+      Evidence 2026-12-07: `npx --yes @fission-ai/openspec@1.13.0 validate
+      rag-rebuild-v2 --strict` -> "Change 'rag-rebuild-v2' is valid".
+- [x] 1.2 Keep `openspec validate --all --strict` green. Evidence 2026-12-07:
+      `npx --yes @fission-ai/openspec@1.13.0 validate --all --strict` ->
+      24 passed, 0 failed.
 - [ ] 1.3 Build `evaluation/golden_set.json` (100–200 items, exact schema,
       70/30 dev/holdout, should_refuse and leak probes).
 - [ ] 1.4 Review the golden set (human-owner review of its composition and

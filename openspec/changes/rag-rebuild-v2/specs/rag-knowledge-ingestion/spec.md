@@ -1,5 +1,47 @@
 ## ADDED Requirements
 
+### Requirement: Multi-format extraction with compared tooling
+
+PDFs, Word documents, Markdown and code SHALL extract cleanly into text. Before an extraction stack is installed, Docling SHALL be evaluated against unstructured + pypdf on this corpus and the better fit documented with the reason; Tesseract OCR SHALL handle scanned PDFs.
+
+#### Scenario: scanned PDF text recovered
+
+- **WHEN** a scanned PDF page has no text layer
+- **THEN** OCR extracts its text and the chunk records its page source
+
+#### Scenario: extraction choice documented
+
+- **WHEN** the extraction stack is selected
+- **THEN** the comparison of Docling versus unstructured + pypdf on this corpus and the reason for the choice are recorded in the phase evidence
+
+#### Scenario: Word and code extract
+
+- **WHEN** a Word document and a Python source file are ingested
+- **THEN** both produce clean text chunks with their source metadata
+
+### Requirement: Corpus hygiene before embedding
+
+Inline base64 screenshot data-URIs SHALL be stripped, chunks shorter than 50 characters SHALL be dropped as junk stubs, and duplicate canonical URLs SHALL be embedded once.
+
+#### Scenario: base64 screenshot does not become a chunk
+
+- **WHEN** a cached page embeds a multi-KB base64 image
+- **THEN** the image payload is replaced and no gibberish chunk is embedded
+
+#### Scenario: junk stub dropped
+
+- **WHEN** a heading fragment yields a chunk under 50 characters
+- **THEN** it is dropped and can never surface as a citation
+
+### Requirement: Built-in NexMate documentation
+
+The baseline corpus SHALL include NexMate's own documentation: user docs, installation/configuration, architecture, troubleshooting, feature guides and supported integrations/APIs, tagged as company knowledge for the owning site.
+
+#### Scenario: NexMate docs indexed
+
+- **WHEN** a fresh install indexes its built-in documentation
+- **THEN** questions about installing, configuring and troubleshooting NexMate retrieve those pages with company visibility and the owning site.
+
 ### Requirement: Version-pinned v16 baseline corpus
 
 The ingestion pipeline SHALL ship only official ERPNext v16 and Frappe v16
@@ -48,6 +90,34 @@ language metadata.
 
 - **WHEN** a Python class exceeds the code chunk budget
 - **THEN** it is split at method boundaries with `Class.method` symbol metadata, never mid-method
+
+### Requirement: Balanced chunk sizes
+
+Chunk sizes SHALL be balanced across the corpus: no fragmentation into stubs and no bloated chunks past the configured token cap. The phase evidence SHALL report the chunk-size distribution (min/median/max and the share above the cap).
+
+#### Scenario: no chunk exceeds the cap after splitting
+
+- **WHEN** a corpus is chunked
+- **THEN** every emitted chunk is at or under the configured token ceiling except atomic tables or fences, which are reported explicitly
+
+#### Scenario: fragmented stubs rejected
+
+- **WHEN** a section would produce many sub-50-character fragments
+- **THEN** those fragments are dropped or merged rather than indexed as separate chunks
+
+### Requirement: Fail-loud empty chunk checks and raw-doc ingestion
+
+Ingestion SHALL read the cached raw documents as its source, and SHALL fail loudly when a document or the whole corpus yields no chunks, rather than publishing an empty or silently-partial generation.
+
+#### Scenario: empty corpus fails
+
+- **WHEN** the loader produces zero chunks
+- **THEN** ingestion raises an error and no generation is published
+
+#### Scenario: empty-text node dropped loudly
+
+- **WHEN** a node has empty text
+- **THEN** it is dropped with a reported count, never silently skipped
 
 ### Requirement: Complete chunk metadata contract
 

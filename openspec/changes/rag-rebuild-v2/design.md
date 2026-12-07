@@ -40,6 +40,16 @@ generation is retained for one-step rollback.
 Rationale: the current destructive shared rebuild can delete unrelated
 corpora mid-run; generations make every publish reversible and auditable.
 
+Verified API notes (lancedb 0.42.1, probe run 2026-12-07): `lancedb.connect(uri)`
+returns a database; `db.create_table(name, data=..., mode="overwrite"|"create")`;
+`table.create_scalar_index(column, *, replace=True, index_type="BTREE",
+wait_timeout=None, name=None, exist_ok=False)` creates the metadata indexes;
+`db.list_tables()` enumerates tables (`table_names()` is deprecated);
+`db.open_table(name)` and `db.drop_table(name)` complete the lifecycle.
+`LanceDBVectorStore.__init__` defaults to `mode='overwrite'`, so generation
+tables are managed explicitly and the active table is never the target of an
+overwrite-mode write.
+
 ### D2. Embedding model and dimension
 
 `Qwen/Qwen3-Embedding-0.6B`, CUDA fp16, instruction prompt on queries and
