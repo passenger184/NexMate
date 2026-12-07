@@ -40,9 +40,41 @@ excluded) plus NexMate repo docs (root `*.md`, `docs/`, `progress/`) for site
 verified against the live embedding fingerprint. The Chroma rollback pointer
 `data/generations/active.json` (`gen-1-m4`) is unchanged.
 
+## Root test-suite baseline (2026-12-07)
+
+Command: `PYTHON_DOTENV_DISABLED=1 /home/nexmate/.venvs/erpnext-ai-cuda/bin/python -m unittest discover -s tests`
+
+Result: `Ran 995 tests` -> `FAILED (errors=37)` with **0 failures**. All 37
+errors are import errors of pre-existing Chroma/Frappe-dependent modules
+(`ModuleNotFoundError: No module named 'chromadb'` x23, plus modules importing
+frappe or the legacy memory tool); chromadb is deliberately absent from the
+rebuild lock. The four gateway failures that the registry's new API methods
+initially caused were fixed by updating the API-surface counts
+(`tests/test_frappe_gateway.py`). Log: `/tmp/root-suite.log`.
+
+## Closed in this phase
+
+- Knowledge registry DocType + dashboard: DocType, registry functions,
+  four whitelisted API methods, realtime progress and the Desk page
+  (`f860ddf`, `0940a78`); 61 frappe_app tests OK (11 pre-existing live-site
+  skips), JS syntax checked with node.
+- Extraction comparison and OCR (`evidence/extraction-comparison.md`,
+  `536661f`): Docling chosen for PDF/DOCX, plain read for Markdown/code,
+  pypdf text-layer probe, Tesseract OCR fallback. Tesseract OCR and
+  poppler-utils were installed system-wide for the evaluation; the CUDA venv
+  was never touched. Docling cannot be installed in the CUDA venv (pin
+  conflicts), so it runs from a separate extraction venv through
+  `ingestion/extract_cli.py`; pypdf/pytesseract/pdf2image were added to the
+  CUDA venv without changing any pinned package (`pip check` clean, torch CUDA
+  still true).
+- Twelve-criteria mapping: `evidence/phase-2-criteria.md`. Criteria 1-6, 9 and
+  10 have Phase 2 evidence; 7-8 belong to Phase 4 and 11-12 to Phase 3.
+- Combined rebuild suites: 142 tests OK
+  (`test_chunking test_lancedb_store test_embedder test_build_generation
+  test_knowledge_service test_extraction`).
+
 ## Open in this phase
 
-- Knowledge registry DocType + dashboard (Frappe side) - in progress.
-- Extraction comparison Docling vs unstructured+pypdf and OCR - in progress
-  (note will land at `evidence/extraction-comparison.md`).
-- 12-criteria fixture evidence and independent `rag-judge` review - pending.
+- Independent `rag-judge` review of Phase 2 - pending.
+- The separate Docling extraction venv installation (documented as a separate
+  setup step; the in-venv PDF/OCR path works without it).

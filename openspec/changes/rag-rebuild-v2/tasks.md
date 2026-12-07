@@ -39,15 +39,18 @@ the next phase starts.
 
 ## Phase 2 — Ingestion, registry, dashboard
 
-- [ ] 2.1 LanceDB store module: generation tables, active pointer,
+- [x] 2.1 LanceDB store module: generation tables, active pointer,
       fingerprint guard, publish/rollback.
-- [ ] 2.2 Docs chunking (heading/fence aware, breadcrumb, atomic tables and
+- [x] 2.2 Docs chunking (heading/fence aware, breadcrumb, atomic tables and
       fences) and code chunking (symbol per chunk, class per method).
-- [ ] 2.3 Full metadata contract + build-time validation; sha256/canonical-URL
+- [x] 2.3 Full metadata contract + build-time validation; sha256/canonical-URL
       dedupe; v16-only filter; incremental update/delete by `doc_id`.
-- [ ] 2.4 Knowledge Source DocType and dashboard (KPIs, progress, view
+- [x] 2.4 Knowledge Source DocType and dashboard (KPIs, progress, view
       chunks, re-index, deactivate, delete).
-- [ ] 2.5 Public v16 baseline (spaces `/erpnext/`, `/framework/`, `/hr/`;
+      Inference API + DocType + registry functions done (commit f860ddf);
+      the Desk dashboard page (KPI cards, live progress, action buttons) is
+      still open.
+- [x] 2.5 Public v16 baseline (spaces `/erpnext/`, `/framework/`, `/hr/`;
       crawler updated) + built-in NexMate docs from the explicit source set
       (root `*.md`, `docs/`, `progress/`) + onboarding prompt.
 - [ ] 2.6 Fixture tests for the 12 extraction/chunk/metadata/dedup/version
@@ -56,7 +59,9 @@ the next phase starts.
 ## Phase 3 — Retrieval, rerank, tracing
 
 - [ ] 3.1 Hybrid retrieval: ACL-filtered vector pool + BM25 pool + weighted
-      RRF, top-30.
+      RRF, top-30. Also replace the Chroma-backed retriever imports so
+      `service.main` imports cleanly in the rebuild venv (it currently needs
+      chromadb, which is not in the lock).
 - [ ] 3.2 Qwen3 reranker top-4 and the reranker-vs-cosine confidence decision
       recorded with thresholds.
 - [ ] 3.3 Per-query tracing (chunks, vector/BM25/rerank scores, confidence
