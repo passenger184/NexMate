@@ -325,12 +325,14 @@ RAGAS_JUDGE_MODEL = os.environ.get("RAGAS_JUDGE_MODEL", "glm-5.3-flash")
 
 # Explicit owner-approved cloud grant for the rebuilt flow (RAG_REBUILD_SPEC
 # §2 approves cloud access for this rebuild). Only the named proxy is granted:
-# prompt/history/company_content for answer, retry, condense and nlu, plus
-# eval/evaluate. It deliberately does NOT cover live ERP results or
-# write-intent payloads - SECURITY.md requires recorded owner approval for
-# those and none is recorded - so those calls are refused, never silently
-# downgraded. Every other provider stays deny-by-default. Set
-# EGRESS_REBUILD_CLOUD_APPROVED=0 to revoke the grant.
+# prompt/history for answer, retry, condense and nlu, company_content for
+# answer, retry and nlu (condensation never carries company content; the
+# eval/evaluate grant returns in Phase 5 when the GLM judge is wired). It
+# deliberately does NOT cover live ERP results or write-intent payloads -
+# SECURITY.md requires recorded owner approval for those and none is recorded
+# - so those calls are refused, never silently downgraded. Every other
+# provider stays deny-by-default. Set EGRESS_REBUILD_CLOUD_APPROVED=0 to
+# revoke the grant.
 EGRESS_REBUILD_CLOUD_APPROVED = os.environ.get(
     "EGRESS_REBUILD_CLOUD_APPROVED", "1").strip().lower() not in (
         "0", "false", "no", "off", "")
