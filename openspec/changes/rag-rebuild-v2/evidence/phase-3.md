@@ -34,26 +34,31 @@ reranker emits raw logits (observed ~0-8), not probabilities, and the cosine
 scale is the Qwen3 embedding scale (legacy bge-small numbers were not carried
 over). The legacy coverage/unseen-term veto is preserved.
 
-## Verification (exact commands)
+## Verification (exact commands, HEAD ffc81f3)
 
 ```
-python -m unittest tests.test_reranker tests.test_retrieval -v
-  -> Ran 46 tests ... OK
+python -m unittest tests.test_reranker tests.test_retrieval
+  -> Ran 57 tests ... OK
 python -m unittest tests.test_chunking tests.test_lancedb_store tests.test_embedder \
     tests.test_build_generation tests.test_knowledge_service tests.test_extraction
-  -> Ran 168 tests ... OK
+  -> Ran 169 tests ... OK
+python -m unittest tests.test_generator tests.test_generation_wiring
+  -> Ran 44 tests ... OK
 PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s frappe_app/erpnext_ai_copilot/tests
   -> Ran 109 tests ... OK (skipped=11)
 PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s tests
-  -> Ran 1269 tests ... FAILED (errors=24, skipped=1), 0 failures
+  -> Ran 1319 tests ... FAILED (errors=24), 0 failures
 npx --yes @fission-ai/openspec@1.13.0 validate rag-rebuild-v2 --strict
   -> Change 'rag-rebuild-v2' is valid
 ```
 
-The 24 root-suite errors are pre-existing environment errors, unchanged in
-class: 14 `AttributeError: module 'tools' has no attribute 'memory'`
-(`tests/test_edit.py` setUp), 9 missing `chromadb`, 1 FastAPI 0.141
-`_IncludedRouter` mismatch. Log: `/tmp/root-suite-phase3.log`.
+The 24 root-suite errors are pre-existing and split by cause: 9 missing
+`chromadb` imports from legacy modules, 14 `AttributeError: module 'tools'
+has no attribute 'memory'` from `tests/test_edit.py`'s setUp (a pre-existing
+test-code defect: it patches `tools.memory` while `tools/__init__.py` does not
+import the submodule), and 1 FastAPI 0.141 `_IncludedRouter` route-inventory
+mismatch. None is in a file touched by this phase. Log:
+`/tmp/root-suite-phase3d.log`.
 
 ## Dev-split retrieval probe (real GPU run)
 
@@ -74,11 +79,14 @@ The holdout split was not touched.
 
 ## Tracing
 
-One real query produced `data/traces/retrieval-20261207.jsonl` with one bounded
-line: 30 candidates max, 200-char previews, vector/BM25/RRF/rerank scores,
-`confidence=high`, `signal=rerank` (5.59), cosine 0.556, coverage 0.766. First
-query latency 42.5 s includes model loading; steady-state latency is measured
-in Phase 5.
+At HEAD `ffc81f3` one real query ("How do I create a Sales Invoice in
+ERPNext?") produced `data/traces/retrieval-20261207.jsonl` with one bounded
+line: 30 candidates, `final` chunk ids that join to `final_detail`
+(doc_id/section/vector/BM25/RRF/rerank scores), 200-char previews,
+`confidence=high`, `signal=rerank`, 0 fabricated zero vector scores, latency
+21.3 s including the reranker's first-load. The earlier artifact predated the
+M1/L3 fixes (17 fabricated `vector_score: 0.0` entries, no `final_detail`);
+it is kept as `data/traces/retrieval-20261207.pre-fix.jsonl` for comparison.
 
 ## Metadata indexes (task 3.4)
 
