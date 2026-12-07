@@ -86,6 +86,27 @@ Created in Phase 2 on every generation: BTREE indexes on `site`, `audience`,
 `erpnext_version`, `visibility` (`rag/lancedb_store.create_metadata_indexes`),
 verified on the active table by the Phase 2 judge.
 
+## Generation wiring (DeepSeek V4.1 Flash via LiteLLM proxy)
+
+- Rebuilt defaults: `GENERATION_PROVIDER=litellm_proxy`,
+  `GENERATION_MODEL=deepseek-v4.1-flash`,
+  `GENERATION_BASE_URL=http://127.0.0.1:49015`, `GENERATION_MAX_TOKENS=2048`
+  (the model is a reasoning model, so the budget covers reasoning + answer),
+  `RAGAS_JUDGE_MODEL=glm-5.3-flash`.
+- The egress boundary keeps deny-by-default and adds an explicit,
+  provider-scoped grant for `litellm_proxy` only, enabled by
+  `EGRESS_REBUILD_CLOUD_APPROVED` (this owner-approved rebuild). Every other
+  cloud provider stays denied, and `LITELLM_MASTER_KEY` is in the guarded
+  secret list.
+- Only `message.content` is ever the answer; `reasoning_content` is ignored
+  and an empty content raises.
+- Real proxy smoke (`evaluation/generation_smoke.py`):
+  `model=deepseek-v4.1-flash answer_chars=175 latency_s=3.30`.
+- Tests: `tests.test_generator` + `tests.test_generation_wiring` 30 OK;
+  with reranker/retrieval 76 OK. Root suite at this HEAD: 1287 tests,
+  0 failures, 24 pre-existing environment errors, 1 skipped
+  (`/tmp/root-suite-phase3b.log`).
+
 ## Independent review
 
 Pending `rag-judge` review of Phase 3.
