@@ -247,6 +247,15 @@ GENERATION_ACTIVE_POINTER = "active.json"
 GENERATION_STAGED_PREFIX = "staged-"
 GENERATION_KEEP_PRIOR = 1  # prior generations retained for rollback
 
+# --- RAG rebuild (rag-rebuild-v2): LanceDB generation store -----------------
+# New serving store; the Chroma store and its generations/active.json stay
+# read-only rollback. LanceDB manifests and pointer live in their own
+# subdirectory so the two generation ledgers can never collide.
+LANCEDB_DIR = DATA_DIR / "lancedb_db"
+LANCEDB_GENERATIONS_DIR = GENERATIONS_DIR / "lancedb"
+LANCEDB_ACTIVE_POINTER = "active.json"
+LANCEDB_TABLE_PREFIX = "chunks__"
+
 # --- M4 egress policy ------------------------------------------------------
 # Deny-by-default: a provider call transmits only under an explicit
 # (data_class, provider, purpose) grant. The configured generation provider
