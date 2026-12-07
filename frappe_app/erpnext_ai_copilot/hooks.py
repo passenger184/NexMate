@@ -27,6 +27,11 @@ doc_events = {
     },
 }
 
+# Knowledge-registry role bootstrap: the DocType permissions grant the app's
+# own operator role, which must exist on the site. Idempotent and non-fatal.
+after_install = "erpnext_ai_copilot.knowledge_registry.ensure_knowledge_role"
+after_migrate = "erpnext_ai_copilot.knowledge_registry.ensure_knowledge_role"
+
 # Expose the FastAPI service address to the client via frappe.boot —
 # the value comes from site_config.json key `copilot_api_base`.
 extend_bootinfo = "erpnext_ai_copilot.boot.boot_session"

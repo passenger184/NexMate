@@ -1489,3 +1489,87 @@ def get_debug_view(correlation: str) -> dict:
     except Exception as e:
         frappe.throw(str(e))
     return view
+
+
+# ---------------------------------------------------------------------------
+# Knowledge Source registry dashboard (RAG rebuild Phase 2)
+#
+# Session-authenticated methods only: they never call `_gateway_context`, never
+# read the service key into the response, and never accept an actor, site or
+# role from the browser. The registry enforces site isolation; this layer
+# enforces authentication and the role gate.
+# ---------------------------------------------------------------------------
+
+KNOWLEDGE_READ_FIELDS = frozenset({"cmd"})
+KNOWLEDGE_ACTION_FIELDS = frozenset({"cmd", "doc_id"})
+
+
+def _knowledge_module():
+    """The registry, imported on use.
+
+    Kept out of the gateway's module-level import graph so a site that never
+    opens the knowledge dashboard does not load the registry or its service
+    client.
+    """
+    from erpnext_ai_copilot import knowledge_registry
+
+    return knowledge_registry
+
+
+def _knowledge_guard() -> tuple[str, str]:
+    """Authenticated session plus knowledge role; returns ``(user, site)``.
+
+    Roles are read live from the Frappe session user; a failed role lookup
+    fails closed.
+    """
+    user = _authenticated_user()
+    site = getattr(frappe.local, "site", None)
+    if not _valid_identity(site):
+        frappe.throw("NexMate knowledge configuration error.")
+    try:
+        roles = set(frappe.get_roles(user) or [])
+    except Exception:
+        roles = set()
+    # System Manager administers the site; the app's own role operates the
+    # knowledge registry. No other role (and never Guest) is accepted.
+    if not roles & {"System Manager", _knowledge_module().KNOWLEDGE_ROLE}:
+        frappe.throw("Not permitted.", frappe.PermissionError)
+    return user, site
+
+
+def _knowledge_doc_id(value: object) -> str:
+    if not _knowledge_module().valid_doc_id(value):
+        frappe.throw("Invalid doc_id.")
+    return value
+
+
+@frappe.whitelist()
+def knowledge_dashboard() -> dict:
+    """Bounded KPIs and per-source rows for the caller's permitted scope."""
+    _refuse_extra_fields(KNOWLEDGE_READ_FIELDS)
+    _knowledge_guard()
+    return _knowledge_module().dashboard_data()
+
+
+@frappe.whitelist(methods=["POST"])
+def knowledge_reindex(doc_id: str) -> dict:
+    """Ask inference to re-index one source. POST only."""
+    _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
+    _knowledge_guard()
+    return _knowledge_module().request_reindex(_knowledge_doc_id(doc_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def knowledge_delete(doc_id: str) -> dict:
+    """Delete one source's chunks, then mark it deleted. POST only."""
+    _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
+    _knowledge_guard()
+    return _knowledge_module().delete_source(_knowledge_doc_id(doc_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def knowledge_deactivate(doc_id: str) -> dict:
+    """Supersede one source from the dashboard. POST only."""
+    _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
+    _knowledge_guard()
+    return _knowledge_module().deactivate_source(_knowledge_doc_id(doc_id))

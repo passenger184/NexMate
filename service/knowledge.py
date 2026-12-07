@@ -81,8 +81,6 @@ class ReindexRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     doc_id: str = Field(min_length=1, max_length=MAX_DOC_ID_CHARS)
-    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS_PER_DOCUMENT)
-    metadata: dict[str, MetadataValue]
 
 
 class StatusResponse(BaseModel):
@@ -350,11 +348,45 @@ def knowledge_ingest(req: IngestRequest) -> IngestResponse:
 
 @router.post("/reindex", response_model=IngestResponse)
 def knowledge_reindex(req: ReindexRequest) -> IngestResponse:
-    """Re-index exactly one document (ingest convenience for one doc_id)."""
-    meta = dict(req.metadata)
-    if meta.get("doc_id") is None:
-        meta["doc_id"] = req.doc_id
-    elif meta["doc_id"] != req.doc_id:
-        raise HTTPException(status_code=422, detail="doc_id_mismatch")
-    document = KnowledgeDocument(text=req.text, metadata=meta)
-    return knowledge_ingest(IngestRequest(documents=[document]))
+    """Re-embed one document's stored chunks with the current embedding config.
+
+    Needs only the doc_id: the text and metadata are read back from the active
+    generation, re-embedded (for example after an embedding change) and
+    published as a new generation. The active generation is never mutated.
+    """
+    if not req.doc_id.strip():
+        raise HTTPException(status_code=422, detail="invalid_doc_id")
+    with _MUTATION_LOCK:
+        active = _require_active_generation()
+        try:
+            table = lancedb_store.open_generation_table(active)
+            stored = lancedb_store.rows_for_doc_id(table, req.doc_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="generation_unavailable") from exc
+        if not stored:
+            raise HTTPException(status_code=404, detail="document_not_found")
+        try:
+            vectors = get_embedder().encode_documents(
+                [str(row.get("text") or "") for row in stored])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="embedding_unavailable") from exc
+        if len(vectors) != len(stored):
+            raise HTTPException(status_code=503, detail="embedding_unavailable")
+        rows = [{**row, "vector": vector}
+                for row, vector in zip(stored, vectors)]
+        for row in rows:
+            try:
+                metadata.validate_row(row)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=503, detail="generation_unavailable") from exc
+        manifest = _stage_and_publish(
+            active, drop_doc_ids=[req.doc_id], replace_rows=rows)
+    return IngestResponse(
+        generation=manifest["id"],
+        rows=int(manifest["rows"]),
+        counts={str(key): int(value)
+                for key, value in (manifest.get("counts") or {}).items()},
+    )

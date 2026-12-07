@@ -361,27 +361,29 @@ class IngestEndpointTest(_KnowledgeTestBase):
 
 
 class ReindexEndpointTest(_KnowledgeTestBase):
-    def test_reindex_replaces_one_document(self) -> None:
+    def test_reindex_reembeds_stored_chunks(self) -> None:
         self._publish_base()
+        before = lancedb_store.open_generation_table(
+            lancedb_store.active_generation())
+        stored = lancedb_store.rows_for_doc_id(before, "doc-a")
+        self.assertTrue(stored)
         response = self.client.post("/knowledge/reindex", json={
-            "doc_id": "doc-a", "text": _BODY,
-            "metadata": make_meta("doc-a", section="Stock")})
+            "doc_id": "doc-a"})
         self.assertEqual(response.status_code, 200, response.text)
         child = self._table(response.json()["generation"])
         self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-b"), 1)
         rows = [row for row in child.to_arrow().to_pylist()
                 if row["doc_id"] == "doc-a"]
         self.assertTrue(rows)
-        self.assertNotIn("a-first", [row["text"] for row in rows])
-        self.assertTrue(any("stock workflow" in row["text"] for row in rows))
+        self.assertEqual([row["text"] for row in rows],
+                         [row["text"] for row in stored])
 
-    def test_reindex_doc_id_mismatch_is_422(self) -> None:
+    def test_reindex_unknown_doc_id_is_404(self) -> None:
         self._publish_base()
         self._assert_error(
             self.client.post("/knowledge/reindex", json={
-                "doc_id": "doc-a", "text": _BODY,
-                "metadata": make_meta("doc-b")}),
-            422, "doc_id_mismatch")
+                "doc_id": "missing-doc"}),
+            404, "document_not_found")
 
 
 class ParentGenerationTest(_KnowledgeTestBase):

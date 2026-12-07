@@ -515,6 +515,19 @@ def count_by_doc_id(table, doc_id: str) -> int:
     return int(table.count_rows(filter=_doc_id_filter(doc_id)))
 
 
+def rows_for_doc_id(table, doc_id: str) -> list[dict]:
+    """All stored rows of one source, as dicts without their vectors.
+
+    Used by re-indexing: the stored text and metadata are re-embedded with
+    the current embedding configuration, without needing the original file.
+    """
+    arrow = table.to_lance().to_table(filter=_doc_id_filter(doc_id))
+    rows = arrow.to_pylist()
+    for row in rows:
+        row.pop("vector", None)
+    return rows
+
+
 def delete_by_doc_id(table, doc_id: str) -> int:
     """Delete 100% of a source's rows; returns how many were removed.
 
