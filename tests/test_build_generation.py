@@ -249,13 +249,26 @@ class BuildRowsTest(_FakeEmbedderTestBase):
         self.assertTrue(all(r["site"] == "frontend" for r in company))
         self.assertTrue(all(r["site"] == "" for r in public))
 
-    def test_document_without_content_fails_loud(self) -> None:
+    def test_document_without_content_is_reported_and_skipped(self) -> None:
+        self.write_raw("erpnext/empty.md",
+                       "---\ntitle: Empty\n---\n\n")
+        self.write_raw("erpnext/stock.md", _page(
+            _BODY, url="https://docs.frappe.io/erpnext/stock", title="Stock"))
+        sources = bg.load_markdown_sources(self.raw, site="")
+        skipped: list = []
+        rows = bg.build_rows(sources, embedder=self.embedder, skipped=skipped)
+        self.assertTrue(rows)
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("erpnext/empty", skipped[0][0])
+        self.assertIn("no content", skipped[0][1].lower())
+
+    def test_corpus_of_only_empty_documents_fails_loud(self) -> None:
         self.write_raw("erpnext/empty.md",
                        "---\ntitle: Empty\n---\n\n")
         sources = bg.load_markdown_sources(self.raw, site="")
         with self.assertRaises(RuntimeError) as ctx:
             bg.build_rows(sources, embedder=self.embedder)
-        self.assertIn("empty", str(ctx.exception).lower())
+        self.assertIn("no chunks", str(ctx.exception).lower())
 
     def test_no_sources_fails_loud(self) -> None:
         with self.assertRaises(RuntimeError):

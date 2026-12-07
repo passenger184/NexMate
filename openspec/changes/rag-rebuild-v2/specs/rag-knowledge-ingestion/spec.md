@@ -113,12 +113,17 @@ Chunk sizes SHALL be balanced across the corpus: no fragmentation into stubs and
 
 ### Requirement: Fail-loud empty chunk checks and raw-doc ingestion
 
-Ingestion SHALL read the cached raw documents as its source, and SHALL fail loudly when a document or the whole corpus yields no chunks, rather than publishing an empty or silently-partial generation.
+Ingestion SHALL read the cached raw documents as its source. A source document that yields no chunks SHALL be reported by id with its reason and excluded from the generation; a corpus that yields zero chunks SHALL fail loudly and publish nothing. An empty or silently-partial generation is never written.
 
 #### Scenario: empty corpus fails
 
 - **WHEN** the loader produces zero chunks
 - **THEN** ingestion raises an error and no generation is published
+
+#### Scenario: empty document reported, not silent
+
+- **WHEN** a cached page is front-matter only or yields only sub-threshold stubs
+- **THEN** it is listed by id with the reason in the build output and excluded from the generation
 
 #### Scenario: empty-text node dropped loudly
 

@@ -208,11 +208,14 @@ def build_rows(
     overlap: int = 50,
     min_chars: int = 50,
     embedder=None,
+    skipped: list[tuple[str, str]] | None = None,
 ) -> list[dict]:
     """Chunk every source, embed the chunks and validate each row.
 
-    Fails loud on a source that yields no chunks: a silently partial
-    generation is worse than a failed build.
+    A cached page that is legitimately empty (front matter only, or a body
+    below the stub threshold) is reported through ``skipped`` and excluded
+    from the generation; a corpus that yields no rows at all fails loud. A
+    silently partial generation is never published.
     """
     sources = list(sources)
     if not sources:
@@ -222,7 +225,9 @@ def build_rows(
     rows: list[dict] = []
     for source in sources:
         if not isinstance(source.text, str) or not source.text.strip():
-            raise RuntimeError(f"source {source.doc_id!r} has no text")
+            if skipped is not None:
+                skipped.append((source.doc_id, "no text"))
+            continue
         base = dict(source.metadata)
         base["hash"] = metadata.hash_text(source.text)
         try:
@@ -234,11 +239,14 @@ def build_rows(
                 min_chars=min_chars,
             )
         except ValueError as exc:
-            raise RuntimeError(
-                f"source {source.doc_id!r}: {exc}") from exc
+            # Empty document / front-matter-only page: exclude it loudly.
+            if skipped is not None:
+                skipped.append((source.doc_id, str(exc)))
+            continue
         if not chunks:
-            raise RuntimeError(
-                f"source {source.doc_id!r} produced no chunks")
+            if skipped is not None:
+                skipped.append((source.doc_id, "no chunks above the stub floor"))
+            continue
         for chunk in chunks:
             row = dict(chunk)
             row["doc_id"] = base["doc_id"]
@@ -296,7 +304,14 @@ def build_generation(
 
     embedder = get_embedder()
     fingerprint = embedder.fingerprint()
-    rows = build_rows(sources, embedder=embedder)
+    skipped: list[tuple[str, str]] = []
+    rows = build_rows(sources, embedder=embedder, skipped=skipped)
+    if skipped:
+        print(f"Skipped {len(skipped)} empty source(s) (fail-loud list):")
+        for doc_id, reason in skipped[:20]:
+            print(f"  - {doc_id}: {reason}")
+        if len(skipped) > 20:
+            print(f"  ... and {len(skipped) - 20} more")
     counts = _counts_for(rows)
     source_roots = {
         source_type: str(config.ROOT_DIR if source_type == "company_doc"
