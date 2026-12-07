@@ -33,6 +33,9 @@ DASHBOARD_METHODS = (
     "knowledge_reindex",
     "knowledge_delete",
     "knowledge_deactivate",
+    "knowledge_chunks",
+    "knowledge_sync",
+    "knowledge_index_codebase",
 )
 
 
@@ -83,7 +86,7 @@ class KnowledgeDashboardPageTest(unittest.TestCase):
 
     # -- API contract ----------------------------------------------------
 
-    def test_js_references_the_four_dashboard_methods(self):
+    def test_js_references_the_dashboard_methods(self):
         referenced = set(API_REFERENCE.findall(self.js))
         for method in DASHBOARD_METHODS:
             self.assertIn(method, referenced)
@@ -124,6 +127,27 @@ class KnowledgeDashboardPageTest(unittest.TestCase):
         self.assertIn("confirm: true", entries["deactivate"])
         self.assertIn("confirm: true", entries["delete"])
         self.assertIn("confirmAction(", self.js)
+        # The wording matches what Deactivate really does now: the service
+        # deletes the chunks first, then the row is superseded.
+        self.assertIn("chunks", entries["deactivate"])
+        self.assertIn("superseded", entries["deactivate"])
+
+    def test_onboarding_card_offers_both_indexing_paths(self):
+        self.assertIn("renderOnboarding()", self.js)
+        self.assertIn("this.kpis.sources > 0", self.js)
+        self.assertIn("Index local directory", self.js)
+        self.assertIn("Index GitHub URL", self.js)
+        self.assertIn("startOnboarding(", self.js)
+        self.assertIn("knowledge_index_codebase", self.js)
+
+    def test_sync_and_chunk_viewer_are_wired(self):
+        self.assertIn("Sync registry", self.js)
+        self.assertIn("syncRegistry()", self.js)
+        self.assertIn("chunkPanel(", self.js)
+        self.assertIn("fetchChunks(", self.js)
+        self.assertIn("No chunks", self.js)
+        self.assertIn("MAX_CHUNKS = 20", self.js)
+        self.assertIn("slice(0, MAX_CHUNKS)", self.js)
 
     def test_actions_have_busy_state(self):
         self.assertIn("this.busy.add(docId)", self.js)
@@ -141,6 +165,18 @@ class KnowledgeDashboardPageTest(unittest.TestCase):
         publish = self.registry_source.split(
             "def publish_indexing_progress", 1)[-1].split("\ndef ", 1)[0]
         self.assertIn("KNOWLEDGE_PROGRESS_EVENT", publish)
+
+    def test_progress_is_broadcast_to_the_requesting_users_room(self):
+        publish = self.registry_source.split(
+            "def publish_indexing_progress", 1)[-1].split("\ndef ", 1)[0]
+        self.assertIn("user=target", publish)
+        self.assertNotIn("doctype=KNOWLEDGE_DOCTYPE", publish)
+
+    def test_registry_dashboard_read_is_bounded_and_aggregated(self):
+        self.assertIn("MAX_DASHBOARD_QUERY_ROWS", self.registry_source)
+        self.assertIn("limit=MAX_DASHBOARD_QUERY_ROWS", self.registry_source)
+        self.assertIn("frappe.db.count(", self.registry_source)
+        self.assertIn("frappe.db.get_value(", self.registry_source)
 
     def test_polling_is_ten_seconds_and_stops_when_hidden(self):
         self.assertIn("POLL_INTERVAL_MS = 10000", self.js)

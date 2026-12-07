@@ -146,6 +146,19 @@ class KnowledgeDocumentControllerTest(unittest.TestCase):
         with self.assertRaises(FakeValidationError):
             self._doc(status="bogus").validate()
 
+    def test_registry_sync_rows_validate_for_every_source_type(self):
+        for source_type in self.registry.SOURCE_TYPES:
+            site = ("site1.example.invalid"
+                    if source_type in self.registry.SITE_REQUIRED_SOURCE_TYPES
+                    else "")
+            with self.subTest(source_type=source_type):
+                self._doc(doc_id=f"docs/{source_type}",
+                          source_type=source_type, site=site).validate()
+
+    def test_failed_row_can_be_reactivated_by_sync(self):
+        self._doc(name="NKD-00001", is_new=False, before_status="failed",
+                  status="active").validate()
+
     # -- DocType JSON contract ------------------------------------------
 
     def test_doctype_json_contract(self):

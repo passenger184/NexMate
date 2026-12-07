@@ -1502,6 +1502,8 @@ def get_debug_view(correlation: str) -> dict:
 
 KNOWLEDGE_READ_FIELDS = frozenset({"cmd"})
 KNOWLEDGE_ACTION_FIELDS = frozenset({"cmd", "doc_id"})
+KNOWLEDGE_CHUNK_FIELDS = frozenset({"cmd", "doc_id", "limit"})
+KNOWLEDGE_INDEX_FIELDS = frozenset({"cmd", "kind", "location", "site"})
 
 
 def _knowledge_module():
@@ -1569,7 +1571,51 @@ def knowledge_delete(doc_id: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def knowledge_deactivate(doc_id: str) -> dict:
-    """Supersede one source from the dashboard. POST only."""
+    """Delete one source's chunks, then supersede it. POST only."""
     _refuse_extra_fields(KNOWLEDGE_ACTION_FIELDS)
     _knowledge_guard()
     return _knowledge_module().deactivate_source(_knowledge_doc_id(doc_id))
+
+
+@frappe.whitelist()
+def knowledge_chunks(doc_id: str, limit=None) -> dict:
+    """Bounded chunk listing for one source (View chunks)."""
+    _refuse_extra_fields(KNOWLEDGE_CHUNK_FIELDS)
+    _knowledge_guard()
+    module = _knowledge_module()
+    if limit in (None, ""):
+        bounded = None
+    else:
+        try:
+            bounded = int(limit)
+        except (TypeError, ValueError):
+            frappe.throw("Invalid limit.")
+        if bounded < 1 or bounded > module.MAX_CHUNK_ROWS:
+            frappe.throw("Invalid limit.")
+    return module.fetch_chunks(_knowledge_doc_id(doc_id), bounded)
+
+
+@frappe.whitelist(methods=["POST"])
+def knowledge_sync() -> dict:
+    """Mirror the active inference generation into the registry. POST only."""
+    _refuse_extra_fields(KNOWLEDGE_READ_FIELDS)
+    _knowledge_guard()
+    return _knowledge_module().sync_registry_from_service()
+
+
+@frappe.whitelist(methods=["POST"])
+def knowledge_index_codebase(kind: str, location: str, site: str) -> dict:
+    """Queue indexing of a local directory or GitHub URL into company knowledge.
+
+    The site is never taken on trust: it must be the caller's own site. The
+    location is validated here (absolute existing directory / credentialed-free
+    https URL) before anything is queued; progress is published on the
+    ``nexmate_knowledge_indexing`` realtime event to the requesting user.
+    """
+    _refuse_extra_fields(KNOWLEDGE_INDEX_FIELDS)
+    user, caller_site = _knowledge_guard()
+    if not isinstance(site, str) or not site.strip() or site != caller_site:
+        frappe.throw("Invalid site.")
+    module = _knowledge_module()
+    normalized = module.validate_codebase_location(kind, location)
+    return module.enqueue_codebase_index(kind, normalized, caller_site, user)

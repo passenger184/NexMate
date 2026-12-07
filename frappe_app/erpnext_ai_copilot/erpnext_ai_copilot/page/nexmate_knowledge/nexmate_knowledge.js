@@ -3,9 +3,11 @@
  * Data comes only from the whitelisted erpnext_ai_copilot.api knowledge
  * methods; live chunking progress comes from the registry's realtime event
  * `nexmate_knowledge_indexing` (KNOWLEDGE_PROGRESS_EVENT in
- * knowledge_registry.py). Every server value is inserted with textContent and
- * every failure is reduced to a bounded plain string, so nothing the server
- * sends is ever interpreted as markup or rendered as a raw error object.
+ * knowledge_registry.py), broadcast to the signed-in user's room so the
+ * `frappe.realtime.on` listener below receives it. Every server value is
+ * inserted with textContent and every failure is reduced to a bounded plain
+ * string, so nothing the server sends is ever interpreted as markup or
+ * rendered as a raw error object.
  */
 (function () {
     "use strict";
@@ -14,16 +16,22 @@
     const REINDEX_METHOD = "erpnext_ai_copilot.api.knowledge_reindex";
     const DELETE_METHOD = "erpnext_ai_copilot.api.knowledge_delete";
     const DEACTIVATE_METHOD = "erpnext_ai_copilot.api.knowledge_deactivate";
+    const CHUNKS_METHOD = "erpnext_ai_copilot.api.knowledge_chunks";
+    const SYNC_METHOD = "erpnext_ai_copilot.api.knowledge_sync";
+    const INDEX_METHOD = "erpnext_ai_copilot.api.knowledge_index_codebase";
     const PROGRESS_EVENT = "nexmate_knowledge_indexing";
     const POLL_INTERVAL_MS = 10000;
     const MAX_ROWS = 100;
+    const MAX_CHUNKS = 20;
+    const MAX_PROGRESS_ROWS = 50;
     const MAX_TEXT_CHARS = 140;
+    const MAX_PREVIEW_CHARS = 400;
     const MAX_ERROR_CHARS = 240;
     const KNOWN_STATUSES = ["active", "failed", "superseded", "deleted"];
 
     const ACTIONS = {
         reindex: { method: REINDEX_METHOD, label: "Re-index", confirm: false, confirmMessage: "", danger: false },
-        deactivate: { method: DEACTIVATE_METHOD, label: "Deactivate", confirm: true, confirmMessage: "Deactivate this Knowledge Source? It will stop being used for answers.", danger: false },
+        deactivate: { method: DEACTIVATE_METHOD, label: "Deactivate", confirm: true, confirmMessage: "Deactivate this Knowledge Source? Its chunks will be deleted from the knowledge store and it will be marked superseded.", danger: false },
         delete: { method: DELETE_METHOD, label: "Delete source", confirm: true, confirmMessage: "Delete this Knowledge Source and all of its chunks? This cannot be undone.", danger: true },
     };
 
@@ -280,6 +288,64 @@
     font-size: 12px;
     font-style: italic;
 }
+.nmk-onboarding {
+    background: var(--nmk-surface);
+    border: 1px dashed var(--nmk-accent);
+    border-radius: var(--nmk-radius);
+    margin-bottom: 16px;
+    padding: 16px;
+}
+.nmk-onboarding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0;
+}
+.nmk-onboarding-status {
+    color: var(--nmk-muted);
+    font-size: 12px;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.nmk-head-actions {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+}
+.nmk-chunk-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    grid-column: 1 / -1;
+    margin-top: 8px;
+}
+.nmk-chunk {
+    border: 1px solid var(--nmk-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+.nmk-chunk-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+}
+.nmk-chunk-section {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.nmk-chunk-path {
+    color: var(--nmk-muted);
+    font-family: var(--nmk-mono);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+.nmk-chunk-preview {
+    font-size: 12px;
+    margin: 6px 0 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
 .nmk-sr-only {
     border: 0;
     clip: rect(0, 0, 0, 0);
@@ -414,6 +480,10 @@
             this.sources = [];
             this.kpis = { sources: 0, chunks: 0, failed_jobs: 0 };
             this.progress = new Map();
+            this.chunks = new Map();
+            this.onboarding = { kind: "", location: "", jobId: "", message: "" };
+            this.onboardingBusy = false;
+            this.syncing = false;
             this.busy = new Set();
             this.expanded = new Set();
             this.pollTimer = null;
@@ -436,10 +506,12 @@
             this.sections.kpis = el("div", "nmk-kpis");
             this.sections.alerts = el("div", "nmk-alerts");
             this.sections.progress = el("section", "nmk-progress");
+            this.sections.onboarding = el("section", "nmk-onboarding");
             this.sections.table = el("section", "nmk-sources");
             root.appendChild(this.sections.kpis);
             root.appendChild(this.sections.alerts);
             root.appendChild(this.sections.progress);
+            root.appendChild(this.sections.onboarding);
             root.appendChild(this.sections.table);
             container.appendChild(root);
             this.root = root;
@@ -550,6 +622,11 @@
             const percent = Number.isFinite(raw)
                 ? clamp(Math.round(raw), 0, 100)
                 : Math.round(done * 100 / total);
+            // Bounded: the map is display-only and must not grow forever.
+            while (this.progress.size >= MAX_PROGRESS_ROWS) {
+                const oldest = this.progress.keys().next().value;
+                this.progress.delete(oldest);
+            }
             this.progress.set(docId, { done: done, total: total, percent: percent });
             if (this.sections.progress) this.renderProgress();
         }
@@ -571,6 +648,7 @@
             this.renderKpis();
             this.renderAlerts();
             this.renderProgress();
+            this.renderOnboarding();
             this.renderTable();
         }
 
@@ -646,14 +724,156 @@
             });
         }
 
+        renderOnboarding() {
+            const box = this.sections.onboarding;
+            if (!box) return;
+            clear(box);
+            // The prompt is for a fresh install: no company knowledge yet.
+            if (this.kpis.sources > 0) return;
+            box.appendChild(el("h2", "nmk-section-title",
+                __("Get started with company knowledge")));
+            box.appendChild(el("p", "nmk-muted",
+                __("No Knowledge Sources are registered yet. Index your codebase from a local directory or a GitHub URL; progress appears above.")));
+            const actions = el("div", "nmk-onboarding-actions");
+            [
+                ["local", __("Index local directory")],
+                ["github", __("Index GitHub URL")],
+            ].forEach((entry) => {
+                const node = button(entry[1], "nmk-btn", () => this.startOnboarding(entry[0]));
+                if (this.onboardingBusy) node.disabled = true;
+                actions.appendChild(node);
+            });
+            box.appendChild(actions);
+            if (this.onboarding.message || this.onboarding.location) {
+                const parts = [
+                    this.onboarding.kind,
+                    this.onboarding.location,
+                    this.onboarding.jobId ? __("job {0}", [this.onboarding.jobId]) : "",
+                    this.onboarding.message,
+                ].filter(Boolean);
+                box.appendChild(el("p", "nmk-onboarding-status", parts.join(" \u2014 ")));
+            }
+        }
+
+        siteName() {
+            if (typeof frappe === "undefined") return "";
+            const boot = frappe.boot && frappe.boot.site_name;
+            if (typeof boot === "string" && boot) return boot;
+            const local = frappe.local && frappe.local.site;
+            return typeof local === "string" ? local : "";
+        }
+
+        promptLocation(kind, action) {
+            const label = kind === "local"
+                ? __("Absolute path of the source directory")
+                : __("GitHub repository URL (https)");
+            if (typeof frappe !== "undefined" && typeof frappe.prompt === "function") {
+                frappe.prompt(
+                    [{ fieldname: "location", fieldtype: "Data", label: label, reqd: 1 }],
+                    (values) => action((values && values.location) || ""),
+                    __("Index codebase"), __("Start indexing"));
+                return;
+            }
+            if (typeof window !== "undefined" && typeof window.prompt === "function") {
+                const value = window.prompt(label, "");
+                if (value) action(value);
+            }
+        }
+
+        startOnboarding(kind) {
+            if (this.onboardingBusy) return;
+            this.promptLocation(kind, (location) => {
+                const trimmed = typeof location === "string" ? location.trim() : "";
+                if (!trimmed) return;
+                const site = this.siteName();
+                if (!site) {
+                    this.setError(__("The current site could not be determined."));
+                    return;
+                }
+                this.onboardingBusy = true;
+                this.onboarding = { kind: kind, location: trimmed, jobId: "",
+                    message: __("Queueing\u2026") };
+                this.renderOnboarding();
+                frappe.call({
+                    method: INDEX_METHOD,
+                    type: "POST",
+                    args: { kind: kind, location: trimmed, site: site },
+                    callback: (response) => {
+                        this.onboardingBusy = false;
+                        const result = response && response.message;
+                        if (result && result.ok) {
+                            this.onboarding = {
+                                kind: kind, location: trimmed,
+                                jobId: text(result.job_id, MAX_TEXT_CHARS),
+                                message: __("Indexing queued. Progress appears above."),
+                            };
+                            this.setNotice(__("Codebase indexing queued"));
+                        } else {
+                            this.onboarding = { kind: kind, location: trimmed,
+                                jobId: "", message: "" };
+                            this.setError((result && text(result.detail, MAX_ERROR_CHARS))
+                                || __("Could not queue the indexing job."));
+                        }
+                        this.renderOnboarding();
+                    },
+                    error: (xhr) => {
+                        this.onboardingBusy = false;
+                        this.onboarding = { kind: kind, location: trimmed,
+                            jobId: "", message: "" };
+                        this.setError(boundedError(
+                            xhr, __("Could not queue the indexing job.")));
+                        this.renderOnboarding();
+                    },
+                });
+            });
+        }
+
+        syncRegistry() {
+            if (this.syncing) return;
+            this.syncing = true;
+            this.renderTable();
+            frappe.call({
+                method: SYNC_METHOD,
+                type: "POST",
+                callback: (response) => {
+                    this.syncing = false;
+                    const result = response && response.message;
+                    if (result && result.ok) {
+                        this.setNotice(__(
+                            "Registry synced: {0} created, {1} updated, {2} deleted, {3} failed",
+                            [count(result.created), count(result.updated),
+                             count(result.deleted), count(result.failed)]));
+                    } else {
+                        this.setError((result && text(result.detail, MAX_ERROR_CHARS))
+                            || __("The registry sync failed."));
+                    }
+                    this.refresh();
+                },
+                error: (xhr) => {
+                    this.syncing = false;
+                    this.setError(boundedError(
+                        xhr, __("The registry sync failed.")));
+                    this.refresh();
+                },
+            });
+        }
+
+
         renderTable() {
             const box = this.sections.table;
             if (!box) return;
             clear(box);
             const head = el("div", "nmk-section-head");
             head.appendChild(el("h2", "nmk-section-title", __("Sources")));
-            head.appendChild(el("span", "nmk-muted",
+            const headActions = el("div", "nmk-head-actions");
+            headActions.appendChild(el("span", "nmk-muted",
                 __("{0} shown", [String(this.sources.length)])));
+            const syncButton = button(
+                this.syncing ? __("Syncing\u2026") : __("Sync registry"),
+                "nmk-btn", () => this.syncRegistry());
+            syncButton.disabled = this.syncing;
+            headActions.appendChild(syncButton);
+            head.appendChild(headActions);
             box.appendChild(head);
             if (!this.sources.length) {
                 box.appendChild(el("p", "nmk-muted",
@@ -721,13 +941,14 @@
         }
 
         detailRow(source) {
+            const docId = text(source.doc_id, MAX_TEXT_CHARS);
             const row = el("tr", "nmk-detail-row");
             const cell = el("td");
             cell.colSpan = COLUMNS.length + 1;
             const panel = el("div", "nmk-detail");
-            panel.appendChild(el("h3", "nmk-detail-title", __("Stored chunks")));
+            panel.appendChild(el("h3", "nmk-detail-title", __("Source details")));
             const fields = [
-                ["Doc ID", text(source.doc_id, MAX_TEXT_CHARS)],
+                ["Doc ID", docId],
                 ["Source type", text(source.source_type, 40)],
                 ["Audience", text(source.audience, 20)],
                 ["Version", String(count(source.version))],
@@ -742,18 +963,88 @@
                 item.appendChild(el("span", "nmk-detail-value", field[1] || "\u2014"));
                 panel.appendChild(item);
             });
-            panel.appendChild(el("p", "nmk-muted",
-                __("The registry API reports the stored chunk count; chunk text is served by the inference service.")));
             cell.appendChild(panel);
+            cell.appendChild(this.chunkPanel(docId));
             row.appendChild(cell);
             return row;
+        }
+
+        chunkPanel(docId) {
+            const panel = el("div", "nmk-chunk-list");
+            panel.appendChild(el("h4", "nmk-detail-title", __("Stored chunks")));
+            const state = this.chunks.get(docId);
+            if (!state || state.state === "loading") {
+                panel.appendChild(el("p", "nmk-muted", __("Loading chunks\u2026")));
+                return panel;
+            }
+            if (state.state === "error") {
+                panel.appendChild(el("p", "nmk-muted",
+                    state.message || __("Could not load chunks.")));
+                return panel;
+            }
+            const chunks = Array.isArray(state.chunks)
+                ? state.chunks.slice(0, MAX_CHUNKS) : [];
+            if (!chunks.length) {
+                panel.appendChild(el("p", "nmk-muted", __("No chunks")));
+                return panel;
+            }
+            panel.appendChild(el("p", "nmk-muted",
+                __("Showing {0} of {1} chunks", [
+                    String(chunks.length), String(count(state.total))])));
+            chunks.forEach((chunk) => {
+                const item = el("div", "nmk-chunk");
+                const headRow = el("div", "nmk-chunk-head");
+                headRow.appendChild(el("span", "nmk-chunk-section",
+                    text(chunk.section, 200) || __("(no section)")));
+                headRow.appendChild(el("span", "nmk-chunk-path",
+                    text(chunk.url_or_path, 255)));
+                item.appendChild(headRow);
+                item.appendChild(el("p", "nmk-chunk-preview",
+                    text(chunk.preview, MAX_PREVIEW_CHARS)));
+                panel.appendChild(item);
+            });
+            return panel;
+        }
+
+        fetchChunks(docId) {
+            this.chunks.set(docId, { state: "loading" });
+            frappe.call({
+                method: CHUNKS_METHOD,
+                args: { doc_id: docId, limit: MAX_CHUNKS },
+                callback: (response) => {
+                    const payload = response && response.message;
+                    if (payload && payload.ok) {
+                        this.chunks.set(docId, {
+                            state: "done",
+                            total: count(payload.total),
+                            chunks: Array.isArray(payload.chunks) ? payload.chunks : [],
+                        });
+                    } else {
+                        this.chunks.set(docId, {
+                            state: "error",
+                            message: (payload && text(payload.detail, MAX_ERROR_CHARS))
+                                || __("Could not load chunks."),
+                        });
+                    }
+                    this.renderTable();
+                },
+                error: (xhr) => {
+                    this.chunks.set(docId, {
+                        state: "error",
+                        message: boundedError(xhr, __("Could not load chunks.")),
+                    });
+                    this.renderTable();
+                },
+            });
         }
 
         toggleExpanded(docId) {
             if (this.expanded.has(docId)) {
                 this.expanded.delete(docId);
+                this.chunks.delete(docId);
             } else {
                 this.expanded.add(docId);
+                this.fetchChunks(docId);
             }
             this.renderTable();
         }

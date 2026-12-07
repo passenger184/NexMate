@@ -99,6 +99,28 @@ class FakeDB:
             return bool(self._frappe.get_all(doctype, filters=filters, limit=1))
         return (doctype, name) in self._frappe.store
 
+    def count(self, doctype, filters=None):
+        """Aggregate count, like ``frappe.db.count`` (no user permissions)."""
+        return len(self._frappe.get_all(doctype, filters=filters))
+
+    def get_value(self, doctype, filters=None, fieldname="name", as_dict=False):
+        """Minimal ``frappe.db.get_value`` with the aggregate dict form."""
+        if isinstance(fieldname, dict) and len(fieldname) == 1:
+            function, column = next(iter(fieldname.items()))
+            if str(function).upper() == "SUM":
+                rows = self._frappe.get_all(doctype, filters=filters,
+                                            fields=[column])
+                return sum(row.get(column) or 0 for row in rows)
+        if (isinstance(fieldname, str) and fieldname.startswith("sum(")
+                and fieldname.endswith(")")):
+            column = fieldname[4:-1]
+            rows = self._frappe.get_all(doctype, filters=filters,
+                                        fields=[column])
+            return sum(row.get(column) or 0 for row in rows)
+        rows = self._frappe.get_all(doctype, filters=filters, pluck=fieldname,
+                                    limit=1)
+        return rows[0] if rows else None
+
     def commit(self):
         self.commits += 1
 
@@ -123,6 +145,7 @@ class FakeFrappe:
         #: Names readable through ``get_list``; None means every row.
         self.permitted = None
         self.publish_realtime = mock.Mock()
+        self.enqueue = mock.Mock(return_value=types.SimpleNamespace(id="job-1"))
         self.model = types.SimpleNamespace(
             document=types.SimpleNamespace(Document=FakeDocumentBase))
         self.utils = types.SimpleNamespace(
@@ -161,30 +184,36 @@ class FakeFrappe:
         return FakeDoc(self, doctype)
 
     def get_all(self, doctype, filters=None, fields=None, limit=None,
-                pluck=None, ignore_permissions=False, **kwargs):
+                pluck=None, ignore_permissions=False, limit_start=0, **kwargs):
         return self._select(doctype, filters, fields, limit, pluck,
-                            check_permissions=False)
+                            check_permissions=False, limit_start=limit_start)
 
     def get_list(self, doctype, filters=None, fields=None, limit=None,
-                 pluck=None, **kwargs):
+                 pluck=None, limit_start=0, **kwargs):
         return self._select(doctype, filters, fields, limit, pluck,
-                            check_permissions=True)
+                            check_permissions=True, limit_start=limit_start)
 
     # -- helpers ----------------------------------------------------------
 
     def next_name(self, doctype, values):
         if doctype == "Role" and values.get("role_name"):
             return values["role_name"]
-        self._counters[doctype] = self._counters.get(doctype, 0) + 1
+        counter = self._counters.get(doctype, 0)
         prefix = {"NexMate Knowledge Document": "NKD"}.get(
             doctype, doctype.replace(" ", ""))
-        return f"{prefix}-{self._counters[doctype]:05d}"
+        while True:
+            counter += 1
+            name = f"{prefix}-{counter:05d}"
+            if (doctype, name) not in self.store:
+                break
+        self._counters[doctype] = counter
+        return name
 
     def _permitted(self, doc):
         return self.permitted is None or doc.name in self.permitted
 
     def _select(self, doctype, filters, fields, limit, pluck,
-                check_permissions):
+                check_permissions, limit_start=0):
         rows = []
         for doc in self.store.values():
             if doc.doctype != doctype:
@@ -202,6 +231,8 @@ class FakeFrappe:
                     for doc in rows]
         else:
             rows = [{"name": doc.name} for doc in rows]
+        if limit_start:
+            rows = rows[limit_start:]
         if limit is not None:
             rows = rows[:limit]
         return rows
