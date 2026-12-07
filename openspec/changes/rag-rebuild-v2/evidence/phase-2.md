@@ -8,10 +8,10 @@
 
 | Unit | Commit | Evidence |
 |---|---|---|
-| LanceDB generation store + metadata contract (2.1) | `2640ea3` | `tests.test_lancedb_store`: 35 tests OK; manifest/pointer under `data/generations/lancedb/`, Chroma `active.json` untouched |
+| LanceDB generation store + metadata contract (2.1) | `2640ea3` | `tests.test_lancedb_store`: 49 tests OK (35 at first delivery, 14 clone tests added); manifest/pointer under `data/generations/lancedb/`, Chroma `active.json` untouched |
 | Structure-preserving chunking (2.2) | `c5e6965` | `tests.test_chunking`: 17 tests OK; 60-doc real trial: 633 chunks, max 350 tokens, 0 oversize atomics |
-| Qwen3 embedder + baseline builder (2.3/2.5) | `a4cf5b5` | `tests.test_embedder` + `tests.test_build_generation`: 34 tests OK incl. a real-GPU smoke (dim 1024, unpublished) |
-| Empty-source policy fix | `00a69a1` | 4 empty cached pages reported and skipped; zero-chunk corpus still fails |
+| Qwen3 embedder + baseline builder (2.3/2.5) | `a4cf5b5` | `tests.test_embedder` + `tests.test_build_generation`: 35 tests OK incl. a real-GPU smoke (dim 1024, unpublished) |
+| Empty-source policy fix | `682fff4` | 4 empty cached pages reported and skipped; zero-chunk corpus still fails |
 | Knowledge ops API (2.3/2.4 inference side) | `00a69a1` | `tests.test_knowledge_service` + `tests.test_lancedb_store`: 73 tests OK; clone/delete/ingest never mutate the parent generation |
 
 ## First baseline generation (2.5)
@@ -40,11 +40,22 @@ excluded) plus NexMate repo docs (root `*.md`, `docs/`, `progress/`) for site
 verified against the live embedding fingerprint. The Chroma rollback pointer
 `data/generations/active.json` (`gen-1-m4`) is unchanged.
 
+Rebuilt after the F7 fix (2026-12-07 14:02 UTC), log `/tmp/baseline-build-3.log`:
+
+```
+Chunk stats: 8390 chunks, tokens min=11 median=93.0 p95=321.0 max=3449, oversize_atomic=25, dropped_stubs=592
+Generation lgen-20261207T140243Z-f10298a0: 8390 rows {'erpnext_docs': 5986, 'framework_docs': 1718, 'company_doc': 686} (parent lgen-20261207T120135Z-3f9dea54)
+Published lgen-20261207T140243Z-f10298a0 as the active LanceDB generation
+```
+
+The 25 oversize chunks are atomic tables/fences that must never be split; they are
+now counted in the manifest. The prior generation is retained as parent for rollback.
+
 ## Root test-suite baseline (2026-12-07)
 
 Command: `PYTHON_DOTENV_DISABLED=1 /home/nexmate/.venvs/erpnext-ai-cuda/bin/python -m unittest discover -s tests`
 
-Result: `Ran 995 tests` -> `FAILED (errors=37)` with **0 failures**. All 37
+Result: `Ran 1012 tests` -> `FAILED (errors=37)` with **0 failures**. All 37
 errors are import errors of pre-existing Chroma/Frappe-dependent modules
 (`ModuleNotFoundError: No module named 'chromadb'` x23, plus modules importing
 frappe or the legacy memory tool); chromadb is deliberately absent from the

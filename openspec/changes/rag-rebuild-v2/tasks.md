@@ -47,9 +47,9 @@ the next phase starts.
       dedupe; v16-only filter; incremental update/delete by `doc_id`.
 - [x] 2.4 Knowledge Source DocType and dashboard (KPIs, progress, view
       chunks, re-index, deactivate, delete).
-      Inference API + DocType + registry functions done (commit f860ddf);
-      the Desk dashboard page (KPI cards, live progress, action buttons) is
-      still open.
+      Inference API + DocType + registry functions (f860ddf) and the Desk
+      dashboard page (0940a78) are delivered; judge F1-F4 integration gaps are
+      being fixed before this is re-judged.
 - [x] 2.5 Public v16 baseline (spaces `/erpnext/`, `/framework/`, `/hr/`;
       crawler updated) + built-in NexMate docs from the explicit source set
       (root `*.md`, `docs/`, `progress/`) + onboarding prompt.
@@ -73,8 +73,9 @@ the next phase starts.
 ## Phase 4 — Scopes and intent
 
 - [ ] 4.1 Company vs personal separate ingestion/retrieval.
-- [ ] 4.2 Ephemeral per-session personal table, TTL deletion, strict
-      `session_id` filtering.
+- [ ] 4.2 Ephemeral per-session personal table (a dedicated personal writer
+      keyed by `session_id`; company generations reject personal rows), TTL
+      deletion, strict `session_id` filtering.
 - [ ] 4.3 Site/company permission filters before candidate selection.
 - [ ] 4.4 Developer/employee intent routing by `audience`.
 - [ ] 4.5 Isolation negative tests: personal-to-other-user and

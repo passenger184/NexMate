@@ -131,7 +131,7 @@ cannot drift silently.
 
 ### D9. Registry and dashboard
 
-Frappe DocType `AI Knowledge Document` (title, doc_id, source, audience,
+Frappe DocType `NexMate Knowledge Document` (title, doc_id, source, audience,
 version, chunks, hash, status `active|superseded|failed|deleted`, uploaded_by,
 updated) plus a dashboard with KPIs (sources, chunks, failed jobs), live
 chunking progress and actions (view chunks, re-index, deactivate, delete). The
