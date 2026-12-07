@@ -21,9 +21,8 @@ import math
 import re
 from typing import Any
 
-import chromadb
-
 import config
+from rag import metadata as metadata_contract
 
 # --- Tokenization ----------------------------------------------------------
 # Lowercase, split camelCase and snake_case, keep alphanumeric runs, drop
@@ -81,10 +80,12 @@ def tokenize(text: str) -> list[str]:
 class KeywordIndex:
     """Okapi BM25 over pre-loaded chunk texts.
 
-    Build cost for the full corpus (~7.4k chunks) is well under a second,
+    Build cost for the full corpus (~8.4k chunks) is well under a second,
     so the index is rebuilt lazily per process rather than persisted —
-    no stale-index failure mode, and it can never drift from Chroma
-    because Chroma itself is the source of truth.
+    no stale-index failure mode. The legacy path rebuilds it from the
+    active Chroma generation; the rebuild serving path builds it from the
+    active LanceDB generation (``from_lancedb_table``), so lexical and
+    vector reads can never drift from what is being served.
     """
 
     def __init__(self, ids: list[str], texts: list[str], metadatas: list[dict]):
@@ -95,6 +96,11 @@ class KeywordIndex:
             )
         self.ids = ids
         self.metadatas = metadatas
+        # Only the LanceDB builder retains row text/metadata by id (keyword
+        # hits need their chunk body back); the legacy Chroma builder keeps
+        # its no-double-storage behaviour.
+        self.text_by_id: dict[str, str] = {}
+        self.row_by_id: dict[str, dict] = {}
         self.doc_tokens: list[list[str]] = [tokenize(t) for t in texts]
         self.doc_len = [len(toks) for toks in self.doc_tokens]
         self.avgdl = (sum(self.doc_len) / len(self.doc_len)) if self.doc_len else 0.0
@@ -118,6 +124,37 @@ class KeywordIndex:
             for term, dfr in df.items()
         }
         self.document_frequency = dict(df)
+
+    @classmethod
+    def from_lancedb_table(cls, table) -> "KeywordIndex":
+        """Build the BM25 index from one LanceDB generation table.
+
+        Reads ids/texts/metadatas once from the table. The table has no
+        synthetic primary key, so the id is the same deterministic chunk
+        key retrieval uses for vector rows (rag.metadata.chunk_key). The
+        row text and metadata are retained by id: a keyword-only hit needs
+        its chunk body and provenance for fusion, coverage and generation
+        without a second table round-trip.
+        """
+        columns = ["doc_id", "section", "text", "title", "url_or_path",
+                   "source_type", "site", "visibility", "audience",
+                   "erpnext_version", "hash", "document_id", "ref_doc_id",
+                   "updated"]
+        arrow = table.to_lance().to_table(columns=columns)
+        rows = arrow.to_pylist()
+        if not rows:
+            raise RuntimeError(
+                "Cannot build keyword index over an empty LanceDB table")
+        ids = [metadata_contract.chunk_key(row) for row in rows]
+        texts = [str(row.get("text") or "") for row in rows]
+        metadatas = [
+            {key: value for key, value in row.items() if key != "text"}
+            for row in rows
+        ]
+        index = cls(ids, texts, metadatas)
+        index.text_by_id = dict(zip(ids, texts))
+        index.row_by_id = {cid: meta for cid, meta in zip(ids, metadatas)}
+        return index
 
     def _bm25_score(self, doc_idx: int, query_terms: list[str]) -> float:
         tf_map = self.term_freqs[doc_idx]
@@ -215,7 +252,14 @@ _keyword_generation: str | None = "_unset_"
 
 
 def _collection_for_generation(generation: str | None):
-    """Collection backing a generation (None/legacy = historic store)."""
+    """Collection backing a generation (None/legacy = historic store).
+
+    ``chromadb`` is imported HERE, not at module import time: the LanceDB
+    rebuild venv does not install it, and this module's BM25 math is used by
+    the new serving path (rag/retrieval.py) without any Chroma dependency.
+    """
+    import chromadb
+
     import config as _config
 
     name = _config.COLLECTION_NAME if generation in (None, "gen-0-legacy") \

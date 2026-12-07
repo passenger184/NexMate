@@ -35,7 +35,7 @@ class ChatBoundaryTest(unittest.TestCase):
             NEXMATE_DEV_UNAUTHENTICATED="0", NEXMATE_FRAPPE_SITE=ENVELOPE["site"]))
         self.forbidden = []
         for obj, names in (
-            (main.retriever, ("get_index", "get_chroma_collection", "_get_embed_model")),
+            (main.retrieval, ("get_active_index",)),
             (main.files, ("read_project_file",)),
             (main.search_tool, ("search_project", "list_project_files")),
             (main.explain_tool, ("locate_and_explain",)),
@@ -47,9 +47,9 @@ class ChatBoundaryTest(unittest.TestCase):
                     obj, name, side_effect=AssertionError("forbidden boundary call")))
                 self.forbidden.append(patched)
         self.retrieve = self.stack.enter_context(mock.patch.object(
-            main.retriever, "retrieve", return_value=[CHUNK]))
+            main.retrieval, "retrieve", return_value=[CHUNK]))
         self.confidence = self.stack.enter_context(mock.patch.object(
-            main.retriever, "classify_confidence", return_value="high"))
+            main.retrieval, "classify_confidence", return_value="high"))
         self.generate = self.stack.enter_context(mock.patch.object(
             main.generator, "generate_answer", return_value="Synthetic answer [1]."))
         self.complete = self.stack.enter_context(mock.patch.object(

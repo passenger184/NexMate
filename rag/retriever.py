@@ -1,4 +1,9 @@
-"""Hybrid retrieval over the embedded public-doc corpus.
+"""Hybrid retrieval over the embedded public-doc corpus (LEGACY Chroma path).
+
+Kept as the read-only rollback path for the pre-rebuild Chroma store; the
+serving path for the LanceDB rebuild is ``rag/retrieval.py``. Every
+``chromadb`` import here is lazy (inside the functions that use it) so this
+module still imports in the rebuild venv, which does not install Chroma.
 
 Two signals, one corpus (DECISIONS.md [2026-08-24]):
   - Semantic: Chroma cosine similarity via the persisted LlamaIndex index.
@@ -20,11 +25,9 @@ distributions after the fusion change.
 
 from typing import Any
 
-import chromadb
 import numpy as np
 from llama_index.core import VectorStoreIndex
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-from llama_index.vector_stores.chroma import ChromaVectorStore
 
 import config
 from rag import acl, egress
@@ -92,6 +95,8 @@ def get_chroma_collection():
     global _chroma_collection, _chroma_generation
     generation = _resolve_generation()
     if _chroma_collection is None or _chroma_generation != generation:
+        import chromadb
+
         if generation == LEGACY_GENERATION_ID:
             name = config.COLLECTION_NAME
         else:
@@ -125,6 +130,8 @@ def get_index() -> VectorStoreIndex:
     """Load the persisted vector store as a queryable index."""
     global _index
     if _index is None:
+        from llama_index.vector_stores.chroma import ChromaVectorStore
+
         vector_store = ChromaVectorStore(
             chroma_collection=get_chroma_collection()
         )

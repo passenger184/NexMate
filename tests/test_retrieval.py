@@ -1,0 +1,716 @@
+"""Unit tests for the serving retrieval path (rag-rebuild-v2 Phase 3).
+
+Everything model-related is faked: a fake LanceDB table (which evaluates the
+generated SQL predicate with a tiny parser, so filter tests prove real
+exclusion), a fake embedder and a fake reranker. Real components kept: the
+BM25 index (built from the fixture rows through
+``KeywordIndex.from_lancedb_table``), the RRF math, the confidence logic and
+the JSONL trace writer.
+
+Run: /home/nexmate/.venvs/erpnext-ai-cuda/bin/python -m unittest \
+        tests.test_retrieval -v
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pyarrow as pa
+
+from rag import keyword_index, lancedb_store, metadata, retrieval
+from rag.retrieval import (
+    ActiveIndex,
+    RetrievalSettings,
+    classify_confidence,
+    build_filter,
+    retrieve,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FRONTEND_SCOPE = {"site": "frontend", "tiers": ["public", "site"],
+                  "roles": [], "derived_by": "frappe-gateway"}
+
+
+# --- fixture corpus ----------------------------------------------------------
+
+def make_row(**over) -> dict:
+    row = {
+        "doc_id": "pub-a", "document_id": "pub-a", "ref_doc_id": "pub-a",
+        "section": "(top)", "site": "", "source_type": "erpnext_docs",
+        "title": "Public A", "updated": "2026-12-01",
+        "url_or_path": "https://docs.example/erpnext/a",
+        "visibility": "company", "audience": "both",
+        "erpnext_version": "16", "hash": "hash-a",
+        "text": "accounts payable invoice payment terms",
+        "_similarity": 0.50,
+    }
+    row.update(over)
+    return row
+
+
+def corpus() -> list[dict]:
+    return [
+        make_row(doc_id="pub-a", url_or_path="https://docs.example/erpnext/a",
+                 text="accounts payable invoice payment terms",
+                 _similarity=0.90, hash="h-a"),
+        make_row(doc_id="pub-b", source_type="framework_docs",
+                 url_or_path="https://docs.example/framework/b",
+                 text="doctype controller hooks whitelist",
+                 _similarity=0.80, hash="h-b"),
+        make_row(doc_id="co-front", source_type="company_doc",
+                 site="frontend", url_or_path="PROJECT.md",
+                 text="company project runbook deployment notes",
+                 _similarity=0.70, hash="h-c"),
+        make_row(doc_id="co-other", source_type="company_doc",
+                 site="other", url_or_path="SECRET.md",
+                 text="other site secret migration plan",
+                 _similarity=0.60, hash="h-d"),
+        make_row(doc_id="pers", source_type="company_doc", site="frontend",
+                 visibility="personal", url_or_path="personal.md",
+                 text="personal payroll notes", session_id="ses-1",
+                 _similarity=0.99, hash="h-e"),
+        make_row(doc_id="old", erpnext_version="15",
+                 url_or_path="https://docs.example/erpnext/old",
+                 text="old version invoice docs", _similarity=0.95,
+                 hash="h-f"),
+        make_row(doc_id="emp", source_type="framework_docs",
+                 audience="employee",
+                 url_or_path="https://docs.example/framework/emp",
+                 text="employee onboarding workflow procedure",
+                 _similarity=0.40, hash="h-g"),
+        make_row(doc_id="dev", source_type="framework_docs",
+                 audience="developer",
+                 url_or_path="https://docs.example/framework/dev",
+                 text="developer api reference code symbols",
+                 _similarity=0.30, hash="h-h"),
+    ]
+
+
+# --- a tiny SQL evaluator for the generated predicate (test-only) -------------
+
+_SQL_TOKEN_RE = re.compile(
+    r"\s*(?:(?P<punct>[(),=])|(?P<str>'(?:[^']|'')*')"
+    r"|(?P<word>[A-Za-z_][A-Za-z0-9_]*))")
+
+
+def _sql_tokens(sql: str) -> list:
+    tokens, pos = [], 0
+    while pos < len(sql):
+        match = _SQL_TOKEN_RE.match(sql, pos)
+        if not match:
+            raise ValueError(f"cannot tokenize SQL at {sql[pos:]!r}")
+        if match.group("punct"):
+            tokens.append(match.group("punct"))
+        elif match.group("str"):
+            tokens.append(("str", match.group("str")[1:-1].replace("''", "'")))
+        else:
+            tokens.append(("word", match.group("word")))
+        pos = match.end()
+    return tokens
+
+
+class _SqlParser:
+    def __init__(self, tokens):
+        self.tokens, self.pos = tokens, 0
+
+    def peek(self):
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def take(self):
+        token = self.peek()
+        self.pos += 1
+        return token
+
+    def parse(self):
+        predicate = self._or()
+        assert self.peek() is None, self.peek()
+        return predicate
+
+    def _or(self):
+        parts = [self._and()]
+        while self.peek() == ("word", "OR"):
+            self.take()
+            parts.append(self._and())
+        return lambda row: any(part(row) for part in parts)
+
+    def _and(self):
+        parts = [self._factor()]
+        while self.peek() == ("word", "AND"):
+            self.take()
+            parts.append(self._factor())
+        return lambda row: all(part(row) for part in parts)
+
+    def _factor(self):
+        if self.peek() == "(":
+            self.take()
+            predicate = self._or()
+            assert self.take() == ")"
+            return predicate
+        column = self.take()
+        assert column[0] == "word", column
+        operator = self.take()
+        if operator == ("word", "IN"):
+            assert self.take() == "("
+            values = []
+            while True:
+                token = self.take()
+                if token == ")":
+                    break
+                if token == ",":
+                    continue
+                values.append(token[1])
+            return lambda row, c=column[1], v=tuple(values): \
+                str(row.get(c) or "") in v
+        assert operator == "=", operator
+        value = self.take()
+        assert value[0] == "str", value
+        return lambda row, c=column[1], v=value[1]: \
+            str(row.get(c) or "") == v
+
+
+def parse_filter(sql: str):
+    return _SqlParser(_sql_tokens(sql)).parse()
+
+
+# --- fakes -------------------------------------------------------------------
+
+class FakeEmbedder:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def encode_query(self, text: str) -> list[float]:
+        self.queries.append(text)
+        return [0.1] * 8
+
+    def fingerprint(self) -> dict:
+        return {"model": "fake-embedding", "revision": "rev-test",
+                "dimensions": 1024, "metric": "cosine",
+                "query_instruction": "q", "normalize": True}
+
+
+class FakeReranker:
+    def __init__(self, scorer=None) -> None:
+        self.scorer = scorer or (lambda query, passage: 0.5)
+        self.calls: list[tuple] = []
+
+    def rerank(self, query: str, passages) -> list[float]:
+        passages = list(passages)
+        self.calls.append((query, passages))
+        return [float(self.scorer(query, passage)) for passage in passages]
+
+
+class FakeSearch:
+    def __init__(self, table, vector) -> None:
+        self.table, self.vector = table, vector
+        self.predicate = None
+        self.prefilter = None
+        self.limit_n = None
+        self.distance = None
+        self.selected = None
+
+    def distance_type(self, name):
+        self.distance = name
+        return self
+
+    def where(self, predicate, prefilter=False):
+        self.predicate, self.prefilter = predicate, prefilter
+        return self
+
+    def select(self, columns):
+        self.selected = list(columns)
+        return self
+
+    def limit(self, n):
+        self.limit_n = n
+        return self
+
+    def to_list(self):
+        rows = self.table.rows
+        if self.predicate is not None:
+            match = parse_filter(self.predicate)
+            rows = [row for row in rows if match(row)]
+        rows = sorted(rows, key=lambda row: row["_similarity"], reverse=True)
+        if self.limit_n is not None:
+            rows = rows[:self.limit_n]
+        output = []
+        for row in rows:
+            plain = {key: value for key, value in row.items()
+                     if not key.startswith("_")}
+            plain["_distance"] = 1.0 - row["_similarity"]
+            output.append(plain)
+        return output
+
+
+class FakeTable:
+    def __init__(self, rows) -> None:
+        self.rows = rows
+        self.searches: list[FakeSearch] = []
+
+    def search(self, vector):
+        search = FakeSearch(self, vector)
+        self.searches.append(search)
+        return search
+
+    def to_lance(self):
+        arrow = pa.Table.from_pylist([
+            {key: value for key, value in row.items()
+             if not key.startswith("_")}
+            for row in self.rows
+        ])
+
+        class _Lance:
+            def to_table(self, columns=None):
+                return arrow.select(columns) if columns else arrow
+        return _Lance()
+
+
+def make_active(rows) -> ActiveIndex:
+    return ActiveIndex(generation="gen-test", table=FakeTable(rows),
+                       keyword=keyword_index.KeywordIndex.from_lancedb_table(
+                           FakeTable(rows)),
+                       manifest={"id": "gen-test"})
+
+
+def chunk(text: str, *, rerank=None, cosine=0.5) -> dict:
+    return {"text": text, "vector_score": cosine, "rerank_score": rerank,
+            "doc_id": "d", "section": "s", "url_or_path": "u"}
+
+
+class _RetrievalBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rows = corpus()
+        self.active = make_active(self.rows)
+        self.embedder = FakeEmbedder()
+        self.reranker = FakeReranker()
+        for patcher in (
+            mock.patch.object(retrieval, "get_active_index",
+                              return_value=self.active),
+            mock.patch.object(retrieval, "get_embedder",
+                              return_value=self.embedder),
+            mock.patch.object(retrieval, "get_reranker",
+                              return_value=self.reranker),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_retrieve(self, question: str, **kwargs):
+        kwargs.setdefault("settings", RetrievalSettings(trace_enabled=False))
+        return retrieve(question, **kwargs)
+
+
+# --- filters -----------------------------------------------------------------
+
+class FilterBuildTest(unittest.TestCase):
+    def test_default_filter(self) -> None:
+        self.assertEqual(
+            build_filter(),
+            "visibility = 'company' AND erpnext_version = '16'")
+
+    def test_site_is_or_global(self) -> None:
+        self.assertEqual(
+            build_filter(site="frontend"),
+            "visibility = 'company' AND erpnext_version = '16' "
+            "AND (site = '' OR site = 'frontend')")
+
+    def test_quotes_are_escaped(self) -> None:
+        predicate = build_filter(site="o'brien")
+        self.assertIn("site = 'o''brien'", predicate)
+        match = parse_filter(predicate)
+        self.assertTrue(match({"visibility": "company",
+                               "erpnext_version": "16", "site": "o'brien"}))
+        self.assertFalse(match({"visibility": "company",
+                                "erpnext_version": "16", "site": "other"}))
+
+    def test_injection_stays_inside_one_literal(self) -> None:
+        hostile = "x' OR '1'='1"
+        predicate = build_filter(site=hostile)
+        self.assertIn("site = 'x'' OR ''1''=''1'", predicate)
+        match = parse_filter(predicate)
+        base = {"visibility": "company", "erpnext_version": "16"}
+        self.assertTrue(match({**base, "site": hostile}))
+        self.assertFalse(match({**base, "site": "other"}))
+        self.assertFalse(match({**base, "site": "x"}))
+
+    def test_audience_and_source_types(self) -> None:
+        predicate = build_filter(
+            audience=("developer", "both"),
+            source_types=("erpnext_docs", "framework_docs"))
+        self.assertEqual(
+            predicate,
+            "visibility = 'company' AND erpnext_version = '16' "
+            "AND audience IN ('developer', 'both') "
+            "AND source_type IN ('erpnext_docs', 'framework_docs')")
+
+    def test_invalid_values_are_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            build_filter(visibility="public")  # legacy tier, not a row value
+        with self.assertRaises(ValueError):
+            build_filter(audience="admin")
+        with self.assertRaises(ValueError):
+            build_filter(source_types=("bogus",))
+        with self.assertRaises(ValueError):
+            build_filter(site=7)
+        with self.assertRaises(ValueError):
+            build_filter(source_types=())
+        with self.assertRaises(ValueError):
+            build_filter(visibility=None, erpnext_version=None)
+
+
+# --- keyword index builder ----------------------------------------------------
+
+class KeywordIndexBuilderTest(unittest.TestCase):
+    def test_from_lancedb_table_uses_stable_chunk_keys(self) -> None:
+        rows = corpus()
+        index = keyword_index.KeywordIndex.from_lancedb_table(FakeTable(rows))
+        expected = [metadata.chunk_key(row) for row in rows]
+        self.assertEqual(index.ids, expected)
+        self.assertEqual(len(set(index.ids)), len(rows))
+        first = expected[0]
+        self.assertEqual(index.text_by_id[first], rows[0]["text"])
+        self.assertEqual(index.row_by_id[first]["url_or_path"],
+                         rows[0]["url_or_path"])
+        hits = index.search("whitelist", 5)
+        self.assertTrue(hits)
+        self.assertEqual(hits[0]["id"], expected[1])
+
+    def test_chunk_key_is_deterministic_and_content_addressed(self) -> None:
+        row = make_row()
+        self.assertEqual(metadata.chunk_key(dict(row)), metadata.chunk_key(row))
+        changed = dict(row, text=row["text"] + " more")
+        self.assertNotEqual(metadata.chunk_key(row), metadata.chunk_key(changed))
+
+
+# --- active generation -------------------------------------------------------
+
+class ActiveIndexTest(unittest.TestCase):
+    def setUp(self) -> None:
+        retrieval.invalidate_active_index()
+        self.addCleanup(retrieval.invalidate_active_index)
+
+    def test_missing_generation_fails_loud(self) -> None:
+        with mock.patch.object(lancedb_store, "active_generation",
+                               return_value=None):
+            with self.assertRaises(RuntimeError) as ctx:
+                retrieval.get_active_index()
+        self.assertIn("No active LanceDB generation", str(ctx.exception))
+
+    def test_revoked_generation_refuses_to_serve(self) -> None:
+        with mock.patch.object(lancedb_store, "active_generation",
+                               return_value="gen-x"), \
+                mock.patch.object(lancedb_store, "is_revoked",
+                                  return_value=True):
+            with self.assertRaises(RuntimeError) as ctx:
+                retrieval.get_active_index()
+        self.assertIn("revoked", str(ctx.exception))
+
+    def test_fingerprint_mismatch_refuses_to_serve(self) -> None:
+        manifest = {"id": "gen-x", "embedding_fingerprint": {
+            "model": "other", "revision": "r", "dimensions": 512,
+            "metric": "cosine", "query_instruction": "q", "normalize": True}}
+        with mock.patch.object(lancedb_store, "active_generation",
+                               return_value="gen-x"), \
+                mock.patch.object(lancedb_store, "is_revoked",
+                                  return_value=False), \
+                mock.patch.object(lancedb_store, "read_manifest",
+                                  return_value=manifest), \
+                mock.patch.object(retrieval, "get_embedder",
+                                  return_value=FakeEmbedder()):
+            with self.assertRaises(RuntimeError) as ctx:
+                retrieval.get_active_index()
+        self.assertIn("incompatible", str(ctx.exception))
+
+    def test_active_generation_is_opened_once_and_cached(self) -> None:
+        table = FakeTable(corpus())
+        manifest = {"id": "gen-x",
+                    "embedding_fingerprint": FakeEmbedder().fingerprint()}
+        with mock.patch.object(lancedb_store, "active_generation",
+                               return_value="gen-x"), \
+                mock.patch.object(lancedb_store, "is_revoked",
+                                  return_value=False), \
+                mock.patch.object(lancedb_store, "read_manifest",
+                                  return_value=manifest), \
+                mock.patch.object(lancedb_store, "open_generation_table",
+                                  return_value=table) as open_table, \
+                mock.patch.object(retrieval, "get_embedder",
+                                  return_value=FakeEmbedder()):
+            first = retrieval.get_active_index()
+            second = retrieval.get_active_index()
+        self.assertIs(first, second)
+        open_table.assert_called_once_with("gen-x")
+        self.assertEqual(first.generation, "gen-x")
+        self.assertGreater(len(first.keyword.ids), 0)
+
+
+# --- retrieval ---------------------------------------------------------------
+
+class RetrievalTest(_RetrievalBase):
+    def test_default_returns_rerank_top_k_ordered_by_rerank(self) -> None:
+        self.reranker.scorer = (
+            lambda query, passage: 0.9 if "accounts" in passage else 0.1)
+        results = self.run_retrieve("accounts payable")
+        self.assertEqual(len(results), 4)
+        self.assertIn("accounts", results[0]["text"])
+        scores = [row["rerank_score"] for row in results]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_k_overrides_rerank_top_k(self) -> None:
+        self.assertEqual(len(self.run_retrieve("invoice", k=2)), 2)
+
+    def test_rerank_pool_is_capped(self) -> None:
+        self.run_retrieve(
+            "invoice", settings=RetrievalSettings(rerank_pool=2,
+                                                  trace_enabled=False))
+        self.assertEqual(len(self.reranker.calls[0][1]), 2)
+
+    def test_rerank_disabled_keeps_fusion_order(self) -> None:
+        results = self.run_retrieve(
+            "invoice", settings=RetrievalSettings(
+                rerank_enabled=False, trace_enabled=False))
+        self.assertEqual(self.reranker.calls, [])
+        rrf = [row["rrf_score"] for row in results]
+        self.assertEqual(rrf, sorted(rrf, reverse=True))
+        self.assertTrue(all(row["rerank_score"] is None for row in results))
+
+    def test_keyword_weight_changes_fusion_order(self) -> None:
+        vector_only = self.run_retrieve(
+            "hooks whitelist",
+            settings=RetrievalSettings(
+                keyword_weight=0.0, rerank_enabled=False,
+                trace_enabled=False))
+        hybrid = self.run_retrieve(
+            "hooks whitelist",
+            settings=RetrievalSettings(
+                keyword_weight=1.5, rerank_enabled=False,
+                trace_enabled=False))
+        self.assertEqual(vector_only[0]["doc_id"], "pub-a")
+        # pub-b is only vector rank 2 but BM25 rank 1: the lexical weight
+        # lifts it above the vector-only leader.
+        self.assertEqual(hybrid[0]["doc_id"], "pub-b")
+
+    def test_scope_none_degrades_to_public_only(self) -> None:
+        results = self.run_retrieve(
+            "company project runbook deployment", k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertTrue(results)
+        for row in results:
+            self.assertIn(row["source_type"], retrieval.PUBLIC_SOURCE_TYPES)
+        self.assertNotIn("PROJECT.md", [row["url_or_path"] for row in results])
+
+    def test_company_scope_sees_own_site_but_not_other_site(self) -> None:
+        results = self.run_retrieve(
+            "secret migration runbook", scope=FRONTEND_SCOPE, k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        paths = [row["url_or_path"] for row in results]
+        self.assertIn("PROJECT.md", paths)
+        self.assertNotIn("SECRET.md", paths)
+
+    def test_include_company_false_restricts_to_public_docs(self) -> None:
+        results = self.run_retrieve(
+            "company project runbook deployment", scope=FRONTEND_SCOPE,
+            include_company=False, k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertTrue(results)
+        for row in results:
+            self.assertIn(row["source_type"], retrieval.PUBLIC_SOURCE_TYPES)
+
+    def test_personal_rows_are_never_returned(self) -> None:
+        for scope in (None, FRONTEND_SCOPE):
+            results = self.run_retrieve(
+                "personal payroll notes", scope=scope, k=10,
+                settings=RetrievalSettings(rerank_enabled=False,
+                                           trace_enabled=False))
+            self.assertNotIn("personal.md",
+                             [row["url_or_path"] for row in results])
+
+    def test_erpnext_version_filter_excludes_older_docs(self) -> None:
+        results = self.run_retrieve(
+            "old version invoice docs", k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertNotIn("https://docs.example/erpnext/old",
+                         [row["url_or_path"] for row in results])
+
+    def test_lexical_candidates_respect_site_scope(self) -> None:
+        # "secret migration" appears only on the other site's document; the
+        # BM25 hit must be filtered before fusion.
+        results = self.run_retrieve(
+            "secret migration", scope=FRONTEND_SCOPE, k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertNotIn("SECRET.md", [row["url_or_path"] for row in results])
+
+    def test_audience_filter(self) -> None:
+        results = self.run_retrieve(
+            "employee onboarding workflow", audience=("employee", "both"),
+            k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        doc_ids = {row["doc_id"] for row in results}
+        self.assertIn("emp", doc_ids)
+        self.assertIn("pub-a", doc_ids)  # 'both'
+        self.assertNotIn("dev", doc_ids)
+
+    def test_invalid_scope_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            self.run_retrieve("invoice", scope={"site": "frontend"})
+
+    def test_result_carries_scores_and_provenance(self) -> None:
+        results = self.run_retrieve("accounts payable invoice")
+        row = results[0]
+        for key in ("doc_id", "section", "url_or_path", "source_type",
+                    "audience", "erpnext_version", "generation", "text",
+                    "vector_score", "bm25_score", "rrf_score",
+                    "rerank_score"):
+            self.assertIn(key, row)
+        self.assertEqual(row["generation"], "gen-test")
+        self.assertEqual(row["visibility"], "company")
+
+
+# --- confidence --------------------------------------------------------------
+
+class ConfidenceTest(_RetrievalBase):
+    # Explicit bands on the 0..1 fake-score scale: these tests pin the
+    # decision logic, not the uncalibrated placeholder values.
+    BANDS = RetrievalSettings(confidence_high_rerank=0.5,
+                              confidence_low_rerank=0.1,
+                              trace_enabled=False)
+
+    def band(self, chunks, question, settings=None):
+        return classify_confidence(chunks, question,
+                                   settings=settings or self.BANDS)
+
+    def test_empty_chunks_are_no_match(self) -> None:
+        self.assertEqual(self.band([], "anything"), "no_match")
+
+    def test_high_band(self) -> None:
+        self.assertEqual(
+            self.band([chunk("accounts payable invoice payment terms",
+                             rerank=0.9)],
+                      "accounts payable invoice"), "high")
+
+    def test_low_band(self) -> None:
+        self.assertEqual(
+            self.band([chunk("accounts payable invoice payment terms",
+                             rerank=0.2, cosine=0.3)],
+                      "accounts payable invoice"), "low")
+
+    def test_no_match_band(self) -> None:
+        self.assertEqual(
+            self.band([chunk("accounts payable", rerank=0.0, cosine=0.0)],
+                      "accounts payable invoice"), "no_match")
+
+    def test_fabricated_feature_is_vetoed(self) -> None:
+        # "jupiter" appears nowhere in the corpus; moderate rerank evidence
+        # cannot override the unseen-term veto (adapted legacy logic).
+        chunks = [chunk("configure frappe auto sync", rerank=0.3,
+                        cosine=0.9)]
+        self.assertEqual(
+            self.band(chunks,
+                      "how do I configure frappe auto sync with jupiter"),
+            "no_match")
+
+    def test_coverage_veto(self) -> None:
+        # "payroll" exists in the corpus (personal row) so it is not unseen,
+        # but it is absent from the retrieved chunk: coverage veto.
+        chunks = [chunk("accounts payable", rerank=0.4, cosine=0.8)]
+        self.assertEqual(self.band(chunks, "payroll"), "no_match")
+
+    def test_signal_decision_is_honoured(self) -> None:
+        chunks = [chunk("accounts payable invoice", rerank=0.9, cosine=0.1)]
+        self.assertEqual(self.band(chunks, "accounts payable invoice"), "high")
+        self.assertEqual(
+            self.band(chunks, "accounts payable invoice",
+                      RetrievalSettings(confidence_signal="cosine")),
+            "no_match")
+
+    def test_default_signal_is_rerank(self) -> None:
+        self.assertEqual(RetrievalSettings().confidence_signal, "rerank")
+        self.assertFalse(RetrievalSettings().confidence_calibrated)
+
+
+# --- tracing -----------------------------------------------------------------
+
+class TraceTest(_RetrievalBase):
+    def test_trace_record_shape_and_bounds(self) -> None:
+        long_text = "payment terms " * 100
+        self.rows = corpus() + [
+            make_row(doc_id="long", url_or_path="LONG.md", text=long_text,
+                     _similarity=0.55, hash="h-long")]
+        self.active = make_active(self.rows)
+        retrieval.get_active_index.return_value = self.active  # patched mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            record: dict = {}
+            results = self.run_retrieve(
+                "accounts payable invoice payment terms",
+                trace=record,
+                settings=RetrievalSettings(trace_enabled=True,
+                                           trace_dir=tmp))
+            files = list(Path(tmp).glob("*.jsonl"))
+            self.assertEqual(len(files), 1)
+            lines = files[0].read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            written = json.loads(lines[0])
+
+        self.assertEqual(len(results), 4)
+        for key in ("ts", "question", "generation", "settings", "candidates",
+                    "rerank_scores", "confidence", "signal", "signal_score",
+                    "cosine_score", "coverage", "latency_ms"):
+            self.assertIn(key, record)
+        self.assertEqual(written["question"], record["question"])
+        self.assertEqual(written["confidence"], record["confidence"])
+        self.assertLessEqual(len(record["candidates"]),
+                             retrieval.config.TRACE_MAX_CANDIDATES)
+        for candidate in record["candidates"]:
+            self.assertLessEqual(
+                len(candidate["text_preview"]),
+                retrieval.config.TRACE_TEXT_PREVIEW_CHARS)
+        serialized = json.dumps(record)
+        self.assertNotIn(long_text, serialized)
+        self.assertNotIn(long_text[:300], serialized)
+
+    def test_tracing_disabled_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record: dict = {}
+            self.run_retrieve(
+                "invoice", trace=record,
+                settings=RetrievalSettings(trace_enabled=False,
+                                           trace_dir=tmp))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(record["question"], "invoice")
+
+    def test_trace_without_file_still_exposes_record(self) -> None:
+        record: dict = {}
+        self.run_retrieve(
+            "invoice", trace=record,
+            settings=RetrievalSettings(trace_enabled=False))
+        self.assertEqual(record["signal"], "rerank")
+        self.assertIn(record["confidence"], ("high", "low", "no_match"))
+
+
+# --- lazy chromadb imports ---------------------------------------------------
+
+class LazyChromaImportTest(unittest.TestCase):
+    def test_modules_import_with_chromadb_blocked(self) -> None:
+        code = (
+            "import sys; sys.modules['chromadb'] = None; "
+            "import rag.keyword_index; import rag.retriever; "
+            "print('ok')"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=str(REPO_ROOT),
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ok", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

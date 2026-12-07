@@ -1,0 +1,624 @@
+"""Serving retrieval path for the LanceDB RAG rebuild (rag-rebuild-v2).
+
+The Phase 3 pipeline (RAG_REBUILD_SPEC.md §4, design D6):
+
+    query -> Qwen3 query embedding
+          -> ACL-filtered LanceDB vector pool (top-30)  ┐
+          -> ACL-filtered BM25 pool                    ─┤-> weighted RRF top-30
+                                                         -> Qwen3 reranker (top-4)
+                                                         -> confidence classify
+                                                         -> DeepSeek generation
+
+Authorization predicates are applied INSIDE the vector query
+(``where(..., prefilter=True)``) and to every lexical candidate BEFORE
+fusion; denied content never enters a candidate list. ``scope=None``
+degrades to the legacy public-only scope - it never means unscoped company
+access. Personal-visibility rows are not served here (Phase 4 owns the
+per-session personal scope); the serving filter always pins
+``visibility = 'company'``.
+
+The legacy Chroma path stays in ``rag/retriever.py`` as read-only rollback.
+
+Confidence decision (recorded, per design D6): the classifier's signal is
+the **reranker score** after reranking (``confidence_signal="rerank"``).
+Both signals - reranker score and cosine similarity - are always computed
+and written to the trace, so the decision can be re-examined against the
+other signal without re-running retrieval. The threshold values are INITIAL
+PLACEHOLDERS: Phase 5 calibrates them on the dev split (should-answer vs
+should-refuse) and records the calibration in the phase evidence.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+import config
+from rag import acl, keyword_index, lancedb_store, metadata, tracing
+from rag.embedder import get_embedder
+from rag.reranker import get_reranker
+
+# Public documentation source types (identical on every site). The legacy
+# public scope and ``include_company=False`` restrict retrieval to these.
+PUBLIC_SOURCE_TYPES = ("erpnext_docs", "framework_docs")
+COMPANY_SOURCE_TYPES = tuple(sorted(
+    metadata.SOURCE_TYPES - set(PUBLIC_SOURCE_TYPES)))
+
+# Columns read from LanceDB for a vector hit (vector itself is never needed
+# after search). ``_distance`` is selected explicitly to opt out of the
+# deprecated implicit scoring autoprojection.
+_SELECT_COLUMNS = (
+    "doc_id", "document_id", "ref_doc_id", "section", "site", "source_type",
+    "title", "updated", "url_or_path", "visibility", "audience",
+    "erpnext_version", "hash", "text",
+)
+
+_CONFIDENCE_SIGNALS = ("rerank", "cosine")
+
+
+# --- settings ----------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RetrievalSettings:
+    """Tunables of the serving retrieval path (one variable per sweep round).
+
+    Phase 5 sweeps these on the dev split; defaults are the Phase 3
+    starting point from RAG_REBUILD_SPEC.md §4/§6.
+    """
+
+    # Pools and fusion.
+    vector_top_k: int = 30
+    bm25_top_k: int = 30
+    rrf_k: int = 60
+    vector_weight: float = 1.0
+    keyword_weight: float = 1.5
+    # Reranking.
+    rerank_pool: int = 30
+    rerank_top_k: int = 4
+    rerank_enabled: bool = True
+    # Confidence: the signal is an explicit decision (rerank score after
+    # reranking); both signals are computed and traced either way.
+    confidence_signal: str = "rerank"
+    # INITIAL PLACEHOLDERS, not calibrated: Phase 5 fits these bands on the
+    # dev split and updates this record (design D6, "threshold drift").
+    # The reranker emits raw CrossEncoder scores (unbounded logits; the
+    # Phase 3 dev probe observed roughly 0..8 for top candidates), so the
+    # rerank bands live on that logit scale - NOT on probabilities. Cosine
+    # is on the Qwen3 embedding scale, which differs from the legacy
+    # bge-small one, so the legacy numbers are not carried over.
+    confidence_high_rerank: float = 3.0
+    confidence_low_rerank: float = 0.0
+    confidence_high_cosine: float = 0.60
+    confidence_low_cosine: float = 0.40
+    confidence_rescue_min_cosine: float = 0.45
+    confidence_rescue_min_coverage: float = 0.45
+    confidence_no_match_max_coverage: float = 0.05
+    confidence_rare_term_df_max: int = 4
+    confidence_calibrated: bool = False
+    # Tracing: one bounded JSONL line per query; tests disable it or point
+    # trace_dir at a temporary directory.
+    trace_enabled: bool = True
+    trace_dir: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.confidence_signal not in _CONFIDENCE_SIGNALS:
+            raise ValueError(
+                f"confidence_signal must be one of {_CONFIDENCE_SIGNALS}, "
+                f"got {self.confidence_signal!r}")
+        for name in ("vector_top_k", "bm25_top_k", "rerank_pool",
+                     "rerank_top_k", "rrf_k"):
+            if int(getattr(self, name)) < 0:
+                raise ValueError(f"{name} must be >= 0")
+        for name in ("vector_weight", "keyword_weight"):
+            if float(getattr(self, name)) < 0.0:
+                raise ValueError(f"{name} must be >= 0")
+
+
+# --- SQL filter ---------------------------------------------------------------
+
+def _sql_literal(value: Any) -> str:
+    """DataFusion string literal: single quotes, embedded quote doubled."""
+    if not isinstance(value, str):
+        raise ValueError(
+            f"SQL filter values must be strings, got {type(value).__name__}")
+    if "\x00" in value:
+        raise ValueError("SQL filter values must not contain NUL")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _in_list(values: Iterable[str]) -> str:
+    return ", ".join(_sql_literal(value) for value in values)
+
+
+def _audience_values(audience: str | Iterable[str] | None) -> tuple[str, ...]:
+    if audience is None:
+        return ()
+    if isinstance(audience, str):
+        values = (audience,)
+    else:
+        values = tuple(audience)
+    if not values:
+        return ()
+    for value in values:
+        if value not in metadata.AUDIENCES:
+            raise ValueError(f"invalid audience {value!r}")
+    return values
+
+
+def _source_type_values(source_types: str | Iterable[str]) -> tuple[str, ...]:
+    values = (source_types,) if isinstance(source_types, str) else tuple(source_types)
+    if not values:
+        raise ValueError("source_types must not be empty")
+    for value in values:
+        if value not in metadata.SOURCE_TYPES:
+            raise ValueError(f"invalid source_type {value!r}")
+    return values
+
+
+def build_filter(*, site: str | None = None,
+                 audience: str | Iterable[str] | None = None,
+                 erpnext_version: str | None = "16",
+                 visibility: str | None = "company",
+                 source_types: str | Iterable[str] | None = None) -> str:
+    """Compile the serving predicate as a DataFusion SQL string.
+
+    Every value goes through ``_sql_literal`` (quote-escaped) - raw input is
+    never interpolated. A ``site`` is the caller's own site: it matches that
+    site's rows plus global public rows (``site = ''``); it never widens to
+    another site.
+    """
+    clauses: list[str] = []
+    if visibility is not None:
+        if visibility not in metadata.VISIBILITIES:
+            raise ValueError(f"invalid visibility {visibility!r}")
+        clauses.append(f"visibility = {_sql_literal(visibility)}")
+    if erpnext_version is not None:
+        clauses.append(
+            f"erpnext_version = {_sql_literal(str(erpnext_version))}")
+    if site is not None:
+        if not isinstance(site, str):
+            raise ValueError("site must be a string")
+        clauses.append(f"(site = '' OR site = {_sql_literal(site)})")
+    audiences = _audience_values(audience)
+    if audiences:
+        clauses.append(f"audience IN ({_in_list(audiences)})")
+    if source_types is not None:
+        clauses.append(
+            f"source_type IN ({_in_list(_source_type_values(source_types))})")
+    if not clauses:
+        raise ValueError("build_filter would match every row; refusing")
+    return " AND ".join(clauses)
+
+
+def _normalized_scope(scope: dict | None) -> dict:
+    if scope is None:
+        return acl.legacy_public_scope()
+    if not acl.valid_scope(scope):
+        raise ValueError("retrieve() requires a valid authorization scope")
+    return scope
+
+
+def _scope_source_types(scope: dict,
+                        include_company: bool) -> tuple[str, ...] | None:
+    """Source-type restriction implied by scope + include_company.
+
+    The legacy public scope never sees company material. Otherwise
+    ``include_company=False`` restricts to public docs; a site scope may
+    see every source type.
+    """
+    if scope.get("derived_by") == acl.LEGACY_DERIVED_BY_MARKER:
+        return PUBLIC_SOURCE_TYPES
+    if not include_company:
+        return PUBLIC_SOURCE_TYPES
+    return None
+
+
+def _scope_filter(*, scope: dict | None, include_company: bool,
+                  audience: str | Iterable[str] | None) -> str:
+    normalized = _normalized_scope(scope)
+    return build_filter(
+        site=normalized.get("site"),
+        audience=audience,
+        erpnext_version="16",
+        visibility="company",
+        source_types=_scope_source_types(normalized, include_company),
+    )
+
+
+def _row_matches(row: dict, *, scope: dict | None, include_company: bool,
+                 audience: str | Iterable[str] | None) -> bool:
+    """Python mirror of ``_scope_filter`` for lexical candidates.
+
+    BM25 hits are filtered BEFORE fusion with the same rules the SQL
+    predicate applies to the vector pool; a test pins that both agree.
+    """
+    normalized = _normalized_scope(scope)
+    if str(row.get("visibility") or "") != "company":
+        return False
+    if str(row.get("erpnext_version") or "") != "16":
+        return False
+    site = normalized.get("site")
+    if site is not None and str(row.get("site") or "") not in ("", site):
+        return False
+    source_types = _scope_source_types(normalized, include_company)
+    if source_types is not None \
+            and str(row.get("source_type") or "") not in source_types:
+        return False
+    audiences = _audience_values(audience)
+    if audiences and str(row.get("audience") or "") not in audiences:
+        return False
+    return True
+
+
+# --- active generation -------------------------------------------------------
+
+@dataclass
+class ActiveIndex:
+    """The serving snapshot: one LanceDB generation table + its BM25 index."""
+
+    generation: str
+    table: Any
+    keyword: "keyword_index.KeywordIndex"
+    manifest: dict = field(default_factory=dict)
+
+
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE: ActiveIndex | None = None
+
+
+def get_active_index() -> ActiveIndex:
+    """Open the active LanceDB generation (fails loud when none is published).
+
+    The snapshot is cached per generation id; a pointer swap or rollback
+    rebuilds it. A revoked generation, or one whose embedding fingerprint
+    does not match the configured embedder, refuses to serve.
+    """
+    global _ACTIVE
+    generation = lancedb_store.active_generation()
+    if generation is None:
+        raise RuntimeError(
+            "No active LanceDB generation is published; build and publish "
+            "one before serving retrieval")
+    # Fail closed even when the snapshot is cached: a generation revoked
+    # after publication must stop serving without a restart.
+    if lancedb_store.is_revoked(generation):
+        raise RuntimeError(
+            f"Active LanceDB generation {generation!r} is revoked; "
+            "serving it is refused")
+    with _ACTIVE_LOCK:
+        if _ACTIVE is not None and _ACTIVE.generation == generation:
+            return _ACTIVE
+        manifest = lancedb_store.read_manifest(generation)
+        stored = manifest.get("embedding_fingerprint") or {}
+        current = get_embedder().fingerprint()
+        if not lancedb_store.fingerprint_compatible(stored, current):
+            raise RuntimeError(
+                f"Active LanceDB generation {generation!r} is incompatible "
+                "with the configured embedding model; a controlled rebuild "
+                "is required")
+        table = lancedb_store.open_generation_table(generation)
+        _ACTIVE = ActiveIndex(
+            generation=generation,
+            table=table,
+            keyword=keyword_index.KeywordIndex.from_lancedb_table(table),
+            manifest=manifest,
+        )
+        return _ACTIVE
+
+
+def invalidate_active_index() -> None:
+    """Drop the serving snapshot (rollback/revocation support)."""
+    global _ACTIVE
+    with _ACTIVE_LOCK:
+        _ACTIVE = None
+
+
+# --- candidate pools ---------------------------------------------------------
+
+def _vector_pool(table, query_vector: list[float], where: str,
+                 limit: int) -> list[dict[str, Any]]:
+    """Filtered cosine vector pool from the active LanceDB table."""
+    if limit <= 0:
+        return []
+    rows = (
+        table.search(query_vector)
+        .distance_type("cosine")
+        .where(where, prefilter=True)
+        .select(list(_SELECT_COLUMNS) + ["_distance"])
+        .limit(limit)
+        .to_list()
+    )
+    pool: list[dict[str, Any]] = []
+    for row in rows:
+        row = dict(row)
+        distance = row.pop("_distance", None)
+        # LanceDB cosine distance = 1 - cosine similarity.
+        score = 0.0 if distance is None else 1.0 - float(distance)
+        pool.append({**row, "vector_score": max(-1.0, min(1.0, score))})
+    return pool
+
+
+def _new_candidate(row: dict, generation: str) -> dict[str, Any]:
+    chunk = {
+        "chunk_id": metadata.chunk_key(row),
+        "text": str(row.get("text") or ""),
+        "doc_id": str(row.get("doc_id") or ""),
+        "document_id": str(row.get("document_id") or ""),
+        "ref_doc_id": str(row.get("ref_doc_id") or ""),
+        "section": str(row.get("section") or ""),
+        "site": str(row.get("site") or ""),
+        "source_type": str(row.get("source_type") or ""),
+        "title": str(row.get("title") or ""),
+        "updated": str(row.get("updated") or ""),
+        "url_or_path": str(row.get("url_or_path") or ""),
+        "visibility": str(row.get("visibility") or ""),
+        "audience": str(row.get("audience") or ""),
+        "erpnext_version": str(row.get("erpnext_version") or ""),
+        "hash": str(row.get("hash") or ""),
+        "generation": generation,
+        "vector_rank": None,
+        "bm25_rank": None,
+        "vector_score": 0.0,
+        "bm25_score": 0.0,
+        "rrf_score": 0.0,
+        "rerank_score": None,
+    }
+    return chunk
+
+
+def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
+          settings: RetrievalSettings) -> list[dict[str, Any]]:
+    """Weighted Reciprocal Rank Fusion of the vector and BM25 pools."""
+    candidates: dict[str, dict[str, Any]] = {}
+    for rank, row in enumerate(vector_rows, start=1):
+        candidate = _new_candidate(row, active.generation)
+        candidate["vector_rank"] = rank
+        candidate["vector_score"] = float(row.get("vector_score") or 0.0)
+        candidate["rrf_score"] = settings.vector_weight / (
+            settings.rrf_k + rank)
+        candidates[candidate["chunk_id"]] = candidate
+
+    for rank, hit in enumerate(bm25_hits, start=1):
+        chunk_id = hit["id"]
+        candidate = candidates.get(chunk_id)
+        if candidate is None:
+            row = dict(active.keyword.row_by_id.get(chunk_id) or {})
+            row["text"] = active.keyword.text_by_id.get(chunk_id, "")
+            candidate = _new_candidate(row, active.generation)
+            candidate["chunk_id"] = chunk_id
+            candidates[chunk_id] = candidate
+        candidate["bm25_rank"] = rank
+        candidate["bm25_score"] = float(hit.get("bm25_score") or 0.0)
+        candidate["rrf_score"] += settings.keyword_weight / (
+            settings.rrf_k + rank)
+
+    return sorted(
+        candidates.values(),
+        key=lambda c: (c["rrf_score"], c["vector_score"]),
+        reverse=True,
+    )
+
+
+# --- confidence --------------------------------------------------------------
+
+def _confidence_evidence(chunks: list[dict[str, Any]], question: str,
+                         settings: RetrievalSettings) -> dict[str, Any]:
+    """Both signals plus the coverage/unseen-term evidence, always computed."""
+    index = get_active_index().keyword
+    cosine = max(
+        (float(chunk.get("vector_score") or 0.0) for chunk in chunks),
+        default=0.0)
+    rerank_scores = [
+        float(chunk["rerank_score"]) for chunk in chunks
+        if chunk.get("rerank_score") is not None
+    ]
+    rerank_top = max(rerank_scores) if rerank_scores else None
+    if settings.confidence_signal == "rerank" and rerank_top is not None:
+        signal = "rerank"
+        score = rerank_top
+        high = settings.confidence_high_rerank
+        low = settings.confidence_low_rerank
+    else:
+        # Cosine is the recorded fallback when reranking did not run (for
+        # example a vector-only probe); the signal name says which was used.
+        signal = "cosine"
+        score = cosine
+        high = settings.confidence_high_cosine
+        low = settings.confidence_low_cosine
+    coverage = max(
+        (index.term_coverage(question, str(chunk.get("text") or ""))
+         for chunk in chunks[:3]),
+        default=0.0,
+    )
+    rare_terms = [
+        term for term in sorted(set(keyword_index.tokenize(question)))
+        if 0 < index.corpus_df(term) <= settings.confidence_rare_term_df_max
+    ]
+    return {
+        "signal": signal,
+        "signal_score": score,
+        "high": high,
+        "low": low,
+        "cosine_score": cosine,
+        "rerank_score": rerank_top,
+        "coverage": coverage,
+        "unseen_terms": index.unseen_query_terms(question),
+        "rare_terms": rare_terms,
+    }
+
+
+def _band(evidence: dict[str, Any],
+          settings: RetrievalSettings) -> str:
+    """Band decision from precomputed evidence (single source of truth)."""
+    score = evidence["signal_score"]
+    if evidence["unseen_terms"] and score < evidence["high"]:
+        # A fabricated feature name appears nowhere in the corpus; only
+        # overwhelming evidence can override one unknown token.
+        return "no_match"
+    if evidence["coverage"] <= settings.confidence_no_match_max_coverage:
+        return "no_match"
+    if score >= evidence["high"]:
+        return "high"
+    if (evidence["cosine_score"] >= settings.confidence_rescue_min_cosine
+            and evidence["coverage"] >= settings.confidence_rescue_min_coverage
+            and not evidence["rare_terms"]):
+        return "high"
+    if score >= evidence["low"]:
+        return "low"
+    return "no_match"
+
+
+def classify_confidence(chunks: list[dict[str, Any]], question: str, *,
+                        settings: RetrievalSettings | None = None,
+                        ) -> str:
+    """Map reranked retrieval results to ``high`` / ``low`` / ``no_match``.
+
+    The primary signal is the reranker score (``confidence_signal``,
+    explicitly decided); cosine is always computed alongside it for the
+    trace. The legacy coverage/unseen-term veto is preserved: a question
+    naming something absent from the entire corpus refuses unless the
+    semantic evidence is overwhelming, and a top-3 whose IDF-weighted term
+    coverage is near zero is keyword-overlap noise, not a match.
+
+    Only ``high`` reaches the generator.
+    """
+    settings = settings or RetrievalSettings()
+    if not chunks:
+        return "no_match"
+    return _band(_confidence_evidence(chunks, question, settings), settings)
+
+
+# --- tracing -----------------------------------------------------------------
+
+def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
+    rerank = chunk.get("rerank_score")
+    return {
+        "rank": rank,
+        "doc_id": chunk.get("doc_id", ""),
+        "section": chunk.get("section", ""),
+        "url_or_path": chunk.get("url_or_path", ""),
+        "source_type": chunk.get("source_type", ""),
+        "vector_rank": chunk.get("vector_rank"),
+        "bm25_rank": chunk.get("bm25_rank"),
+        "vector_score": round(float(chunk.get("vector_score") or 0.0), 6),
+        "bm25_score": round(float(chunk.get("bm25_score") or 0.0), 6),
+        "rrf_score": round(float(chunk.get("rrf_score") or 0.0), 6),
+        "rerank_score": None if rerank is None else round(float(rerank), 6),
+        # Bounded preview, never the full chunk text.
+        "text_preview": str(chunk.get("text") or "")[
+            :config.TRACE_TEXT_PREVIEW_CHARS],
+    }
+
+
+def _build_trace_record(*, question: str, active: ActiveIndex,
+                        settings: RetrievalSettings, scope: dict | None,
+                        where: str, fused: list[dict],
+                        reranked_pool: list[dict], final: list[dict],
+                        confidence: str, evidence: dict,
+                        latency_ms: float) -> dict[str, Any]:
+    return {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "question": question[:500],
+        "generation": active.generation,
+        "settings": asdict(settings),
+        "scope": scope,
+        "filter": where,
+        "candidates": [
+            _trace_candidate(rank, chunk)
+            for rank, chunk in enumerate(
+                fused[:config.TRACE_MAX_CANDIDATES], start=1)
+        ],
+        "rerank_scores": [
+            None if chunk.get("rerank_score") is None
+            else round(float(chunk["rerank_score"]), 6)
+            for chunk in reranked_pool
+        ],
+        "final": [chunk["chunk_id"] for chunk in final],
+        "confidence": confidence,
+        "signal": evidence["signal"],
+        "signal_score": round(float(evidence["signal_score"]), 6),
+        "cosine_score": round(float(evidence["cosine_score"]), 6),
+        "coverage": round(float(evidence["coverage"]), 6),
+        "unseen_terms": list(evidence["unseen_terms"]),
+        "latency_ms": round(latency_ms, 2),
+    }
+
+
+# --- retrieval ---------------------------------------------------------------
+
+def retrieve(question: str, *, scope: dict | None = None,
+             include_company: bool = True,
+             audience: str | Iterable[str] | None = None,
+             k: int | None = None,
+             settings: RetrievalSettings | None = None,
+             trace: dict | None = None) -> list[dict[str, Any]]:
+    """Hybrid retrieve -> fuse -> rerank; returns the final top-k chunks.
+
+    Each result carries the stored metadata plus ``vector_score`` (cosine),
+    ``bm25_score``, ``rrf_score``, ``rerank_score`` and ``generation``.
+
+    ``trace``, when given, is filled in place with the bounded trace record
+    (also appended to the JSONL trace file unless tracing is disabled in
+    ``settings``). The record includes the confidence band, which is
+    computed here with the same deterministic classifier callers use.
+    """
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("retrieve() requires a non-empty question")
+    settings = settings or RetrievalSettings()
+    started = time.perf_counter()
+    active = get_active_index()
+    where = _scope_filter(scope=scope, include_company=include_company,
+                          audience=audience)
+
+    query_vector = get_embedder().encode_query(question)
+    vector_rows = _vector_pool(active.table, query_vector, where,
+                               settings.vector_top_k)
+
+    bm25_hits: list[dict] = []
+    if settings.bm25_top_k and settings.keyword_weight > 0.0:
+        for hit in active.keyword.search(question, settings.bm25_top_k):
+            row = active.keyword.row_by_id.get(hit["id"], {})
+            if _row_matches(row, scope=scope,
+                            include_company=include_company,
+                            audience=audience):
+                bm25_hits.append(hit)
+
+    fused = _fuse(vector_rows, bm25_hits, active, settings)
+
+    pool = fused[:settings.rerank_pool]
+    if settings.rerank_enabled and pool:
+        scores = get_reranker().rerank(
+            question, [chunk["text"] for chunk in pool])
+        for chunk, score in zip(pool, scores):
+            chunk["rerank_score"] = float(score)
+        pool = sorted(
+            pool,
+            key=lambda c: (c["rerank_score"], c["rrf_score"]),
+            reverse=True,
+        )
+
+    top_k = settings.rerank_top_k if k is None else k
+    final = pool[:max(0, top_k)]
+
+    # Confidence is deterministic and cheap: compute it once here so the
+    # trace records the same band the caller will get from
+    # classify_confidence (which reuses _band on the same evidence).
+    evidence = _confidence_evidence(final, question, settings)
+    confidence = _band(evidence, settings)
+    latency_ms = (time.perf_counter() - started) * 1000.0
+
+    if trace is not None or settings.trace_enabled:
+        record = _build_trace_record(
+            question=question, active=active, settings=settings,
+            scope=scope, where=where, fused=fused, reranked_pool=pool,
+            final=final, confidence=confidence, evidence=evidence,
+            latency_ms=latency_ms)
+        if trace is not None:
+            trace.update(record)
+        if settings.trace_enabled:
+            tracing.append_trace(record, settings.trace_dir)
+
+    return final

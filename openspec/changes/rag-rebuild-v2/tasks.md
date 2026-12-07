@@ -59,17 +59,17 @@ the next phase starts.
 
 ## Phase 3 — Retrieval, rerank, tracing
 
-- [ ] 3.1 Hybrid retrieval: ACL-filtered vector pool + BM25 pool + weighted
+- [x] 3.1 Hybrid retrieval: ACL-filtered vector pool + BM25 pool + weighted
       RRF, top-30. Also replace the Chroma-backed retriever imports so
       `service.main` imports cleanly in the rebuild venv (it currently needs
       chromadb, which is not in the lock).
-- [ ] 3.2 Qwen3 reranker top-4 and the reranker-vs-cosine confidence decision
+- [x] 3.2 Qwen3 reranker top-4 and the reranker-vs-cosine confidence decision
       recorded with thresholds.
-- [ ] 3.3 Per-query tracing (chunks, vector/BM25/rerank scores, confidence
+- [x] 3.3 Per-query tracing (chunks, vector/BM25/rerank scores, confidence
       band, latency).
-- [ ] 3.4 LanceDB metadata indexes on `site`, `audience`, `erpnext_version`,
+- [x] 3.4 LanceDB metadata indexes on `site`, `audience`, `erpnext_version`,
       `visibility`.
-- [ ] 3.5 Retrieval/rerank tests and tracing evidence; no dev regression.
+- [x] 3.5 Retrieval/rerank tests and tracing evidence; no dev regression.
 
 ## Phase 4 — Scopes and intent
 

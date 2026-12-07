@@ -91,6 +91,23 @@ def hash_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def chunk_key(row: dict) -> str:
+    """Stable identity of one stored chunk.
+
+    The LanceDB rows carry no synthetic primary key (they are columnar
+    metadata + text + vector), so retrieval correlates vector and BM25
+    candidates by a deterministic digest of the fields that make a chunk
+    unique: ``doc_id``, ``section`` and ``text``. Both the vector pool and
+    ``KeywordIndex.from_lancedb_table`` derive the id the same way, so the
+    same stored row always gets the same key.
+    """
+    if not isinstance(row, dict):
+        raise ValueError("chunk_key expects a row mapping")
+    payload = "\x00".join(
+        str(row.get(field) or "") for field in ("doc_id", "section", "text"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
 def canonical_url(url: str) -> str:
     """Normalize a URL for dedupe.
 

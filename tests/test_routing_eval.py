@@ -71,9 +71,9 @@ class RoutingEvalTest(unittest.TestCase):
             mock.patch.object(
                 orchestrator, "_understand_with_llm",
                 return_value=nlu),
-            mock.patch.object(orchestrator.retriever, "retrieve",
+            mock.patch.object(orchestrator.retrieval, "retrieve",
                               side_effect=fake_retrieve),
-            mock.patch.object(orchestrator.retriever,
+            mock.patch.object(orchestrator.retrieval,
                               "classify_confidence", return_value="high"),
             mock.patch.object(orchestrator.generator, "generate_answer",
                               return_value="Canned grounded answer [1]."),

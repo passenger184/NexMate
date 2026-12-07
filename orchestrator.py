@@ -28,7 +28,7 @@ import time
 from typing import Any
 
 import config
-from rag import generator, retriever
+from rag import generator, retrieval
 from tools import erpnext, explain
 from tools import search as code_search
 
@@ -1288,8 +1288,8 @@ def _handle_question_inner(
     lowered = question.lower()
     scoped = (mode == "developer") and any(
         h in lowered for h in config.PROJECT_SCOPE_HINTS)
-    chunks = retriever.retrieve(question, include_company=scoped, scope=scope)
-    confidence = retriever.classify_confidence(chunks, question)
+    chunks = retrieval.retrieve(question, include_company=scoped, scope=scope)
+    confidence = retrieval.classify_confidence(chunks, question)
     if confidence != "high":
         sources = [] if confidence == "no_match" else [
             {"title": c["title"], "section": c["section"],

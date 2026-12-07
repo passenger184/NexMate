@@ -40,7 +40,7 @@ if not logger.handlers:
 logger.setLevel(logging.INFO)
 
 import config
-from rag import generator, retriever
+from rag import generator, retrieval
 from rag.egress import EgressDenied
 from rag.model_config import ModelConfig
 from rag.providers import ProviderError
@@ -273,9 +273,9 @@ class OrchestrateResponse(BaseModel):
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    # Fail loud at startup if the vector store is missing/unreadable,
-    # rather than serving errors on every request.
-    retriever.get_index()
+    # Fail loud at startup if the active LanceDB generation is
+    # missing/unreadable, rather than serving errors on every request.
+    retrieval.get_active_index()
     yield
 
 
@@ -364,11 +364,11 @@ def ask(req: AskRequest) -> AskResponse:
             search_question = candidate
 
     try:
-        chunks = retriever.retrieve(search_question)
+        chunks = retrieval.retrieve(search_question)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    confidence = retriever.classify_confidence(chunks, search_question)
+    confidence = retrieval.classify_confidence(chunks, search_question)
     answer = (
         NO_ANSWER if confidence in ("no_match", "low")
         else generator.generate_answer(req.question, chunks, history)

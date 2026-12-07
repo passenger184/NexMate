@@ -182,9 +182,9 @@ class HandleQuestionRouting(unittest.TestCase):
                       "score": 0.9, "text": "x"}
         with mock.patch.object(orchestrator, "_understand_with_llm",
                                return_value=dict(self.TASK_NLU)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                return_value=[fake_chunk]), \
-                mock.patch.object(orchestrator.retriever,
+                mock.patch.object(orchestrator.retrieval,
                                   "classify_confidence",
                                   return_value="high"), \
                 mock.patch.object(orchestrator.generator,
@@ -212,9 +212,9 @@ class HandleQuestionRouting(unittest.TestCase):
                       "score": 0.75, "text": "x"}
         with mock.patch.object(orchestrator, "_understand_with_llm",
                                return_value=dict(self.TASK_NLU)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                return_value=[fake_chunk]), \
-                mock.patch.object(orchestrator.retriever,
+                mock.patch.object(orchestrator.retrieval,
                                   "classify_confidence",
                                   return_value="low"), \
                 mock.patch.object(orchestrator.generator,
@@ -303,7 +303,7 @@ class GreetingTest(unittest.TestCase):
     def test_greeting_never_touches_tools_or_llm(self) -> None:
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=AssertionError("LLM called")), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("retriever")), \
                 mock.patch.object(orchestrator.explain,
                                   "locate_and_explain",

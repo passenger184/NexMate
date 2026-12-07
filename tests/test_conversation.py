@@ -29,7 +29,7 @@ def _no_llm_or_tools(testcase):
             orchestrator.generator, "_complete",
             side_effect=AssertionError("unexpected LLM call")),
         mock.patch.object(
-            orchestrator.retriever, "retrieve",
+            orchestrator.retrieval, "retrieve",
             side_effect=AssertionError("unexpected retrieval")),
         mock.patch.object(
             orchestrator.explain, "locate_and_explain",
@@ -75,7 +75,7 @@ class NluConversationalTest(unittest.TestCase):
 
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=fake_complete), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")), \
                 mock.patch.object(orchestrator.explain,
                                   "locate_and_explain",
@@ -112,7 +112,7 @@ class CapabilityTest(unittest.TestCase):
         with mock.patch.object(
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("capability")), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("what can u do")
         self.assertEqual(out["route"], "capability")
@@ -136,7 +136,7 @@ class ClarifyAndScopeTest(unittest.TestCase):
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("clarify", topic="invoices",
                                   confidence=0.6)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("invoices")
         self.assertEqual(out["route"], "clarify")
@@ -148,7 +148,7 @@ class ClarifyAndScopeTest(unittest.TestCase):
         with mock.patch.object(
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("out_of_scope", confidence=0.95)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("tell me a joke")
         self.assertEqual(out["route"], "out_of_scope")
@@ -159,7 +159,7 @@ class ClarifyAndScopeTest(unittest.TestCase):
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("task", topic="invoices",
                                   confidence=0.2)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("invoices??")
         self.assertEqual(out["route"], "clarify")
@@ -188,7 +188,7 @@ class TroubleshootTest(unittest.TestCase):
         with mock.patch.object(
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("troubleshoot", confidence=0.7)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question(
                 "My Sales Invoice won't submit.")
@@ -213,7 +213,7 @@ class DegradedNluTest(unittest.TestCase):
     def test_nlu_failure_without_signal_clarifies(self) -> None:
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=RuntimeError("llm down")), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("invoices")
         self.assertEqual(out["route"], "clarify")
@@ -232,7 +232,7 @@ class DegradedNluTest(unittest.TestCase):
 
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=fake), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("tell me a joke")
         self.assertEqual(out["route"], "out_of_scope")
@@ -259,9 +259,9 @@ class TopicContinuationCondenseTest(unittest.TestCase):
                                   return_value=condensed) as m_cond, \
                 mock.patch.object(orchestrator, "decide_route",
                                   return_value=("rag", "classifier")), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=fake_retrieve), \
-                mock.patch.object(orchestrator.retriever,
+                mock.patch.object(orchestrator.retrieval,
                                   "classify_confidence",
                                   return_value="high"), \
                 mock.patch.object(orchestrator.generator, "generate_answer",
@@ -305,7 +305,7 @@ class TopicContinuationCondenseTest(unittest.TestCase):
                 orchestrator, "_understand_with_llm",
                 return_value=_nlu("conversational", subtype="greeting",
                                   confidence=0.97)), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("hey",
                                                history=list(self.HIST))
@@ -326,7 +326,7 @@ class NluTimeoutTest(unittest.TestCase):
 
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=fake_complete), \
-                mock.patch.object(orchestrator.retriever, "retrieve",
+                mock.patch.object(orchestrator.retrieval, "retrieve",
                                   side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question("tell me a joke")
         self.assertEqual(out["route"], "out_of_scope")

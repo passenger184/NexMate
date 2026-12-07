@@ -54,10 +54,10 @@ def _rag_stubs(stack, calls):
         orchestrator.generator, "_complete",
         return_value='{"route": "rag"}'))
     stack.enter_context(mock.patch.object(
-        orchestrator.retriever, "retrieve",
+        orchestrator.retrieval, "retrieve",
         return_value=[_fake_chunk()]))
     stack.enter_context(mock.patch.object(
-        orchestrator.retriever, "classify_confidence",
+        orchestrator.retrieval, "classify_confidence",
         return_value="high"))
     stack.enter_context(mock.patch.object(
         orchestrator.generator, "generate_answer",
@@ -98,7 +98,7 @@ class CompleteInterrogativeTest(unittest.TestCase):
                         orchestrator, "_understand_with_llm",
                         return_value=_clarify_nlu(topic=text)), \
                      mock.patch.object(
-                         orchestrator.retriever, "retrieve",
+                         orchestrator.retrieval, "retrieve",
                          side_effect=AssertionError("RAG ran")):
                     out = orchestrator.handle_question(text)
                 self.assertEqual(out["route"], "clarify")
@@ -163,7 +163,7 @@ class ClarifyFollowupTest(unittest.TestCase):
                     context_dependency="follows_topic")), \
              mock.patch.object(orchestrator.generator, "condense_followup",
                                return_value=None), \
-             mock.patch.object(orchestrator.retriever, "retrieve",
+             mock.patch.object(orchestrator.retrieval, "retrieve",
                                side_effect=AssertionError("RAG ran")):
             out = orchestrator.handle_question(
                 "what about purchase invoices?",
@@ -208,7 +208,7 @@ class DegradedHowtoTest(unittest.TestCase):
              mock.patch.object(orchestrator.generator, "generate_answer",
                                side_effect=AssertionError(
                                    "generation attempted while down")), \
-             mock.patch.object(orchestrator.retriever, "retrieve",
+             mock.patch.object(orchestrator.retrieval, "retrieve",
                                side_effect=AssertionError(
                                    "retrieval attempted while down")):
             out = orchestrator.handle_question(

@@ -158,6 +158,23 @@ EMBED_DIM = 1024        # native 1024; 512 truncates via SentenceTransformer
 EMBED_BATCH_SIZE = 8   # small batches: the reranker shares the 6 GB GPU
 EMBED_DEVICE = "cuda"   # GPU only: the rebuild never falls back to CPU
 
+# --- RAG rebuild reranker (rag-rebuild-v2 Phase 3) --------------------------
+# Cross-encoder that rescoring the fused candidate pool. Same 6 GB GPU as the
+# embedder: fp16, tiny batches, and a bounded pair length so long chunks
+# cannot blow up attention memory.
+QWEN_RERANKER_MODEL = "Qwen/Qwen3-Reranker-0.6B"
+RERANK_DEVICE = "cuda"    # GPU only: the rebuild never falls back to CPU
+RERANK_BATCH_SIZE = 4
+RERANK_MAX_LENGTH = 1024  # tokens per (query, passage) pair, truncation cap
+
+# --- RAG rebuild query tracing (rag-rebuild-v2 Phase 3) --------------------
+# One bounded JSONL record per query (top-30 candidates, scores, confidence,
+# latency). Under data/ so it is gitignored; tests point settings.trace_dir
+# at a temporary directory or disable tracing entirely.
+TRACE_DIR = DATA_DIR / "traces"
+TRACE_MAX_CANDIDATES = 30
+TRACE_TEXT_PREVIEW_CHARS = 200
+
 # --- Retrieval -----------------------------------------------------------
 # Manual testing against EVALUATION.md questions (2026-08-23, v3 index):
 # k=5 missed relevant pages that sat at ranks 6-7 ("create a custom app",

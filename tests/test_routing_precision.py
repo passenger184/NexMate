@@ -129,9 +129,9 @@ class LiveVerdictReplayTest(unittest.TestCase):
                               side_effect=fail_erpnext),
             mock.patch.object(orchestrator.erpnext, "list_documents",
                               side_effect=fail_erpnext),
-            mock.patch.object(orchestrator.retriever, "retrieve",
+            mock.patch.object(orchestrator.retrieval, "retrieve",
                               return_value=[_fake_chunk()]),
-            mock.patch.object(orchestrator.retriever,
+            mock.patch.object(orchestrator.retrieval,
                               "classify_confidence", return_value="high"),
             mock.patch.object(orchestrator.generator, "generate_answer",
                               return_value="Canned grounded answer [1]."),
@@ -193,7 +193,7 @@ class BareFragmentGuardTest(unittest.TestCase):
                         return_value=_task_nlu(topic=text,
                                                confidence=0.9)), \
                      mock.patch.object(
-                         orchestrator.retriever, "retrieve",
+                         orchestrator.retrieval, "retrieve",
                          side_effect=AssertionError("RAG ran")), \
                      mock.patch.object(
                          orchestrator.explain, "locate_and_explain",
