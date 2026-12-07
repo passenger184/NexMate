@@ -272,21 +272,40 @@ class IngestEndpointTest(_KnowledgeTestBase):
         self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-a"), 2)
         self.assertEqual(lancedb_store.count_by_doc_id(child, "doc-b"), 1)
 
-    def test_ingest_accepts_code_chunks_as_is(self) -> None:
+    def test_ingest_chunks_code_at_symbol_boundaries(self) -> None:
         self._publish_base()
-        code = "def add(a, b):\n    return a + b\n"
+        code = ("def add(a, b):\n    return a + b\n\n\n"
+                "def sub(a, b):\n    return a - b\n")
         response = self._ingest([{
             "text": code,
-            "metadata": make_meta("doc-code", source_type="code",
-                                  symbol="add", lang="python", section="add"),
+            # A caller-provided symbol is file-level; the chunker's per-chunk
+            # symbol must win. The doc_id is the code path, so its .py suffix
+            # selects the Python symbol chunker.
+            "metadata": make_meta("src/tools.py", source_type="code",
+                                  symbol="file", lang="python"),
         }])
         self.assertEqual(response.status_code, 200, response.text)
         child = self._table(response.json()["generation"]).to_arrow().to_pylist()
-        stored = [row for row in child if row["doc_id"] == "doc-code"]
-        self.assertEqual(len(stored), 1)
-        self.assertEqual(stored[0]["text"], code)
-        self.assertEqual(stored[0]["symbol"], "add")
-        self.assertEqual(stored[0]["lang"], "python")
+        stored = [row for row in child if row["doc_id"] == "src/tools.py"]
+        self.assertEqual(sorted(row["section"] for row in stored),
+                         ["add", "sub"])
+        self.assertEqual(sorted(row["symbol"] for row in stored),
+                         ["add", "sub"])
+        self.assertTrue(all(row["lang"] == "python" for row in stored))
+        self.assertTrue(all(row["file"] == "src/tools.py" for row in stored))
+        by_symbol = {row["symbol"]: row["text"] for row in stored}
+        self.assertIn("return a + b", by_symbol["add"])
+        self.assertIn("return a - b", by_symbol["sub"])
+
+    def test_ingest_oversize_code_text_is_413(self) -> None:
+        self._publish_base()
+        with mock.patch.object(knowledge, "MAX_CODE_TEXT_BYTES", 10):
+            response = self._ingest([{
+                "text": "def add(a, b):\n    return a + b\n",
+                "metadata": make_meta("doc-code", source_type="code"),
+            }])
+        self._assert_error(response, 413, "code_document_too_large")
+        self.assertEqual(len(self._manifests()), 1)
 
     def test_ingest_refuses_personal_rows(self) -> None:
         self._publish_base()
@@ -300,6 +319,61 @@ class IngestEndpointTest(_KnowledgeTestBase):
         self.assertEqual((self.generations_dir / "active.json").read_bytes(),
                          pointer)
         self.assertEqual(len(self._manifests()), 1)
+
+    def test_ingest_company_doc_requires_a_site(self) -> None:
+        self._publish_base()
+        self._assert_error(
+            self._ingest([{
+                "text": _BODY,
+                "metadata": make_meta("doc-company",
+                                      source_type="company_doc", site=""),
+            }]),
+            422, "company_site_required")
+
+    def test_ingest_code_requires_a_site(self) -> None:
+        self._publish_base()
+        self._assert_error(
+            self._ingest([{
+                "text": "def add(a, b):\n    return a + b\n",
+                "metadata": make_meta("doc-code", source_type="code", site=""),
+            }]),
+            422, "company_site_required")
+
+    def test_ingest_company_site_must_match_the_configured_site(self) -> None:
+        self._publish_base()
+        with mock.patch.object(config, "NEXMATE_FRAPPE_SITE", "frontend"):
+            response = self._ingest([{
+                "text": _BODY,
+                "metadata": make_meta("doc-company",
+                                      source_type="company_doc",
+                                      site="other-site"),
+            }])
+        self._assert_error(response, 422, "company_site_mismatch")
+
+    def test_ingest_company_site_matching_the_configured_site(self) -> None:
+        self._publish_base()
+        with mock.patch.object(config, "NEXMATE_FRAPPE_SITE", "frontend"):
+            response = self._ingest([{
+                "text": _BODY,
+                "metadata": make_meta("doc-company",
+                                      source_type="company_doc"),
+            }])
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_ingest_public_docs_may_keep_an_empty_site(self) -> None:
+        self._publish_base()
+        response = self._ingest([{
+            "text": _BODY, "metadata": make_meta("doc-public", site="")}])
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_ingest_session_id_is_refused_in_company_rows(self) -> None:
+        self._publish_base()
+        self._assert_error(
+            self._ingest([{
+                "text": _BODY,
+                "metadata": make_meta("doc-a", session_id="sess-1"),
+            }]),
+            422, "session_id_not_allowed")
 
     def test_ingest_empty_payload_is_422(self) -> None:
         for payload in ({}, {"documents": []}):
@@ -384,6 +458,92 @@ class ReindexEndpointTest(_KnowledgeTestBase):
             self.client.post("/knowledge/reindex", json={
                 "doc_id": "missing-doc"}),
             404, "document_not_found")
+
+
+class SourcesEndpointTest(_KnowledgeTestBase):
+    def test_aggregates_rows_per_doc_id(self) -> None:
+        self._publish_base()
+        response = self.client.get("/knowledge/sources")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["generation"], "gen-base")
+        self.assertEqual(body["total"], 2)
+        self.assertEqual([source["doc_id"] for source in body["sources"]],
+                         ["doc-a", "doc-b"])
+        by_id = {source["doc_id"]: source for source in body["sources"]}
+        self.assertEqual(by_id["doc-a"]["chunks"], 2)
+        self.assertEqual(by_id["doc-b"]["chunks"], 1)
+        self.assertEqual(by_id["doc-a"]["source_type"], "erpnext_docs")
+        self.assertEqual(by_id["doc-a"]["site"], "frontend")
+        self.assertEqual(by_id["doc-a"]["visibility"], "company")
+        self.assertEqual(by_id["doc-a"]["audience"], "both")
+        self.assertEqual(by_id["doc-a"]["erpnext_version"], "16")
+        self.assertEqual(by_id["doc-a"]["hash"],
+                         metadata.hash_text("chunk text"))
+
+    def test_pagination_and_bounds(self) -> None:
+        self._publish_base()
+        page = self.client.get(
+            "/knowledge/sources?limit=1&offset=1").json()
+        self.assertEqual(page["total"], 2)
+        self.assertEqual([source["doc_id"] for source in page["sources"]],
+                         ["doc-b"])
+        for query in ("limit=0", "limit=501", "offset=-1"):
+            with self.subTest(query=query):
+                self._assert_error(
+                    self.client.get(f"/knowledge/sources?{query}"),
+                    422, "invalid_bounds")
+
+    def test_without_active_generation_is_503(self) -> None:
+        self._assert_error(self.client.get("/knowledge/sources"),
+                           503, "no_active_generation")
+
+
+class ChunksEndpointTest(_KnowledgeTestBase):
+    def test_previews_are_truncated_to_400_chars(self) -> None:
+        self._publish_base(rows=[
+            make_row("doc-a", "x" * 500, section="S1"),
+            make_row("doc-a", "short", section="S2"),
+        ])
+        response = self.client.get("/knowledge/chunks?doc_id=doc-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["doc_id"], "doc-a")
+        self.assertEqual(body["total"], 2)
+        by_section = {chunk["section"]: chunk for chunk in body["chunks"]}
+        self.assertEqual(len(by_section["S1"]["preview"]), 400)
+        self.assertEqual(by_section["S2"]["preview"], "short")
+        self.assertEqual(by_section["S1"]["url_or_path"],
+                         "https://docs.frappe.io/doc-a")
+
+    def test_limit_and_bounds(self) -> None:
+        self._publish_base()
+        body = self.client.get(
+            "/knowledge/chunks?doc_id=doc-a&limit=1").json()
+        self.assertEqual(body["total"], 2)
+        self.assertEqual(len(body["chunks"]), 1)
+        for query in ("doc_id=doc-a&limit=0", "doc_id=doc-a&limit=101"):
+            with self.subTest(query=query):
+                self._assert_error(
+                    self.client.get(f"/knowledge/chunks?{query}"),
+                    422, "invalid_bounds")
+
+    def test_unknown_doc_id_is_404(self) -> None:
+        self._publish_base()
+        self._assert_error(
+            self.client.get("/knowledge/chunks?doc_id=nope"),
+            404, "document_not_found")
+
+    def test_blank_doc_id_is_422(self) -> None:
+        self._publish_base()
+        self._assert_error(
+            self.client.get("/knowledge/chunks?doc_id=%20"),
+            422, "invalid_doc_id")
+
+    def test_without_active_generation_is_503(self) -> None:
+        self._assert_error(
+            self.client.get("/knowledge/chunks?doc_id=doc-a"),
+            503, "no_active_generation")
 
 
 class ParentGenerationTest(_KnowledgeTestBase):

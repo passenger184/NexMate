@@ -23,13 +23,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Mapping
 
 import config
-from ingestion.chunking import chunk_markdown
+from ingestion.chunking import STATS_KEYS, chunk_markdown, count_tokens
 from rag import lancedb_store, metadata
 from rag.embedder import get_embedder
 
@@ -201,6 +203,47 @@ def load_repo_docs(repo_root: Path, *, site: str) -> list[SourceDocument]:
 # --------------------------------------------------------------------------
 
 
+def _percentile(ordered: list[int], fraction: float) -> float:
+    """Linear-interpolated percentile of an already sorted list."""
+    if not ordered:
+        return 0.0
+    if len(ordered) == 1:
+        return float(ordered[0])
+    position = fraction * (len(ordered) - 1)
+    lower = int(math.floor(position))
+    upper = int(math.ceil(position))
+    if lower == upper:
+        return float(ordered[lower])
+    weight = position - lower
+    return ordered[lower] * (1 - weight) + ordered[upper] * weight
+
+
+def token_distribution(rows: list[dict]) -> dict:
+    """Token min/median/p95/max over the chunks of one build."""
+    tokens = sorted(count_tokens(str(row.get("text") or "")) for row in rows)
+    if not tokens:
+        return {"min": 0, "median": 0, "p95": 0, "max": 0}
+    return {
+        "min": tokens[0],
+        "median": round(_percentile(tokens, 0.5), 1),
+        "p95": round(_percentile(tokens, 0.95), 1),
+        "max": tokens[-1],
+    }
+
+
+def format_chunk_summary(stats: Mapping) -> str:
+    """One-line build summary: chunk count, token spread, atomic/stub counts."""
+    tokens = stats.get("tokens") or {}
+    return (
+        f"Chunk stats: {int(stats.get('chunks') or 0)} chunks, "
+        f"tokens min={tokens.get('min', 0)} "
+        f"median={tokens.get('median', 0)} "
+        f"p95={tokens.get('p95', 0)} max={tokens.get('max', 0)}, "
+        f"oversize_atomic={int(stats.get('oversize_atomic') or 0)}, "
+        f"dropped_stubs={int(stats.get('dropped_stubs') or 0)}"
+    )
+
+
 def build_rows(
     sources: list[SourceDocument],
     *,
@@ -209,6 +252,7 @@ def build_rows(
     min_chars: int = 50,
     embedder=None,
     skipped: list[tuple[str, str]] | None = None,
+    stats: dict | None = None,
 ) -> list[dict]:
     """Chunk every source, embed the chunks and validate each row.
 
@@ -216,6 +260,11 @@ def build_rows(
     below the stub threshold) is reported through ``skipped`` and excluded
     from the generation; a corpus that yields no rows at all fails loud. A
     silently partial generation is never published.
+
+    When ``stats`` is given it is filled with the aggregated chunker counters
+    (documents/sections/chunks/atomic_blocks/oversize_atomic/dropped_stubs)
+    and the token distribution (min/median/p95/max) of the emitted rows, so
+    oversized atomic tables/fences are reported, never silently accepted.
     """
     sources = list(sources)
     if not sources:
@@ -223,6 +272,7 @@ def build_rows(
     embedder = embedder or get_embedder()
 
     rows: list[dict] = []
+    chunk_stats: dict = {key: 0 for key in STATS_KEYS}
     for source in sources:
         if not isinstance(source.text, str) or not source.text.strip():
             if skipped is not None:
@@ -230,6 +280,7 @@ def build_rows(
             continue
         base = dict(source.metadata)
         base["hash"] = metadata.hash_text(source.text)
+        document_stats: dict = {}
         try:
             chunks = chunk_markdown(
                 source.text,
@@ -237,12 +288,15 @@ def build_rows(
                 chunk_size_tokens=chunk_size,
                 overlap_tokens=overlap,
                 min_chars=min_chars,
+                stats=document_stats,
             )
         except ValueError as exc:
             # Empty document / front-matter-only page: exclude it loudly.
             if skipped is not None:
                 skipped.append((source.doc_id, str(exc)))
             continue
+        for key, value in document_stats.items():
+            chunk_stats[key] = chunk_stats.get(key, 0) + value
         if not chunks:
             if skipped is not None:
                 skipped.append((source.doc_id, "no chunks above the stub floor"))
@@ -264,6 +318,9 @@ def build_rows(
             f"embedder returned {len(vectors)} vectors for {len(rows)} chunks")
     for row, vector in zip(rows, vectors):
         row["vector"] = vector
+    if stats is not None:
+        stats.update({**chunk_stats, "tokens": token_distribution(rows)})
+        print(format_chunk_summary(stats))
     return rows
 
 
@@ -305,7 +362,9 @@ def build_generation(
     embedder = get_embedder()
     fingerprint = embedder.fingerprint()
     skipped: list[tuple[str, str]] = []
-    rows = build_rows(sources, embedder=embedder, skipped=skipped)
+    chunk_stats: dict = {}
+    rows = build_rows(sources, embedder=embedder, skipped=skipped,
+                      stats=chunk_stats)
     if skipped:
         print(f"Skipped {len(skipped)} empty source(s) (fail-loud list):")
         for doc_id, reason in skipped[:20]:
@@ -328,6 +387,7 @@ def build_generation(
         fingerprint=fingerprint,
         sources=source_roots,
         counts=counts,
+        extra={"chunk_stats": chunk_stats},
     )
     table = lancedb_store.open_generation_table(gen_id)
     lancedb_store.create_metadata_indexes(table)

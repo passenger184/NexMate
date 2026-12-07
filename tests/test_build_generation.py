@@ -9,6 +9,8 @@ integration smoke at the bottom uses the real embedder and is skipped when
 CUDA or the cached Qwen3 model is unavailable.
 """
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -363,6 +365,48 @@ class BuildGenerationTest(_FakeEmbedderTestBase):
 
         self.assertIsNone(lancedb_store.active_generation())
         self.assertTrue(lancedb_store.manifest_path("gen-cli").exists())
+
+
+class ChunkStatsTest(_FakeEmbedderTestBase):
+    def test_build_rows_reports_oversize_atomics_and_token_distribution(
+            self) -> None:
+        fence = "\n".join(f"print('line {index}')" for index in range(200))
+        self.write_raw("erpnext/big.md", _page(
+            f"# Big\n\n```python\n{fence}\n```\n",
+            url="https://docs.frappe.io/erpnext/big"))
+        sources = bg.load_markdown_sources(self.raw, site="")
+
+        stats: dict = {}
+        rows = bg.build_rows(sources, embedder=self.embedder, stats=stats)
+
+        self.assertTrue(rows)
+        self.assertEqual(stats["chunks"], len(rows))
+        self.assertGreaterEqual(stats["oversize_atomic"], 1)
+        tokens = stats["tokens"]
+        self.assertEqual(
+            tokens["max"], max(bg.count_tokens(row["text"]) for row in rows))
+        self.assertLessEqual(tokens["min"], tokens["median"])
+        self.assertLessEqual(tokens["median"], tokens["p95"])
+        self.assertLessEqual(tokens["p95"], tokens["max"])
+
+    def test_build_generation_prints_and_persists_the_distribution(self) -> None:
+        self.write_raw("erpnext/stock.md", _page(
+            _BODY, url="https://docs.frappe.io/erpnext/stock", title="Stock"))
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            manifest = bg.build_generation(site="frontend", gen_id="gen-stats")
+
+        printed = out.getvalue()
+        self.assertIn("Chunk stats:", printed)
+        self.assertIn("oversize_atomic=", printed)
+        self.assertIn("dropped_stubs=", printed)
+        stats = manifest["chunk_stats"]
+        self.assertEqual(stats["chunks"], manifest["rows"])
+        self.assertEqual(set(stats["tokens"]),
+                         {"min", "median", "p95", "max"})
+        self.assertEqual(
+            lancedb_store.read_manifest("gen-stats")["chunk_stats"], stats)
 
 
 def _cuda_and_model_available() -> bool:

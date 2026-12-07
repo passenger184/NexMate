@@ -14,7 +14,9 @@ mismatched index fails loud instead of serving silently corrupted ranking.
 
 from __future__ import annotations
 
+import os
 import threading
+from pathlib import Path
 from typing import Iterable
 
 import config
@@ -28,6 +30,48 @@ _SUPPORTED_DIMS = (1024, 512)
 
 _SINGLETON_LOCK = threading.Lock()
 _EMBEDDER: "Qwen3Embedder | None" = None
+
+
+def _hub_cache_dir() -> Path:
+    """Hugging Face hub cache directory, honouring its environment overrides."""
+    for variable in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        value = os.environ.get(variable)
+        if value:
+            return Path(value)
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        return Path(hf_home) / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def cached_model_revision(
+        model_name: str = config.QWEN_EMBEDDING_MODEL) -> str:
+    """Revision of the cached HF model, or ``"unknown"`` when not cached.
+
+    A Hugging Face snapshot directory is named by the immutable revision, so
+    the cached copy's revision is that directory name (``refs/main`` names
+    the one a by-name load resolves to when several exist). Recording it in
+    the fingerprint lets a changed upstream revision refuse publication
+    instead of silently re-ranking with different weights.
+    """
+    repo_dir = _hub_cache_dir() / (
+        "models--" + str(model_name).replace("/", "--"))
+    snapshots = repo_dir / "snapshots"
+    if not snapshots.is_dir():
+        return "unknown"
+    revisions = sorted(
+        entry.name for entry in snapshots.iterdir() if entry.is_dir())
+    if not revisions:
+        return "unknown"
+    main_ref = repo_dir / "refs" / "main"
+    if main_ref.is_file():
+        try:
+            ref = main_ref.read_text(encoding="utf-8").strip()
+        except OSError:
+            ref = ""
+        if ref in revisions:
+            return ref
+    return revisions[0]
 
 
 def get_embedder() -> "Qwen3Embedder":
@@ -111,7 +155,7 @@ class Qwen3Embedder:
         return lancedb_store.embedding_fingerprint(
             model_name=config.QWEN_EMBEDDING_MODEL,
             dimensions=config.EMBED_DIM,
-            revision="unknown",
+            revision=cached_model_revision(),
             query_instruction=QUERY_INSTRUCTION,
             normalize=True,
         )

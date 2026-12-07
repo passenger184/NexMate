@@ -26,7 +26,8 @@ import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from ingestion.chunking import chunk_markdown
+import config
+from ingestion.chunking import chunk_code, chunk_markdown
 from rag import lancedb_store, metadata
 from rag.embedder import get_embedder
 
@@ -40,12 +41,28 @@ MAX_DOC_ID_CHARS = 2048
 MAX_METADATA_FIELDS = 40
 MAX_METADATA_KEY_CHARS = 128
 MAX_METADATA_VALUE_CHARS = 8192
+# Code documents are chunked at symbol boundaries; bound the raw file so one
+# request cannot hand the chunker an unbounded source.
+MAX_CODE_TEXT_BYTES = 2 * 1024 * 1024
 
 # Markdown chunking for ingested documents (Phase 2 defaults; the evaluation
 # sweeps tune these through recorded configuration, never per request).
 CHUNK_SIZE_TOKENS = 500
 CHUNK_OVERLAP_TOKENS = 50
 MIN_CHUNK_CHARS = 50
+# Code chunking budget (RAG_REBUILD_SPEC.md §4: symbol chunks, 100-400 tokens).
+CODE_CHUNK_MAX_TOKENS = 400
+
+# --- read-endpoint bounds -----------------------------------------------------
+DEFAULT_SOURCES_LIMIT = 100
+MAX_SOURCES_LIMIT = 500
+DEFAULT_CHUNKS_LIMIT = 20
+MAX_CHUNKS_LIMIT = 100
+CHUNK_PREVIEW_CHARS = 400
+
+# Source types that are site-bound company knowledge (§3C). Public docs may
+# keep an empty site; company docs and code always name their owning site.
+COMPANY_SITE_SOURCE_TYPES = frozenset({"company_doc", "code"})
 
 # One company-table mutation at a time: clone -> publish reads the active
 # pointer and swaps it, so concurrent mutations in this process must not lose
@@ -100,6 +117,35 @@ class IngestResponse(BaseModel):
     generation: str
     rows: int
     counts: dict[str, int]
+
+
+class SourceSummary(BaseModel):
+    doc_id: str
+    source_type: str
+    site: str
+    visibility: str
+    audience: str
+    erpnext_version: str
+    chunks: int
+    hash: str
+
+
+class SourcesResponse(BaseModel):
+    generation: str
+    total: int
+    sources: list[SourceSummary]
+
+
+class ChunkPreview(BaseModel):
+    section: str
+    url_or_path: str
+    preview: str
+
+
+class ChunksResponse(BaseModel):
+    doc_id: str
+    total: int
+    chunks: list[ChunkPreview]
 
 
 # --- generation helpers -------------------------------------------------------
@@ -177,11 +223,29 @@ def _site_scope(table) -> list[str]:
 # --- document validation and row building ------------------------------------
 
 def _validated_metadata(meta: dict) -> dict:
-    """Bound-check caller metadata; personal rows belong to the other scope."""
+    """Bound-check caller metadata and enforce the company-scope contract.
+
+    Personal rows belong to the per-session personal scope (Phase 4), so they
+    are refused here (RAG_REBUILD_SPEC.md §3C). Company rows are site-bound:
+    a non-empty site that equals ``config.NEXMATE_FRAPPE_SITE`` when that is
+    configured. Public docs may keep an empty site. A ``session_id`` is a
+    personal-scope marker and is refused in the company table.
+    """
     result = dict(meta)
     if result.get("visibility") == "personal":
         raise HTTPException(
             status_code=422, detail="personal_scope_not_supported")
+    if result.get("session_id") not in (None, ""):
+        raise HTTPException(status_code=422, detail="session_id_not_allowed")
+    if result.get("source_type") in COMPANY_SITE_SOURCE_TYPES:
+        site = result.get("site")
+        if not isinstance(site, str) or not site.strip():
+            raise HTTPException(
+                status_code=422, detail="company_site_required")
+        configured = config.NEXMATE_FRAPPE_SITE
+        if configured and site != configured:
+            raise HTTPException(
+                status_code=422, detail="company_site_mismatch")
     if len(result) > MAX_METADATA_FIELDS:
         raise HTTPException(status_code=422, detail="invalid_metadata")
     for key, value in result.items():
@@ -194,15 +258,25 @@ def _validated_metadata(meta: dict) -> dict:
     return result
 
 
-def _code_row(text: str, meta: dict) -> dict:
-    """Code arrives already symbol-chunked: accepted as-is, one row.
+def _code_chunk_rows(text: str, meta: dict, doc_id: str) -> list[dict]:
+    """Symbol-per-chunk rows for a code document (never one row per file).
 
-    A code document without an explicit section falls back to its symbol so
-    the metadata contract (every chunk traces to a section) still holds.
+    The chunker owns ``symbol``/``file``/``lang`` per chunk; ``section`` is the
+    symbol (``"(module)"`` for module-level spans) so every row still traces to
+    a section. The raw file is bounded before chunking.
     """
-    row = {**meta, "text": text}
-    row["section"] = str(meta.get("section") or meta.get("symbol") or "(module)")
-    return row
+    if len(text.encode("utf-8")) > MAX_CODE_TEXT_BYTES:
+        raise HTTPException(status_code=413, detail="code_document_too_large")
+    try:
+        chunks = chunk_code(text, path=doc_id, max_tokens=CODE_CHUNK_MAX_TOKENS)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid_document") from exc
+    rows = []
+    for chunk in chunks:
+        row = {**meta, **chunk}
+        row["section"] = str(chunk.get("symbol") or "(module)")
+        rows.append(row)
+    return rows
 
 
 def _rows_for_documents(
@@ -228,7 +302,7 @@ def _rows_for_documents(
             "hash": metadata.hash_text(document.text),
         }
         if meta.get("source_type") == "code":
-            chunk_rows = [_code_row(document.text, meta)]
+            chunk_rows = _code_chunk_rows(document.text, meta, doc_id)
         else:
             try:
                 chunk_rows = chunk_markdown(
@@ -348,11 +422,15 @@ def knowledge_ingest(req: IngestRequest) -> IngestResponse:
 
 @router.post("/reindex", response_model=IngestResponse)
 def knowledge_reindex(req: ReindexRequest) -> IngestResponse:
-    """Re-embed one document's stored chunks with the current embedding config.
+    """Re-embed one document's stored chunks with the CURRENT configuration.
 
     Needs only the doc_id: the text and metadata are read back from the active
-    generation, re-embedded (for example after an embedding change) and
-    published as a new generation. The active generation is never mutated.
+    generation and re-embedded with the embedding configuration loaded right
+    now (for example after a local model-cache repair). It never migrates a
+    generation to a different embedding configuration: a changed embedding
+    model, dimension, metric, query instruction or normalization is refused
+    by the fingerprint guard with 409 (embedding_fingerprint_mismatch) before
+    anything is staged. The active generation is never mutated.
     """
     if not req.doc_id.strip():
         raise HTTPException(status_code=422, detail="invalid_doc_id")
@@ -390,3 +468,88 @@ def knowledge_reindex(req: ReindexRequest) -> IngestResponse:
         counts={str(key): int(value)
                 for key, value in (manifest.get("counts") or {}).items()},
     )
+
+
+# --- read endpoints for the registry dashboard ---------------------------------
+
+@router.get("/sources", response_model=SourcesResponse)
+def knowledge_sources(
+        limit: int = DEFAULT_SOURCES_LIMIT,
+        offset: int = 0) -> SourcesResponse:
+    """Company knowledge sources aggregated per doc_id from the active table.
+
+    One entry per doc_id (chunks = its row count; hash = the source hash its
+    rows share), ordered by doc_id and paginated by ``offset``/``limit``.
+    """
+    if limit < 1 or limit > MAX_SOURCES_LIMIT or offset < 0:
+        raise HTTPException(status_code=422, detail="invalid_bounds")
+    active = _active_generation()
+    if active is None:
+        raise HTTPException(status_code=503, detail="no_active_generation")
+    try:
+        table = lancedb_store.open_generation_table(active)
+        arrow = table.to_lance().to_table(columns=[
+            "doc_id", "source_type", "site", "visibility", "audience",
+            "erpnext_version", "hash"])
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="generation_unavailable") from exc
+
+    aggregated: dict[str, SourceSummary] = {}
+    for row in arrow.to_pylist():
+        doc_id = str(row.get("doc_id") or "")
+        if not doc_id:
+            continue
+        entry = aggregated.get(doc_id)
+        if entry is None:
+            entry = SourceSummary(
+                doc_id=doc_id,
+                source_type=str(row.get("source_type") or ""),
+                site=str(row.get("site") or ""),
+                visibility=str(row.get("visibility") or ""),
+                audience=str(row.get("audience") or ""),
+                erpnext_version=str(row.get("erpnext_version") or ""),
+                chunks=0,
+                hash=str(row.get("hash") or ""),
+            )
+            aggregated[doc_id] = entry
+        entry.chunks += 1
+
+    ordered = [aggregated[key] for key in sorted(aggregated)]
+    return SourcesResponse(
+        generation=active,
+        total=len(ordered),
+        sources=ordered[offset:offset + limit],
+    )
+
+
+@router.get("/chunks", response_model=ChunksResponse)
+def knowledge_chunks(
+        doc_id: str = "",
+        limit: int = DEFAULT_CHUNKS_LIMIT) -> ChunksResponse:
+    """First ``limit`` stored chunks of one source, previewed for the dashboard."""
+    if not doc_id.strip():
+        raise HTTPException(status_code=422, detail="invalid_doc_id")
+    if limit < 1 or limit > MAX_CHUNKS_LIMIT:
+        raise HTTPException(status_code=422, detail="invalid_bounds")
+    active = _active_generation()
+    if active is None:
+        raise HTTPException(status_code=503, detail="no_active_generation")
+    try:
+        table = lancedb_store.open_generation_table(active)
+        rows = lancedb_store.rows_for_doc_id(table, doc_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="generation_unavailable") from exc
+    if not rows:
+        raise HTTPException(status_code=404, detail="document_not_found")
+    return ChunksResponse(
+        doc_id=doc_id,
+        total=len(rows),
+        chunks=[ChunkPreview(
+            section=str(row.get("section") or ""),
+            url_or_path=str(row.get("url_or_path") or ""),
+            preview=str(row.get("text") or "")[:CHUNK_PREVIEW_CHARS],
+        ) for row in rows[:limit]],
+    )
+

@@ -7,7 +7,10 @@ No GPU and no model download: SentenceTransformer is mocked and fake vectors
 are returned. `torch` itself is a lightweight import (the venv already has it).
 """
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import torch
@@ -51,7 +54,10 @@ class FingerprintTest(unittest.TestCase):
         fingerprint = embedder.Qwen3Embedder().fingerprint()
         self.assertEqual(fingerprint["model"], config.QWEN_EMBEDDING_MODEL)
         self.assertEqual(fingerprint["dimensions"], config.EMBED_DIM)
-        self.assertEqual(fingerprint["revision"], "unknown")
+        # "unknown" only when no snapshot is cached; a real snapshot revision
+        # is the directory name (tested below with a fake cache).
+        self.assertIsInstance(fingerprint["revision"], str)
+        self.assertTrue(fingerprint["revision"])
         self.assertEqual(fingerprint["metric"], "cosine")
         self.assertEqual(fingerprint["query_instruction"],
                          embedder.QUERY_INSTRUCTION)
@@ -63,6 +69,48 @@ class FingerprintTest(unittest.TestCase):
         first["dimensions"] = 1
         self.assertEqual(instance.fingerprint()["dimensions"],
                          config.EMBED_DIM)
+
+
+class CachedRevisionTest(unittest.TestCase):
+    """The HF snapshot directory name is the revision recorded in the fingerprint."""
+
+    def _fake_hub(self, hub: Path, revisions, main: str | None = None) -> None:
+        repo = hub / ("models--"
+                      + config.QWEN_EMBEDDING_MODEL.replace("/", "--"))
+        for revision in revisions:
+            (repo / "snapshots" / revision).mkdir(parents=True)
+        if main is not None:
+            (repo / "refs").mkdir(parents=True, exist_ok=True)
+            (repo / "refs" / "main").write_text(main, encoding="utf-8")
+
+    def test_revision_read_from_the_snapshot_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp) / "hub"
+            self._fake_hub(hub, ["a" * 40])
+            with mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(hub)}):
+                self.assertEqual(embedder.cached_model_revision(), "a" * 40)
+                self.assertEqual(
+                    embedder.Qwen3Embedder().fingerprint()["revision"],
+                    "a" * 40)
+
+    def test_refs_main_selects_the_loaded_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp) / "hub"
+            self._fake_hub(hub, ["b" * 40, "c" * 40], main="c" * 40)
+            with mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(hub)}):
+                self.assertEqual(
+                    embedder.cached_model_revision(), "c" * 40)
+
+    def test_unknown_only_when_no_snapshot_is_cached(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp) / "hub"
+            with mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(hub)}):
+                self.assertEqual(
+                    embedder.cached_model_revision(), "unknown")
+            self._fake_hub(hub, [])
+            with mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(hub)}):
+                self.assertEqual(
+                    embedder.cached_model_revision(), "unknown")
 
 
 class PromptTest(unittest.TestCase):

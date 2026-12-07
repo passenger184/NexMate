@@ -211,10 +211,14 @@ class WriteSafetyTest(_StoreTestBase):
                 make_row(visibility="personal", site="", session_id=None)])
         self.assertIn("session_id", str(ctx.exception))
 
-    def test_personal_row_with_session_id_is_accepted(self) -> None:
-        manifest = self._write("gen-p", rows=[
-            make_row(visibility="personal", site="", session_id="sess-1")])
-        self.assertEqual(manifest["counts"], {"erpnext_docs": 1})
+    def test_personal_row_is_rejected_on_the_company_path(self) -> None:
+        # Company generations are company-only: personal knowledge lives in
+        # an ephemeral per-session table (RAG_REBUILD_SPEC.md §3C).
+        with self.assertRaises(ValueError) as ctx:
+            self._write("gen-p", rows=[
+                make_row(visibility="personal", site="", session_id="sess-1")])
+        self.assertIn("personal", str(ctx.exception))
+        self.assertFalse(lancedb_store.manifest_path("gen-p").exists())
 
     def test_empty_rows_fails(self) -> None:
         with self.assertRaises(ValueError):
@@ -232,6 +236,49 @@ class WriteSafetyTest(_StoreTestBase):
     def test_invalid_generation_id_fails(self) -> None:
         with self.assertRaises(ValueError):
             self._write("../escape")
+
+    def test_extra_metadata_is_merged_into_the_manifest(self) -> None:
+        manifest = lancedb_store.write_generation(
+            "gen-1", [make_row()], parent=None, fingerprint=dict(FP),
+            sources={"public": "rev1"}, counts={"erpnext_docs": 1},
+            extra={"chunk_stats": {"chunks": 1, "p95": 42}})
+        self.assertEqual(manifest["chunk_stats"], {"chunks": 1, "p95": 42})
+        self.assertEqual(
+            lancedb_store.read_manifest("gen-1")["chunk_stats"],
+            {"chunks": 1, "p95": 42})
+
+    def test_extra_cannot_override_manifest_fields(self) -> None:
+        with self.assertRaises(ValueError):
+            lancedb_store.write_generation(
+                "gen-1", [make_row()], parent=None, fingerprint=dict(FP),
+                sources={"public": "rev1"}, counts={"erpnext_docs": 1},
+                extra={"rows": 99})
+        self.assertFalse(lancedb_store.manifest_path("gen-1").exists())
+
+    def test_non_mapping_extra_fails(self) -> None:
+        with self.assertRaises(ValueError):
+            lancedb_store.write_generation(
+                "gen-1", [make_row()], parent=None, fingerprint=dict(FP),
+                sources={"public": "rev1"}, counts={"erpnext_docs": 1},
+                extra=["not", "a", "mapping"])
+
+    def test_manifest_write_failure_drops_the_table(self) -> None:
+        with mock.patch.object(lancedb_store, "_write_json_atomic",
+                               side_effect=ValueError("boom")):
+            with self.assertRaises(ValueError):
+                self._write("gen-1")
+        db = lancedb.connect(str(self.lancedb_dir))
+        self.assertNotIn("chunks__gen-1", db.list_tables().tables)
+
+    def test_unserializable_extra_drops_the_table(self) -> None:
+        with self.assertRaises(TypeError):
+            lancedb_store.write_generation(
+                "gen-1", [make_row()], parent=None, fingerprint=dict(FP),
+                sources={"public": "rev1"}, counts={"erpnext_docs": 1},
+                extra={"bad": {1, 2}})  # a set is not JSON serializable
+        db = lancedb.connect(str(self.lancedb_dir))
+        self.assertNotIn("chunks__gen-1", db.list_tables().tables)
+        self.assertFalse(lancedb_store.manifest_path("gen-1").exists())
 
 
 class FingerprintGuardTest(_StoreTestBase):
@@ -290,7 +337,7 @@ class SourceDeletionTest(_StoreTestBase):
         self._write("gen-1", rows=rows)
         table = self._table("gen-1")
         self.assertEqual(lancedb_store.count_by_doc_id(table, "doc-a"), 2)
-        self.assertEqual(lancedb_store.delete_by_doc_id(table, "doc-a"), 2)
+        self.assertEqual(lancedb_store._delete_by_doc_id(table, "doc-a"), 2)
         self.assertEqual(lancedb_store.count_by_doc_id(table, "doc-a"), 0)
         self.assertEqual(lancedb_store.count_by_doc_id(table, "doc-b"), 1)
         self.assertEqual(table.count_rows(), 1)
@@ -300,14 +347,14 @@ class SourceDeletionTest(_StoreTestBase):
                                    make_row(doc_id="doc-b")])
         table = self._table("gen-1")
         self.assertEqual(
-            lancedb_store.delete_by_doc_id(table, "o'brien"), 1)
+            lancedb_store._delete_by_doc_id(table, "o'brien"), 1)
         self.assertEqual(lancedb_store.count_by_doc_id(table, "o'brien"), 0)
         self.assertEqual(table.count_rows(), 1)
 
     def test_delete_unknown_doc_is_noop(self) -> None:
         self._write("gen-1")
         self.assertEqual(
-            lancedb_store.delete_by_doc_id(self._table("gen-1"), "nope"), 0)
+            lancedb_store._delete_by_doc_id(self._table("gen-1"), "nope"), 0)
 
 
 class CloneGenerationTest(_StoreTestBase):
@@ -433,6 +480,16 @@ class CloneGenerationTest(_StoreTestBase):
                 "gen-parent", "gen-child", replace_rows=[bad])
         self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
 
+    def test_personal_replacement_row_refused(self) -> None:
+        self._parent()
+        with self.assertRaises(ValueError) as ctx:
+            lancedb_store.clone_generation(
+                "gen-parent", "gen-child",
+                replace_rows=[make_row(doc_id="doc-c", visibility="personal",
+                                       site="", session_id="sess-1")])
+        self.assertIn("personal", str(ctx.exception))
+        self.assertFalse(lancedb_store.manifest_path("gen-child").exists())
+
     def test_empty_result_refused(self) -> None:
         self._write("gen-small", rows=[make_row(doc_id="only-doc")])
         with self.assertRaises(RuntimeError):
@@ -490,6 +547,30 @@ class PointerLocationTest(_StoreTestBase):
             (self.lancedb_generations / "active.json").exists())
         self.assertEqual(lancedb_store.active_generation(), "gen-1")
         self.assertEqual(chroma_pointer.read_bytes(), before)
+
+
+class VectorDimensionVerificationTest(_StoreTestBase):
+    def test_unknown_vector_dimension_refused(self) -> None:
+        # A variable-length list has no fixed dimension: verification must
+        # fail instead of silently skipping the check.
+        import pyarrow as pa
+
+        db = lancedb.connect(str(self.lancedb_dir))
+        schema = pa.schema([
+            pa.field("vector", pa.list_(pa.float32())),
+            pa.field("source_type", pa.string()),
+        ])
+        db.create_table("chunks__gen-1", schema=schema, data=[
+            {"vector": [0.1, 0.2], "source_type": "erpnext_docs"}])
+        lancedb_store._write_json_atomic(
+            lancedb_store.manifest_path("gen-1"),
+            {"id": "gen-1", "table": "chunks__gen-1", "rows": 1,
+             "counts": {"erpnext_docs": 1},
+             "embedding_fingerprint": dict(FP)})
+
+        with self.assertRaises(RuntimeError) as ctx:
+            lancedb_store.verify_generation("gen-1", dict(FP))
+        self.assertIn("dimension", str(ctx.exception).lower())
 
 
 class MetadataContractTest(unittest.TestCase):

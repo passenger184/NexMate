@@ -37,6 +37,13 @@ REQUIRED_FINGERPRINT_FIELDS = (
 # Columns indexed with BTREE scalar indexes on every generation table.
 INDEXED_METADATA_COLUMNS = ("site", "audience", "erpnext_version", "visibility")
 
+# Manifest fields owned by the store: optional build metadata (``extra``)
+# may add keys but never override these.
+_MANIFEST_CORE_FIELDS = frozenset({
+    "id", "created_utc", "parent", "sources", "embedding_fingerprint",
+    "counts", "table", "rows",
+})
+
 _GENERATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -184,7 +191,11 @@ def _validate_rows(gen_id: str, rows: Iterable[Mapping],
     """Validate every row (metadata contract + embedded vector) up front.
 
     Fails on the FIRST invalid row; a partially valid generation is never
-    created.
+    created. ``rag.metadata.validate_row`` stays scope-generic; the
+    company-generation rule that personal rows belong to the per-session
+    personal scope (RAG_REBUILD_SPEC.md §3C) is enforced here, after the
+    metadata contract so a personal row missing ``session_id`` still names
+    that field first.
     """
     if rows is None:
         raise ValueError(f"Generation {gen_id!r}: rows are required")
@@ -210,6 +221,10 @@ def _validate_rows(gen_id: str, rows: Iterable[Mapping],
         except ValueError as exc:
             raise ValueError(
                 f"Generation {gen_id!r} row {index}: {exc}") from exc
+        if row.get("visibility") == "personal":
+            raise ValueError(
+                f"Generation {gen_id!r} row {index}: personal rows belong to "
+                "the per-session personal scope, never a company generation")
         validated.append(row)
     return validated
 
@@ -226,18 +241,31 @@ def write_generation(gen_id: str, rows: Iterable[Mapping], *,
                      parent: str | None,
                      fingerprint: Mapping,
                      sources: Mapping[str, str],
-                     counts: Mapping[str, int]) -> dict[str, Any]:
+                     counts: Mapping[str, int],
+                     extra: Mapping | None = None) -> dict[str, Any]:
     """Create a NEW generation table and persist its manifest.
 
     Refuses an existing generation id or table (never overwrites). Every row
-    is validated (metadata contract, vector dimension) before anything is
-    written; `counts` must equal the per-source_type counts of `rows`.
+    is validated (metadata contract, vector dimension, company-only
+    visibility) before anything is written; `counts` must equal the
+    per-source_type counts of `rows`.
+
+    ``extra`` is optional build metadata (for example the chunk-size
+    distribution) merged into the manifest verbatim. It may add keys but
+    never override the manifest's own fields.
     """
     gen_id = _checked_id(gen_id)
     fingerprint = _validate_fingerprint(fingerprint)
     if not isinstance(sources, Mapping):
         raise ValueError("sources must be a mapping")
     sources = {str(key): str(value) for key, value in sources.items()}
+    if extra is not None and not isinstance(extra, Mapping):
+        raise ValueError("extra must be a mapping")
+    extra_fields = dict(extra or {})
+    conflicts = sorted(set(extra_fields) & _MANIFEST_CORE_FIELDS)
+    if conflicts:
+        raise ValueError(
+            f"extra must not override manifest fields {conflicts}")
 
     validated = _validate_rows(gen_id, rows, fingerprint)
     if not validated:
@@ -278,10 +306,13 @@ def write_generation(gen_id: str, rows: Iterable[Mapping], *,
         "table": table_name,
         "rows": len(validated),
     }
+    manifest.update(extra_fields)
     try:
         _write_json_atomic(path, manifest)
-    except OSError:
-        # Never leave a table whose manifest does not exist.
+    except BaseException:
+        # Never leave a table whose manifest does not exist. Any manifest
+        # write failure (not only OSError) drops the freshly created table;
+        # the original exception always propagates.
         db.drop_table(table_name)
         raise
     return manifest
@@ -473,7 +504,14 @@ def verify_generation(gen_id: str,
         raise RuntimeError(f"Generation {gen_id!r}: 'vector' column missing")
     vector_type = table.schema.field("vector").type
     list_size = getattr(vector_type, "list_size", None)
-    if list_size is not None and list_size != dimensions:
+    if list_size is None:
+        # A variable-length list has no fixed dimension: the fingerprint
+        # cannot be verified against it, so publication must fail, not skip.
+        raise RuntimeError(
+            f"Generation {gen_id!r}: vector field type {vector_type} has no "
+            f"fixed dimension; cannot verify fingerprint dimensions "
+            f"{dimensions}")
+    if list_size != dimensions:
         raise RuntimeError(
             f"Generation {gen_id!r}: vector dimension {list_size} does not "
             f"match fingerprint dimensions {dimensions}")
@@ -528,9 +566,12 @@ def rows_for_doc_id(table, doc_id: str) -> list[dict]:
     return rows
 
 
-def delete_by_doc_id(table, doc_id: str) -> int:
-    """Delete 100% of a source's rows; returns how many were removed.
+def _delete_by_doc_id(table, doc_id: str) -> int:
+    """In-place maintenance helper (tests/offline repair only): delete a doc.
 
+    This MUTATES the table it is handed, so it is deliberately internal:
+    production code must never mutate an active generation in place -- it
+    clones into a new generation (``clone_generation``) and publishes that.
     Re-counts after the delete and fails loud if any row survived, so a
     registry record is never marked deleted while chunks linger.
     """
@@ -688,6 +729,15 @@ def clone_generation(
             f"Generation {new_id!r}: cloning {parent_id!r} would produce an "
             "empty generation")
 
+    if "visibility" in combined.column_names:
+        personal = sum(
+            1 for value in combined.column("visibility").to_pylist()
+            if str(value) == "personal")
+        if personal:
+            raise ValueError(
+                f"Generation {new_id!r}: {personal} personal row(s) cannot be "
+                "cloned into a company generation")
+
     counts: dict[str, int] = {}
     if "source_type" in combined.column_names:
         for value in combined.column("source_type").to_pylist():
@@ -707,8 +757,9 @@ def clone_generation(
     }
     try:
         _write_json_atomic(path, manifest)
-    except OSError:
-        # Never leave a table whose manifest does not exist.
+    except BaseException:
+        # Never leave a table whose manifest does not exist (same rule as
+        # write_generation: any manifest-write failure, not only OSError).
         db.drop_table(table_name)
         raise
     return manifest
