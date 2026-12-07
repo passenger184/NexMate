@@ -118,5 +118,35 @@ class VersionEchoScrubTest(unittest.TestCase):
         self.assertNotIn("16.32.3", seen["user"])
 
 
+class PassageLabelTest(unittest.TestCase):
+    """Labels and company-content classes derive from rag.metadata."""
+
+    def test_every_source_type_has_a_real_label(self) -> None:
+        from rag import metadata
+        expected = {
+            "erpnext_docs": "framework docs",
+            "framework_docs": "framework docs",
+            "company_doc": "project docs",
+            "code": "project code",
+            "forum_qa": "project forum knowledge",
+            "memory": "project memory",
+            "resolved_issue": "past fix in this project",
+        }
+        self.assertEqual(set(expected), set(metadata.SOURCE_TYPES))
+        for source_type, label in expected.items():
+            with self.subTest(source_type=source_type):
+                self.assertEqual(generator._passage_label(source_type), label)
+        self.assertNotIn("our_code", expected)
+
+    def test_company_source_types_are_every_non_public_type(self) -> None:
+        from rag import metadata
+        self.assertEqual(
+            generator.COMPANY_SOURCE_TYPES,
+            metadata.SOURCE_TYPES - metadata.PUBLIC_SITE_SOURCE_TYPES)
+        self.assertEqual(
+            generator.FRAMEWORK_SOURCE_TYPES,
+            metadata.PUBLIC_SITE_SOURCE_TYPES)
+
+
 if __name__ == "__main__":
     unittest.main()

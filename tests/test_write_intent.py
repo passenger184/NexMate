@@ -83,6 +83,11 @@ class WriteScopeValidationTest(unittest.TestCase):
 
 
 class IntentValidationTest(unittest.TestCase):
+    def setUp(self):
+        orchestrator._last_write_intent_egress = None
+        self.addCleanup(
+            setattr, orchestrator, "_last_write_intent_egress", None)
+
     def test_valid_create_and_update(self):
         create = orchestrator.validate_write_intent(valid_intent())
         self.assertEqual(create["action"], "create")
@@ -138,6 +143,8 @@ class IntentValidationTest(unittest.TestCase):
         with mock.patch.object(orchestrator.generator, "_complete",
                                side_effect=RuntimeError("provider down")):
             self.assertIsNone(orchestrator.extract_write_intent(q, a))
+        # A generic failure is not an egress refusal: no marker.
+        self.assertIsNone(orchestrator.write_intent_egress_denial())
         with mock.patch.object(orchestrator.generator, "_complete",
                                return_value="NONE"):
             self.assertIsNone(orchestrator.extract_write_intent(q, a))
@@ -145,6 +152,50 @@ class IntentValidationTest(unittest.TestCase):
                                return_value=json.dumps(valid_intent())):
             self.assertEqual(
                 orchestrator.extract_write_intent(q, a)["doctype"], "Customer")
+
+    def test_egress_refusal_is_marked_and_logged_without_payload(self):
+        from rag.egress import EgressDenied
+        with mock.patch.object(
+                orchestrator.generator, "_complete",
+                side_effect=EgressDenied("no grant", "egress_denied")), \
+                self.assertLogs("orchestrator", level="WARNING") as logs:
+            self.assertIsNone(orchestrator.extract_write_intent(
+                "create a customer named Secretco", "Create Secretco"))
+        self.assertEqual(orchestrator.write_intent_egress_denial(),
+                         "egress_denied")
+        logged = "\n".join(logs.output)
+        self.assertIn("write-intent", logged)
+        self.assertNotIn("Secretco", logged)
+        self.assertNotIn("no grant", logged)
+
+    def test_denied_extraction_is_surfaced_on_the_result(self):
+        routed = {"answer": "a", "sources": [], "confidence": "high",
+                  "route": "rag", "route_how": "heuristic"}
+
+        def denied(*args):
+            orchestrator._last_write_intent_egress = "egress_denied"
+            return None
+
+        with mock.patch.object(orchestrator, "_route_question",
+                               return_value=dict(routed)), \
+                mock.patch.object(orchestrator, "extract_write_intent",
+                                  side_effect=denied):
+            result = orchestrator.handle_question(
+                "create a customer",
+                write_scope={"schema_version": 1, "policy_version": "x"})
+        self.assertNotIn("write_intent", result)
+        self.assertEqual(result["write_intent_egress"], "egress_denied")
+
+    def test_company_content_types_derive_from_the_metadata_contract(self):
+        from rag import metadata
+        self.assertEqual(
+            orchestrator.COMPANY_CONTENT_SOURCE_TYPES,
+            metadata.SOURCE_TYPES - metadata.PUBLIC_SITE_SOURCE_TYPES)
+        for source_type in metadata.SOURCE_TYPES:
+            with self.subTest(source_type=source_type):
+                self.assertEqual(
+                    source_type in orchestrator.COMPANY_CONTENT_SOURCE_TYPES,
+                    source_type not in metadata.PUBLIC_SITE_SOURCE_TYPES)
 
     def test_intent_only_attached_when_scope_present(self):
         routed = {"answer": "a", "sources": [], "confidence": "high",

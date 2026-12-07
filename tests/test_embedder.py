@@ -164,6 +164,19 @@ class CudaRequiredTest(unittest.TestCase):
         st.assert_not_called()
         self.assertIsNone(instance._model)
 
+    def test_non_cuda_configured_device_raises(self) -> None:
+        # CUDA being available is not enough: the CONFIGURED device must be
+        # CUDA too, or the wrapper would silently run on CPU.
+        instance = embedder.Qwen3Embedder()
+        with mock.patch.object(config, "EMBED_DEVICE", "cpu"), \
+                mock.patch("torch.cuda.is_available", return_value=True), \
+                mock.patch("sentence_transformers.SentenceTransformer") as st:
+            with self.assertRaises(RuntimeError) as ctx:
+                instance.encode_documents(["alpha"])
+        self.assertIn("CUDA", str(ctx.exception))
+        st.assert_not_called()
+        self.assertIsNone(instance._model)
+
 
 class ModelConstructionTest(unittest.TestCase):
     def test_model_name_device_and_fp16(self) -> None:

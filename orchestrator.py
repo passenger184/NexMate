@@ -23,18 +23,28 @@ Design rules:
 """
 
 import json
+import logging
 import re
 import time
 from typing import Any
 
 import config
 from rag import generator, retrieval
+from rag import metadata as rag_metadata
+from rag.egress import EgressDenied
 from tools import erpnext, explain
 from tools import search as code_search
 
 import capabilities
 
+logger = logging.getLogger(__name__)
+
 NO_ANSWER = "I don't have a confident answer for this in the knowledge base."
+
+#: Source types that carry company/project content. `rag.metadata` is the
+#: single source of truth; public framework docs are its complement.
+COMPANY_CONTENT_SOURCE_TYPES = frozenset(
+    rag_metadata.SOURCE_TYPES - rag_metadata.PUBLIC_SITE_SOURCE_TYPES)
 
 #: Shown when the request reaches Desk through authenticated Frappe. Frappe is
 #: the authorization authority; this string advertises only chat operations and
@@ -1009,6 +1019,11 @@ def run_erpnext_branch(question: str,
         {"role": "user",
          "content": f"Question: {question}\n\nPayload:\n[1] {passages}"},
     ]
+    # live_result is deliberately outside the rebuilt cloud grant: SECURITY.md
+    # requires recorded owner approval before live ERP results go to the
+    # cloud, and none is recorded (owner approval is pending). Without a
+    # per-connection grant this raises EgressDenied, which the service maps
+    # to a bounded 403 - never a silent fallback or a local reroute.
     answer = generator._complete(messages, purpose="answer",
                                    data_classes=("prompt", "live_result"))
     ungrounded = generator._ungrounded_identifiers(answer, [
@@ -1515,6 +1530,17 @@ def _parse_intent_payload(text: object) -> dict[str, Any] | None:
         return None
 
 
+#: Code of the last write-intent egress refusal (None when the last attempt
+#: was not refused). Process-wide and diagnostic only: the refusal itself is
+#: the security decision, this marker just keeps it from being silent.
+_last_write_intent_egress: str | None = None
+
+
+def write_intent_egress_denial() -> str | None:
+    """Egress refusal code of the last write-intent extraction, if any."""
+    return _last_write_intent_egress
+
+
 def extract_write_intent(question: str, answer: str,
                          data_classes: tuple[str, ...] | None = None
                          ) -> dict[str, Any] | None:
@@ -1523,7 +1549,16 @@ def extract_write_intent(question: str, answer: str,
     The model output is data, never authority. No write is executed here.
     ``data_classes`` defaults to the conservative four-class set for direct
     callers; the orchestrator passes only the classes present in the answer.
+
+    The rebuilt cloud grant deliberately does NOT cover the write-intent
+    purpose: SECURITY.md requires recorded owner approval before prompt,
+    company content or live ERP results go to the cloud for a write intent,
+    and none is recorded. An egress refusal is therefore expected, but it is
+    never silent: it is logged (bounded, no payload) and recorded in
+    ``_last_write_intent_egress`` so callers can surface it.
     """
+    global _last_write_intent_egress
+    _last_write_intent_egress = None
     if not isinstance(question, str) or not isinstance(answer, str):
         return None
     if not _is_write_request(question):
@@ -1544,6 +1579,13 @@ def extract_write_intent(question: str, answer: str,
                           ("prompt", "history", "company_content",
                            "live_result")),
         )
+    except EgressDenied as exc:
+        _last_write_intent_egress = exc.code
+        logger.warning(
+            "write-intent extraction refused by egress policy (%s); "
+            "cloud transmission of write-intent payloads needs recorded "
+            "owner approval", exc.code)
+        return None
     except Exception:
         return None
     return _parse_intent_payload(raw)
@@ -1584,7 +1626,7 @@ def handle_question(
         classes = ["prompt"]
         if history:
             classes.append("history")
-        if source_types & {"our_code", "company_doc", "resolved_issue"}:
+        if source_types & COMPANY_CONTENT_SOURCE_TYPES:
             classes.append("company_content")
         if result.get("route") == "erpnext":
             classes.append("live_result")
@@ -1593,4 +1635,10 @@ def handle_question(
         if intent is not None:
             result = dict(result)
             result["write_intent"] = intent
+        elif write_intent_egress_denial() is not None:
+            # Explicit, never silent: the extraction was refused by the
+            # egress boundary (no recorded owner approval for this cloud
+            # transfer), which is different from "no write intent".
+            result = dict(result)
+            result["write_intent_egress"] = write_intent_egress_denial()
     return result

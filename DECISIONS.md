@@ -1127,3 +1127,35 @@ business-write lifecycle is unchanged. Production writes remain
 
 **Provenance:** Owner mandate 2026-12-04, roadmap P0-1; implementation and
 negative tests in the same change.
+
+## [2026-12-07] rag-rebuild-v2 cloud egress: proxy grant, live-data refusal
+
+**Status:** Accepted for the rebuild (owner-approved cloud access in
+`RAG_REBUILD_SPEC.md` §2); live-instance-data disclosure remains pending owner
+approval.
+
+**Decision:** The rebuilt generation path uses the LiteLLM proxy at
+`http://127.0.0.1:49015`: DeepSeek V4.1 Flash for RAG generation and
+GLM-5.3-Flash as the RAGAS judge (never the same model). The egress grant is
+provider-scoped to `litellm_proxy` and limited to `prompt`, `history` and
+`company_content` for `answer`/`retry`/`condense`/`nlu`, plus `eval` for
+`evaluate`. Transmission of live ERPNext results (`live_result`) and
+write-intent extraction remain refused until the owner explicitly approves
+that cloud disclosure in a new decision.
+
+**Why:** `SECURITY.md` keeps company documents, code and live ERP results
+local unless specific cloud disclosure is approved and recorded here. The
+rebuild's owner approval covers knowledge RAG generation and judging, not
+live-instance business data. Deny-by-default is preserved for every other
+provider.
+
+**Consequences:** Live-data answer requests surface a bounded
+`egress_denied` refusal (HTTP 403) rather than silently transmitting; write
+proposals are not offered while the write-intent call is denied, and the
+refusal is logged rather than swallowed. A grant-completeness test enumerates
+every `(data_class, purpose)` the rebuilt flow transmits and requires each to
+be granted or explicitly listed as refused.
+
+**Provenance:** `RAG_REBUILD_SPEC.md` §2 (owner-approved cloud access),
+`SECURITY.md` all-call egress policy, Phase 3 independent judge review
+(2026-12-07) finding B1.

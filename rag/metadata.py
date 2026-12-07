@@ -97,14 +97,18 @@ def chunk_key(row: dict) -> str:
     The LanceDB rows carry no synthetic primary key (they are columnar
     metadata + text + vector), so retrieval correlates vector and BM25
     candidates by a deterministic digest of the fields that make a chunk
-    unique: ``doc_id``, ``section`` and ``text``. Both the vector pool and
-    ``KeywordIndex.from_lancedb_table`` derive the id the same way, so the
-    same stored row always gets the same key.
+    unique: ``doc_id``, ``section``, ``text``, ``site`` and ``visibility``.
+    The same document text may legitimately exist on two sites (or as a
+    company and a personal row); without the access fields those rows would
+    share one id and fusion would merge chunks a scope may not see together.
+    Both the vector pool and ``KeywordIndex.from_lancedb_table`` derive the
+    id the same way, so the same stored row always gets the same key.
     """
     if not isinstance(row, dict):
         raise ValueError("chunk_key expects a row mapping")
     payload = "\x00".join(
-        str(row.get(field) or "") for field in ("doc_id", "section", "text"))
+        str(row.get(field) or "") for field in
+        ("doc_id", "section", "text", "site", "visibility"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 

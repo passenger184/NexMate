@@ -101,6 +101,15 @@ class RerankerTest(unittest.TestCase):
         self.assertIn("CUDA", str(ctx.exception))
         self.assertEqual(_FakeCrossEncoder.instances, [])
 
+    def test_non_cuda_configured_device_raises(self) -> None:
+        # CUDA being available is not enough: the CONFIGURED device must be
+        # CUDA too, or the wrapper would silently run on CPU.
+        with mock.patch.object(config, "RERANK_DEVICE", "cpu"):
+            with self.assertRaises(RuntimeError) as ctx:
+                reranker.Qwen3Reranker().rerank("q", ["a"])
+        self.assertIn("CUDA", str(ctx.exception))
+        self.assertEqual(_FakeCrossEncoder.instances, [])
+
     def test_rejects_bad_inputs(self) -> None:
         engine = reranker.Qwen3Reranker()
         with self.assertRaises(ValueError):

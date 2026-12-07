@@ -97,14 +97,18 @@ verified on the active table by the Phase 2 judge.
   provider-scoped grant for `litellm_proxy` only, enabled by
   `EGRESS_REBUILD_CLOUD_APPROVED` (this owner-approved rebuild). Every other
   cloud provider stays denied, and `LITELLM_MASTER_KEY` is in the guarded
-  secret list.
+  secret list. The grant covers prompt/history/company_content for
+  answer/retry/condense/nlu and eval for evaluate ONLY: live ERP results
+  (`live_result`) and write-intent extraction remain refused pending explicit
+  owner approval of that cloud disclosure (SECURITY.md), and the refusal is
+  surfaced, not silent.
 - Only `message.content` is ever the answer; `reasoning_content` is ignored
   and an empty content raises.
 - Real proxy smoke (`evaluation/generation_smoke.py`):
   `model=deepseek-v4.1-flash answer_chars=175 latency_s=3.30`.
 - Tests: `tests.test_generator` + `tests.test_generation_wiring` 30 OK;
   with reranker/retrieval 76 OK. Root suite at this HEAD: 1287 tests,
-  0 failures, 24 pre-existing environment errors, 1 skipped
+  0 failures, 24 pre-existing environment errors
   (`/tmp/root-suite-phase3b.log`).
 
 ## Independent review

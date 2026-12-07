@@ -18,6 +18,7 @@ import threading
 from typing import Iterable
 
 import config
+from rag.device import assert_cuda_device
 
 _SINGLETON_LOCK = threading.Lock()
 _RERANKER: "Qwen3Reranker | None" = None
@@ -42,6 +43,8 @@ class Qwen3Reranker:
     # -- model lifecycle ---------------------------------------------------
     def _load_model(self):
         """Build the CrossEncoder exactly once (CUDA only)."""
+        # The CONFIGURED device must be CUDA, not merely "CUDA exists".
+        assert_cuda_device(config.RERANK_DEVICE, "Qwen3Reranker")
         import torch
 
         if not torch.cuda.is_available():

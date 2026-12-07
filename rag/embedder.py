@@ -21,6 +21,7 @@ from typing import Iterable
 
 import config
 from rag import lancedb_store
+from rag.device import assert_cuda_device
 
 # The Qwen3 model's configured 'query' prompt (verified 2026-12-07 against the
 # model's config_sentence_transformers.json: prompts.query is this string).
@@ -97,6 +98,8 @@ class Qwen3Embedder:
             raise ValueError(
                 f"EMBED_DIM must be one of {_SUPPORTED_DIMS}, "
                 f"got {config.EMBED_DIM!r}")
+        # The CONFIGURED device must be CUDA, not merely "CUDA exists".
+        assert_cuda_device(config.EMBED_DEVICE, "Qwen3Embedder")
         import torch
 
         if not torch.cuda.is_available():

@@ -23,12 +23,14 @@ import os
 
 os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
+import asyncio
+import json
 import unittest
 from contextlib import contextmanager
 from unittest import mock
 
 import config
-from rag import egress, generator, providers
+from rag import egress, generator, model_allowlist, providers
 from rag.model_config import ModelConfig
 
 PROXY = "litellm_proxy"
@@ -204,7 +206,8 @@ class MaxTokensBudgetTest(unittest.TestCase):
 class ProxySecretTest(unittest.TestCase):
     def test_proxy_key_is_excluded_from_prompts_and_errors(self) -> None:
         grants = frozenset({("prompt", PROXY, "answer")})
-        with env_vars(GENERATION_PROVIDER=PROXY, GENERATION_MODEL="m",
+        with env_vars(GENERATION_PROVIDER=PROXY,
+                      GENERATION_MODEL="deepseek-v4.1-flash",
                       LITELLM_MASTER_KEY=SYNTHETIC_KEY), \
                 mock.patch.object(egress, "_grants", grants), \
                 mock.patch.object(providers, "complete_text",
@@ -267,6 +270,144 @@ class RebuildCloudGrantTest(unittest.TestCase):
             with self.assertRaises(egress.EgressDenied):
                 egress.check("prompt", PROXY, "answer",
                              f"payload {SYNTHETIC_KEY}")
+
+    def test_live_result_answer_is_not_granted(self) -> None:
+        # SECURITY.md: live ERP results need recorded owner approval before a
+        # cloud transmission; none is recorded, so the grant excludes them.
+        with mock.patch.object(egress, "_grants", self._grants(True)):
+            for purpose in ("answer", "retry"):
+                with self.assertRaises(egress.EgressDenied):
+                    egress.check("live_result", PROXY, purpose, "synthetic")
+
+
+# Every (data_class, purpose) the rebuilt flow can hand to a provider: the
+# call sites in orchestrator.py / rag/generator.py plus every pair the rebuild
+# grant covers. A new call site with a new pair must update this table, which
+# forces an explicit granted-or-refused decision instead of leaving it
+# unclassified. Local embedding (embedding/local/embed) never leaves the box,
+# so it is outside this cloud-grant table.
+REBUILT_TRANSMISSIONS = frozenset({
+    # Granted: RAG answer, corrective retries, condensation and NLU.
+    ("prompt", "answer"), ("prompt", "retry"), ("prompt", "condense"),
+    ("prompt", "nlu"),
+    ("history", "answer"), ("history", "retry"), ("history", "condense"),
+    ("history", "nlu"),
+    ("company_content", "answer"), ("company_content", "retry"),
+    ("company_content", "condense"), ("company_content", "nlu"),
+    # Granted: the independent evaluation judge.
+    ("eval", "evaluate"),
+    # REFUSED pending recorded owner approval (SECURITY.md): live ERP
+    # results for answering/retrying ...
+    ("live_result", "answer"), ("live_result", "retry"),
+    # ... and write-intent extraction over any class present in the turn.
+    ("prompt", "write_intent"), ("history", "write_intent"),
+    ("company_content", "write_intent"), ("live_result", "write_intent"),
+})
+
+# Transmissions that must stay refused until the owner records an approval
+# for them (they are never silently dropped or downgraded).
+REFUSED_PENDING_APPROVAL = frozenset({
+    ("live_result", "answer"), ("live_result", "retry"),
+    ("prompt", "write_intent"), ("history", "write_intent"),
+    ("company_content", "write_intent"), ("live_result", "write_intent"),
+})
+
+
+class RebuildGrantCompletenessTest(unittest.TestCase):
+    def test_every_transmission_is_granted_or_explicitly_refused(self) -> None:
+        grants = RebuildCloudGrantTest._grants(True)
+        granted = {(data_class, purpose)
+                   for data_class, provider, purpose in grants
+                   if provider == PROXY}
+        # The grant itself is pinned: any over-grant (a new class or purpose)
+        # fails here and must be justified by an owner approval.
+        self.assertEqual(granted, {
+            (data_class, purpose)
+            for data_class in ("prompt", "history", "company_content")
+            for purpose in ("answer", "retry", "condense", "nlu")
+        } | {("eval", "evaluate")})
+        # No pair is unclassified: everything not granted is on the explicit
+        # refused list, and nothing on it is granted.
+        self.assertEqual(REBUILT_TRANSMISSIONS - granted,
+                         REFUSED_PENDING_APPROVAL)
+        self.assertFalse(REFUSED_PENDING_APPROVAL & granted)
+        for data_class, purpose in sorted(REBUILT_TRANSMISSIONS):
+            with self.subTest(data_class=data_class, purpose=purpose), \
+                    mock.patch.object(egress, "_grants", grants):
+                if (data_class, purpose) in REFUSED_PENDING_APPROVAL:
+                    with self.assertRaises(egress.EgressDenied):
+                        egress.check(data_class, PROXY, purpose, "synthetic")
+                else:
+                    egress.check(data_class, PROXY, purpose, "synthetic")
+
+
+class LiveDataEgressSurfaceTest(unittest.TestCase):
+    """The live-data answer leg has no cloud grant; refusal is a bounded 403.
+
+    Transmitting live ERP results needs owner approval recorded in
+    DECISIONS.md (SECURITY.md); none is recorded, so the rebuilt grant omits
+    ``live_result`` and the service maps the refusal to a 403 carrying only
+    the error code.
+    """
+
+    def test_live_result_answer_refusal_is_a_bounded_403(self) -> None:
+        from service import main as service_main
+        exc = egress.EgressDenied(
+            "no grant for live_result/litellm_proxy/answer")
+        response = asyncio.run(
+            service_main._egress_denied_handler(None, exc))
+        self.assertEqual(response.status_code, 403)
+        body = response.body.decode()
+        self.assertEqual(json.loads(body), {"detail": "egress_denied"})
+        self.assertNotIn("live_result", body)
+
+
+class ModelAllowlistTest(unittest.TestCase):
+    def test_default_configuration_passes(self) -> None:
+        model_allowlist.assert_model_allowlist()
+
+    def test_non_allowlisted_generation_model_fails(self) -> None:
+        with self.assertRaises(model_allowlist.ModelNotAllowed) as ctx:
+            model_allowlist.assert_model_allowlist(
+                generation_model="qwen3-8b")
+        self.assertIn("generation", str(ctx.exception))
+
+    def test_non_allowlisted_judge_model_fails(self) -> None:
+        with self.assertRaises(model_allowlist.ModelNotAllowed) as ctx:
+            model_allowlist.assert_model_allowlist(judge_model="gpt-4o-mini")
+        self.assertIn("judge", str(ctx.exception))
+
+    def test_equal_judge_is_refused(self) -> None:
+        with self.assertRaises(model_allowlist.ModelNotAllowed) as ctx:
+            model_allowlist.assert_model_allowlist(
+                generation_model="deepseek-v4.1-flash",
+                judge_model="deepseek-v4.1-flash")
+        self.assertIn("self-judge", str(ctx.exception))
+
+    def test_complete_refuses_a_non_allowlisted_proxy_model(self) -> None:
+        with env_vars(GENERATION_PROVIDER=PROXY,
+                      GENERATION_MODEL="qwen3-8b",
+                      LITELLM_MASTER_KEY=SYNTHETIC_KEY), \
+                mock.patch.object(egress, "_grants",
+                                  frozenset({("prompt", PROXY, "answer")})), \
+                mock.patch.object(providers, "complete_text") as complete:
+            with self.assertRaises(model_allowlist.ModelNotAllowed):
+                generator._complete([{"role": "user", "content": "q"}])
+        complete.assert_not_called()
+
+    def test_service_startup_enforces_the_allowlist(self) -> None:
+        from service import main as service_main
+
+        async def run_startup():
+            async with service_main._lifespan(None):
+                pass
+
+        with mock.patch.object(service_main,
+                               "assert_model_allowlist") as allow, \
+                mock.patch.object(service_main.retrieval,
+                                  "get_active_index"):
+            asyncio.run(run_startup())
+        allow.assert_called_once_with()
 
 
 class AdapterBudgetForwardingTest(unittest.TestCase):

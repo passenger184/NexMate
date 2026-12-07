@@ -171,8 +171,14 @@ class KeywordIndex:
             )
         return score
 
-    def search(self, question: str, top_n: int) -> list[dict[str, Any]]:
-        """Top-n chunks with positive BM25 score, best first."""
+    def search(self, question: str, top_n: int | None) -> list[dict[str, Any]]:
+        """Top-n chunks with positive BM25 score, best first.
+
+        ``top_n=None`` returns the complete ranked list. Callers that apply
+        an authorization filter AFTER the search must over-fetch (pass
+        None) and cap afterwards: with a fixed top-n, denied or other-site
+        rows crowd allowed rows out of the pool before they are ever seen.
+        """
         query_terms = tokenize(question)
         if not query_terms:
             return []
@@ -195,7 +201,7 @@ class KeywordIndex:
                 "allowed_roles": list(allowed) if isinstance(allowed, list) else [],
             })
         hits.sort(key=lambda h: h["bm25_score"], reverse=True)
-        return hits[:top_n]
+        return hits if top_n is None else hits[:top_n]
 
     def term_coverage(self, question: str, chunk_text: str) -> float:
         """IDF-weighted fraction of informative query terms found in a chunk.

@@ -11,7 +11,9 @@ Run: /home/nexmate/.venvs/erpnext-ai-cuda/bin/python -m unittest \
         tests.test_retrieval -v
 """
 
+import io
 import json
+import math
 import re
 import subprocess
 import sys
@@ -180,12 +182,23 @@ def parse_filter(sql: str):
 # --- fakes -------------------------------------------------------------------
 
 class FakeEmbedder:
+    # Normalized vectors so the recorded cosine is exactly reproducible:
+    # query . document = 0.5 / (1 * sqrt(8 * 0.25)) = 0.5 / sqrt(2).
+    QUERY_VECTOR = [1.0] + [0.0] * 7
+    DOCUMENT_VECTOR = [0.5] * 8
+
     def __init__(self) -> None:
         self.queries: list[str] = []
+        self.document_batches: list[list[str]] = []
 
     def encode_query(self, text: str) -> list[float]:
         self.queries.append(text)
-        return [0.1] * 8
+        return list(self.QUERY_VECTOR)
+
+    def encode_documents(self, texts) -> list[list[float]]:
+        texts = list(texts)
+        self.document_batches.append(texts)
+        return [list(self.DOCUMENT_VECTOR) for _ in texts]
 
     def fingerprint(self) -> dict:
         return {"model": "fake-embedding", "revision": "rev-test",
@@ -384,6 +397,17 @@ class KeywordIndexBuilderTest(unittest.TestCase):
         changed = dict(row, text=row["text"] + " more")
         self.assertNotEqual(metadata.chunk_key(row), metadata.chunk_key(changed))
 
+    def test_chunk_key_includes_site_and_visibility(self) -> None:
+        # Identical doc_id/section/text in two sites (or company vs personal)
+        # must never collide: fusion joins on this id.
+        base = make_row(doc_id="same", section="s", text="identical text")
+        frontend = dict(base, site="frontend", visibility="company")
+        other_site = dict(base, site="other", visibility="company")
+        personal = dict(base, site="frontend", visibility="personal")
+        keys = {metadata.chunk_key(row)
+                for row in (frontend, other_site, personal)}
+        self.assertEqual(len(keys), 3)
+
 
 # --- active generation -------------------------------------------------------
 
@@ -573,6 +597,91 @@ class RetrievalTest(_RetrievalBase):
         self.assertEqual(row["generation"], "gen-test")
         self.assertEqual(row["visibility"], "company")
 
+    def test_vector_search_pins_prefilter(self) -> None:
+        # Authorization must be applied INSIDE the LanceDB query
+        # (prefilter=True), not after a top-k slice.
+        self.run_retrieve("invoice")
+        search = self.active.table.searches[0]
+        self.assertIs(search.prefilter, True)
+        self.assertEqual(search.distance, "cosine")
+
+    def test_version_filter_is_a_setting(self) -> None:
+        default = self.run_retrieve(
+            "old version invoice docs", k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertNotIn("old", [row["doc_id"] for row in default])
+        v15 = self.run_retrieve(
+            "old version invoice docs", k=10,
+            settings=RetrievalSettings(erpnext_version="15",
+                                       rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertIn("old", [row["doc_id"] for row in v15])
+        self.assertTrue(all(row["erpnext_version"] == "15" for row in v15))
+        with self.assertRaises(ValueError):
+            RetrievalSettings(erpnext_version="")
+
+    def test_bm25_over_fetches_before_scope_filtering(self) -> None:
+        # The two strongest BM25 rows belong to another site; with a small
+        # bm25_top_k they would crowd the allowed row out if the search were
+        # capped before filtering.
+        rows = [
+            make_row(doc_id="other-1", source_type="company_doc",
+                     site="other", url_or_path="OTHER1.md",
+                     text="alpha alpha alpha", _similarity=0.1, hash="o1"),
+            make_row(doc_id="other-2", source_type="company_doc",
+                     site="other", url_or_path="OTHER2.md",
+                     text="alpha alpha", _similarity=0.1, hash="o2"),
+            make_row(doc_id="allowed", source_type="company_doc",
+                     site="frontend", url_or_path="ALLOWED.md",
+                     text="alpha beta", _similarity=0.1, hash="a1"),
+        ]
+        self.active = make_active(rows)
+        retrieval.get_active_index.return_value = self.active
+        results = self.run_retrieve(
+            "alpha", scope=FRONTEND_SCOPE, k=10,
+            settings=RetrievalSettings(vector_top_k=0, bm25_top_k=1,
+                                       rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertEqual([row["doc_id"] for row in results], ["allowed"])
+
+    def test_public_only_tier_scope_restricts_to_public_source_types(self) -> None:
+        public_scope = {"site": "frontend", "tiers": ["public"], "roles": [],
+                        "derived_by": "frappe-gateway"}
+        results = self.run_retrieve(
+            "company project runbook deployment", scope=public_scope, k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        for row in results:
+            self.assertIn(row["source_type"], retrieval.PUBLIC_SOURCE_TYPES)
+        self.assertNotIn("PROJECT.md", [row["url_or_path"] for row in results])
+
+    def test_restricted_tier_with_roles_is_refused(self) -> None:
+        # Roles are not represented in Phase 3 row metadata: refusing is
+        # required, silently ignoring the roles would over-serve.
+        restricted = {"site": "frontend", "tiers": ["restricted"],
+                      "roles": ["Accounts Manager"],
+                      "derived_by": "frappe-gateway"}
+        with self.assertRaises(ValueError):
+            self.run_retrieve("invoice", scope=restricted)
+
+    def test_lexical_only_candidates_get_a_measured_cosine(self) -> None:
+        # "whitelist" appears only in pub-b, so with vector_top_k=0 the
+        # candidate is lexical-only. Its cosine must be measured by the
+        # embedder, never fabricated as 0.0.
+        record: dict = {}
+        results = self.run_retrieve(
+            "whitelist", k=10, trace=record,
+            settings=RetrievalSettings(vector_top_k=0, rerank_enabled=False,
+                                       trace_enabled=False))
+        self.assertEqual([row["doc_id"] for row in results], ["pub-b"])
+        expected = 0.5 / math.sqrt(2.0)
+        self.assertAlmostEqual(results[0]["vector_score"], expected, places=6)
+        self.assertEqual(len(self.embedder.document_batches), 1)  # one batch
+        candidate = record["candidates"][0]
+        self.assertAlmostEqual(candidate["vector_score"], expected, places=6)
+        self.assertNotEqual(candidate["vector_score"], 0.0)
+
 
 # --- confidence --------------------------------------------------------------
 
@@ -662,11 +771,23 @@ class TraceTest(_RetrievalBase):
 
         self.assertEqual(len(results), 4)
         for key in ("ts", "question", "generation", "settings", "candidates",
-                    "rerank_scores", "confidence", "signal", "signal_score",
-                    "cosine_score", "coverage", "latency_ms"):
+                    "rerank_scores", "final", "final_detail", "confidence",
+                    "signal", "signal_score", "cosine_score", "coverage",
+                    "latency_ms"):
             self.assertIn(key, record)
         self.assertEqual(written["question"], record["question"])
         self.assertEqual(written["confidence"], record["confidence"])
+        # `final` joins to `candidates` through chunk_id, and final_detail
+        # repeats the join even when a final chunk falls past the cap.
+        candidate_ids = {c["chunk_id"] for c in record["candidates"]}
+        self.assertTrue(record["final"])
+        self.assertTrue(set(record["final"]) <= candidate_ids)
+        self.assertEqual([d["chunk_id"] for d in record["final_detail"]],
+                         record["final"])
+        for detail in record["final_detail"]:
+            for key in ("doc_id", "section", "vector_score", "bm25_score",
+                        "rrf_score", "rerank_score"):
+                self.assertIn(key, detail)
         self.assertLessEqual(len(record["candidates"]),
                              retrieval.config.TRACE_MAX_CANDIDATES)
         for candidate in record["candidates"]:
@@ -676,6 +797,22 @@ class TraceTest(_RetrievalBase):
         serialized = json.dumps(record)
         self.assertNotIn(long_text, serialized)
         self.assertNotIn(long_text[:300], serialized)
+
+    def test_unwritable_trace_directory_never_breaks_the_query(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "not-a-directory"
+            blocker.write_text("x", encoding="utf-8")
+            record: dict = {}
+            stderr = io.StringIO()
+            with mock.patch("sys.stderr", stderr):
+                results = self.run_retrieve(
+                    "invoice", trace=record,
+                    settings=RetrievalSettings(
+                        trace_enabled=True,
+                        trace_dir=str(blocker / "traces")))
+        self.assertTrue(results)
+        self.assertEqual(record["question"], "invoice")
+        self.assertIn("trace", stderr.getvalue().lower())
 
     def test_tracing_disabled_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -18,6 +18,8 @@ import re
 from contextvars import ContextVar
 from typing import Any
 
+from rag import metadata, model_allowlist
+
 # Incremental answer delivery (x-style-desk-chat-ui): when the service layer
 # wants the ANSWER generation streamed, it sets this ContextVar to an object
 # with ``on_delta(piece)`` and ``mark_replaced()`` for the duration of one
@@ -104,12 +106,29 @@ plainly and suggest contacting an administrator instead of guessing.
 5. Keep answers short and friendly. Never output image markdown."""
 
 
+# Company (non-public) source types come from the metadata contract, never a
+# hand-maintained legacy list: `rag.metadata.SOURCE_TYPES` is the single source
+# of truth and public framework docs are its complement.
+FRAMEWORK_SOURCE_TYPES = metadata.PUBLIC_SITE_SOURCE_TYPES
+COMPANY_SOURCE_TYPES = frozenset(
+    metadata.SOURCE_TYPES - FRAMEWORK_SOURCE_TYPES)
+
+# Prompt label per company source type. Public framework documentation is
+# labeled by FRAMEWORK_SOURCE_TYPES above; an unknown type is labeled as
+# project content (never claimed to be framework docs).
+_COMPANY_PASSAGE_LABELS = {
+    "company_doc": "project docs",
+    "code": "project code",
+    "resolved_issue": "past fix in this project",
+    "forum_qa": "project forum knowledge",
+    "memory": "project memory",
+}
+
+
 def _passage_label(source_type: str) -> str:
-    return {
-        "our_code": "project code",
-        "company_doc": "project docs",
-        "resolved_issue": "past fix in this project",
-    }.get(source_type, "framework docs")
+    if source_type in FRAMEWORK_SOURCE_TYPES:
+        return "framework docs"
+    return _COMPANY_PASSAGE_LABELS.get(source_type, "project docs")
 
 
 PERSONAS = {
@@ -255,6 +274,11 @@ def _complete(messages: list[dict[str, str]],
             api_key=api_key,
         )
         grant = None
+    if provider == config.EGRESS_REBUILD_CLOUD_PROVIDER:
+        # The rebuilt cloud path may only ever name an approved model; an
+        # environment override cannot smuggle in another one.
+        model_allowlist.assert_model_allowlist(
+            generation_model=adapter_config.model)
     payload = "\n".join(m.get("content", "") for m in messages
                         if isinstance(m, dict))
     secret_values = ((model_cfg.api_key,) if model_cfg is not None
@@ -351,7 +375,7 @@ def generate_answer(
     # Only classes actually present in this request are required. Public
     # documentation is not a private consent class; company source types and
     # non-empty history are.
-    company_types = {"our_code", "company_doc", "resolved_issue"}
+    company_types = COMPANY_SOURCE_TYPES
     classes = ["prompt"]
     if history:
         classes.append("history")

@@ -12,9 +12,12 @@ excluded from every payload regardless of ordinary content approval.
 Grants are explicit and auditable. A cloud provider has no implicit grant:
 the request-scoped BYOK consent selects the data classes the owner enabled on
 that connection, and the rebuilt RAG flow carries one owner-approved grant for
-exactly one LiteLLM proxy (``rebuild_cloud_grants``). Local providers remain
-the local default and need no cloud consent. Secrets are excluded from every
-payload regardless of content consent.
+exactly one LiteLLM proxy (``rebuild_cloud_grants``). That grant covers only
+the classes the rebuild is approved to transmit today; live ERP results and
+write-intent payloads remain refused pending recorded owner approval
+(SECURITY.md), and a refusal is never a silent downgrade. Local providers
+remain the local default and need no cloud consent. Secrets are excluded from
+every payload regardless of content consent.
 """
 
 import os
@@ -72,9 +75,16 @@ def rebuild_cloud_grants() -> frozenset:
     RAG_REBUILD_SPEC.md §2 approves cloud generation and judging for this
     rebuild through ONE LiteLLM proxy. The grant is provider-scoped: only
     ``config.EGRESS_REBUILD_CLOUD_PROVIDER`` receives it, only for the data
-    classes and purposes the rebuilt flow actually transmits, and only while
+    classes and purposes approved so far, and only while
     ``config.EGRESS_REBUILD_CLOUD_APPROVED`` is true. It is never a template
     for another cloud provider.
+
+    It does NOT cover everything the rebuilt flow can transmit. Live ERP
+    results (``live_result``) and write-intent payloads are deliberately
+    excluded: SECURITY.md requires recorded owner approval before that data
+    goes to the cloud, and none is recorded. Those calls are refused with
+    ``EgressDenied`` until an owner approval is recorded in DECISIONS.md and
+    this grant is extended in the same reviewed change.
     """
     if not config.EGRESS_REBUILD_CLOUD_APPROVED:
         return frozenset()

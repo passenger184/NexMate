@@ -324,9 +324,13 @@ GENERATION_MAX_TOKENS = int(os.environ.get("GENERATION_MAX_TOKENS", "2048"))
 RAGAS_JUDGE_MODEL = os.environ.get("RAGAS_JUDGE_MODEL", "glm-5.3-flash")
 
 # Explicit owner-approved cloud grant for the rebuilt flow (RAG_REBUILD_SPEC
-# §2 approves cloud access for this rebuild). Only the named proxy is granted,
-# only for the listed data classes and purposes; every other provider stays
-# deny-by-default. Set EGRESS_REBUILD_CLOUD_APPROVED=0 to revoke it.
+# §2 approves cloud access for this rebuild). Only the named proxy is granted:
+# prompt/history/company_content for answer, retry, condense and nlu, plus
+# eval/evaluate. It deliberately does NOT cover live ERP results or
+# write-intent payloads - SECURITY.md requires recorded owner approval for
+# those and none is recorded - so those calls are refused, never silently
+# downgraded. Every other provider stays deny-by-default. Set
+# EGRESS_REBUILD_CLOUD_APPROVED=0 to revoke the grant.
 EGRESS_REBUILD_CLOUD_APPROVED = os.environ.get(
     "EGRESS_REBUILD_CLOUD_APPROVED", "1").strip().lower() not in (
         "0", "false", "no", "off", "")

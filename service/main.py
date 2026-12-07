@@ -42,6 +42,7 @@ logger.setLevel(logging.INFO)
 import config
 from rag import generator, retrieval
 from rag.egress import EgressDenied
+from rag.model_allowlist import assert_model_allowlist
 from rag.model_config import ModelConfig
 from rag.providers import ProviderError
 from service.auth import (
@@ -269,10 +270,16 @@ class OrchestrateResponse(BaseModel):
     turn_count: int | None = None
     condensed_question: str | None = None
     write_intent: dict[str, Any] | None = None
+    # Set only when the write-intent extraction was refused by the egress
+    # boundary (no recorded owner approval): distinct from "no intent".
+    write_intent_egress: str | None = None
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
+    # Fail loud at startup if the configured models are outside the approved
+    # allowlist (or the judge equals the generator), before serving anything.
+    assert_model_allowlist()
     # Fail loud at startup if the active LanceDB generation is
     # missing/unreadable, rather than serving errors on every request.
     retrieval.get_active_index()
@@ -290,7 +297,12 @@ async def _provider_error_handler(request: Request, exc: ProviderError):
 
 @app.exception_handler(EgressDenied)
 async def _egress_denied_handler(request: Request, exc: EgressDenied):
-    """Bounded cloud-consent/egress refusal; never a payload or key."""
+    """Bounded cloud-consent/egress refusal; never a payload or key.
+
+    This is also the expected surface for live-data answer generation: the
+    rebuilt cloud grant excludes live ERP results pending recorded owner
+    approval (SECURITY.md), so the refusal is a 403 carrying only the code.
+    """
     return JSONResponse(status_code=403, content={"detail": exc.code})
 
 
@@ -704,6 +716,7 @@ def _stream_events(req: OrchestrateRequest, request_id: str, t0: float, *,
             turn_count=turn_count,
             condensed_question=condensed,
             write_intent=result.get("write_intent"),
+            write_intent_egress=result.get("write_intent_egress"),
         )
         if sink.replaced:
             yield _ndjson_line({"kind": "replace", "text": response.answer})
@@ -878,4 +891,5 @@ def orchestrate(req: OrchestrateRequest, request: Request):
         turn_count=turn_count,
         condensed_question=condensed,
         write_intent=result.get("write_intent"),
+        write_intent_egress=result.get("write_intent_egress"),
     )

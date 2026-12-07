@@ -21,15 +21,19 @@ The legacy Chroma path stays in ``rag/retriever.py`` as read-only rollback.
 
 Confidence decision (recorded, per design D6): the classifier's signal is
 the **reranker score** after reranking (``confidence_signal="rerank"``).
-Both signals - reranker score and cosine similarity - are always computed
-and written to the trace, so the decision can be re-examined against the
-other signal without re-running retrieval. The threshold values are INITIAL
-PLACEHOLDERS: Phase 5 calibrates them on the dev split (should-answer vs
-should-refuse) and records the calibration in the phase evidence.
+Both signals - reranker score and cosine similarity - are written to the
+trace, so the decision can be re-examined against the other signal without
+re-running retrieval. Cosine is measured for every candidate whose text can
+be embedded (lexical-only candidates are embedded in one batch); a signal
+that could not be measured is recorded as null, never as 0.0. The threshold
+values are INITIAL PLACEHOLDERS: Phase 5 calibrates them on the dev split
+(should-answer vs should-refuse) and records the calibration in the phase
+evidence.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -75,6 +79,11 @@ class RetrievalSettings:
     rrf_k: int = 60
     vector_weight: float = 1.0
     keyword_weight: float = 1.5
+    # Corpus version served by the version filter. The shipping corpus is
+    # official ERPNext/Frappe v16 docs (RAG_REBUILD_SPEC.md §3B); a sweep or
+    # an admin-added corpus pins a different value here instead of editing
+    # the filter code.
+    erpnext_version: str = "16"
     # Reranking.
     rerank_pool: int = 30
     rerank_top_k: int = 4
@@ -108,6 +117,9 @@ class RetrievalSettings:
             raise ValueError(
                 f"confidence_signal must be one of {_CONFIDENCE_SIGNALS}, "
                 f"got {self.confidence_signal!r}")
+        if not isinstance(self.erpnext_version, str) \
+                or not self.erpnext_version.strip():
+            raise ValueError("erpnext_version must be a non-empty string")
         for name in ("vector_top_k", "bm25_top_k", "rerank_pool",
                      "rerank_top_k", "rrf_k"):
             if int(getattr(self, name)) < 0:
@@ -205,31 +217,53 @@ def _scope_source_types(scope: dict,
                         include_company: bool) -> tuple[str, ...] | None:
     """Source-type restriction implied by scope + include_company.
 
-    The legacy public scope never sees company material. Otherwise
-    ``include_company=False`` restricts to public docs; a site scope may
-    see every source type.
+    Row metadata has no public/site/restricted tier column: ``visibility``
+    is company/personal and the public/company split lives in
+    ``source_type``. Mapped explicitly:
+
+    - the legacy public scope never sees company material;
+    - ``include_company=False`` restricts to public docs;
+    - a scope limited to the ``public`` tier restricts to public source
+      types even when ``include_company`` is true (the tier is the narrower
+      authorization);
+    - a ``restricted`` tier with roles is refused: Phase 3 row metadata has
+      no role column, and silently ignoring roles would over-serve. Phase 4
+      adds the role-aware isolation.
     """
+    tiers = tuple(scope.get("tiers") or ())
+    if "restricted" in tiers and scope.get("roles"):
+        raise ValueError(
+            "restricted-tier scopes with roles are not supported by Phase 3 "
+            "row metadata; refusing rather than ignoring the roles")
     if scope.get("derived_by") == acl.LEGACY_DERIVED_BY_MARKER:
         return PUBLIC_SOURCE_TYPES
     if not include_company:
+        return PUBLIC_SOURCE_TYPES
+    if tiers and set(tiers) <= {"public"}:
         return PUBLIC_SOURCE_TYPES
     return None
 
 
 def _scope_filter(*, scope: dict | None, include_company: bool,
-                  audience: str | Iterable[str] | None) -> str:
+                  audience: str | Iterable[str] | None,
+                  settings: "RetrievalSettings",
+                  source_types: tuple[str, ...] | None = None) -> str:
     normalized = _normalized_scope(scope)
+    if source_types is None:
+        source_types = _scope_source_types(normalized, include_company)
     return build_filter(
         site=normalized.get("site"),
         audience=audience,
-        erpnext_version="16",
+        erpnext_version=settings.erpnext_version,
         visibility="company",
-        source_types=_scope_source_types(normalized, include_company),
+        source_types=source_types,
     )
 
 
 def _row_matches(row: dict, *, scope: dict | None, include_company: bool,
-                 audience: str | Iterable[str] | None) -> bool:
+                 audience: str | Iterable[str] | None,
+                 settings: "RetrievalSettings",
+                 source_types: tuple[str, ...] | None = None) -> bool:
     """Python mirror of ``_scope_filter`` for lexical candidates.
 
     BM25 hits are filtered BEFORE fusion with the same rules the SQL
@@ -238,12 +272,13 @@ def _row_matches(row: dict, *, scope: dict | None, include_company: bool,
     normalized = _normalized_scope(scope)
     if str(row.get("visibility") or "") != "company":
         return False
-    if str(row.get("erpnext_version") or "") != "16":
+    if str(row.get("erpnext_version") or "") != settings.erpnext_version:
         return False
     site = normalized.get("site")
     if site is not None and str(row.get("site") or "") not in ("", site):
         return False
-    source_types = _scope_source_types(normalized, include_company)
+    if source_types is None:
+        source_types = _scope_source_types(normalized, include_company)
     if source_types is not None \
             and str(row.get("source_type") or "") not in source_types:
         return False
@@ -361,7 +396,9 @@ def _new_candidate(row: dict, generation: str) -> dict[str, Any]:
         "generation": generation,
         "vector_rank": None,
         "bm25_rank": None,
-        "vector_score": 0.0,
+        # None = not measured. A lexical-only candidate used to carry a
+        # fabricated 0.0, which the trace then reported as a real cosine.
+        "vector_score": None,
         "bm25_score": 0.0,
         "rrf_score": 0.0,
         "rerank_score": None,
@@ -369,9 +406,59 @@ def _new_candidate(row: dict, generation: str) -> dict[str, Any]:
     return chunk
 
 
+def _cosine(a, b) -> float | None:
+    """True cosine similarity, or None when either vector is unusable."""
+    try:
+        left = [float(value) for value in a]
+        right = [float(value) for value in b]
+    except (TypeError, ValueError):
+        return None
+    if not left or len(left) != len(right):
+        return None
+    dot = sum(x * y for x, y in zip(left, right))
+    norm_left = math.sqrt(sum(x * x for x in left))
+    norm_right = math.sqrt(sum(y * y for y in right))
+    if not norm_left or not norm_right:
+        return None
+    return max(-1.0, min(1.0, dot / (norm_left * norm_right)))
+
+
+def _lexical_cosines(query_vector, hits: list[dict], vector_ids: set[str],
+                     active: ActiveIndex) -> dict[str, float]:
+    """Measured cosine for BM25-only candidates (one batched encode).
+
+    The legacy path scored every candidate on both signals; a candidate that
+    came only from BM25 must not pretend its cosine is 0.0. Its text is
+    embedded here with the document prompt (the query vector already used the
+    query prompt) and the true cosine is recorded. Entries that cannot be
+    measured are omitted, and the trace reports None rather than a number.
+    """
+    ids: list[str] = []
+    texts: list[str] = []
+    for hit in hits:
+        if hit["id"] in vector_ids:
+            continue
+        text = active.keyword.text_by_id.get(hit["id"], "")
+        if text:
+            ids.append(hit["id"])
+            texts.append(text)
+    if not texts:
+        return {}
+    vectors = get_embedder().encode_documents(texts)
+    cosines: dict[str, float] = {}
+    for chunk_id, vector in zip(ids, vectors):
+        value = _cosine(query_vector, vector)
+        if value is not None:
+            cosines[chunk_id] = value
+    return cosines
+
+
 def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
-          settings: RetrievalSettings) -> list[dict[str, Any]]:
+          settings: RetrievalSettings,
+          lexical_cosines: dict[str, float] | None = None,
+          ) -> list[dict[str, Any]]:
     """Weighted Reciprocal Rank Fusion of the vector and BM25 pools."""
+    lexical_cosines = lexical_cosines or {}
     candidates: dict[str, dict[str, Any]] = {}
     for rank, row in enumerate(vector_rows, start=1):
         candidate = _new_candidate(row, active.generation)
@@ -389,6 +476,7 @@ def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
             row["text"] = active.keyword.text_by_id.get(chunk_id, "")
             candidate = _new_candidate(row, active.generation)
             candidate["chunk_id"] = chunk_id
+            candidate["vector_score"] = lexical_cosines.get(chunk_id)
             candidates[chunk_id] = candidate
         candidate["bm25_rank"] = rank
         candidate["bm25_score"] = float(hit.get("bm25_score") or 0.0)
@@ -397,7 +485,10 @@ def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
 
     return sorted(
         candidates.values(),
-        key=lambda c: (c["rrf_score"], c["vector_score"]),
+        key=lambda c: (
+            c["rrf_score"],
+            -1.0 if c["vector_score"] is None else c["vector_score"],
+        ),
         reverse=True,
     )
 
@@ -406,11 +497,17 @@ def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
 
 def _confidence_evidence(chunks: list[dict[str, Any]], question: str,
                          settings: RetrievalSettings) -> dict[str, Any]:
-    """Both signals plus the coverage/unseen-term evidence, always computed."""
+    """Both signals plus the coverage/unseen-term evidence, computed where measurable.
+
+    ``cosine_score`` is the max MEASURED cosine, or None when no candidate has
+    one - never a fabricated 0.0 for an unmeasured signal.
+    """
     index = get_active_index().keyword
-    cosine = max(
-        (float(chunk.get("vector_score") or 0.0) for chunk in chunks),
-        default=0.0)
+    cosine_values = [
+        float(chunk["vector_score"]) for chunk in chunks
+        if chunk.get("vector_score") is not None
+    ]
+    cosine = max(cosine_values) if cosine_values else None
     rerank_scores = [
         float(chunk["rerank_score"]) for chunk in chunks
         if chunk.get("rerank_score") is not None
@@ -454,6 +551,10 @@ def _band(evidence: dict[str, Any],
           settings: RetrievalSettings) -> str:
     """Band decision from precomputed evidence (single source of truth)."""
     score = evidence["signal_score"]
+    if score is None:
+        # No measured signal (for example a lexical-only probe with no
+        # computable cosine): refuse instead of inventing a number.
+        return "no_match"
     if evidence["unseen_terms"] and score < evidence["high"]:
         # A fabricated feature name appears nowhere in the corpus; only
         # overwhelming evidence can override one unknown token.
@@ -462,7 +563,8 @@ def _band(evidence: dict[str, Any],
         return "no_match"
     if score >= evidence["high"]:
         return "high"
-    if (evidence["cosine_score"] >= settings.confidence_rescue_min_cosine
+    if (evidence["cosine_score"] is not None
+            and evidence["cosine_score"] >= settings.confidence_rescue_min_cosine
             and evidence["coverage"] >= settings.confidence_rescue_min_coverage
             and not evidence["rare_terms"]):
         return "high"
@@ -495,15 +597,17 @@ def classify_confidence(chunks: list[dict[str, Any]], question: str, *,
 
 def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
     rerank = chunk.get("rerank_score")
+    vector = chunk.get("vector_score")
     return {
         "rank": rank,
+        "chunk_id": chunk.get("chunk_id", ""),
         "doc_id": chunk.get("doc_id", ""),
         "section": chunk.get("section", ""),
         "url_or_path": chunk.get("url_or_path", ""),
         "source_type": chunk.get("source_type", ""),
         "vector_rank": chunk.get("vector_rank"),
         "bm25_rank": chunk.get("bm25_rank"),
-        "vector_score": round(float(chunk.get("vector_score") or 0.0), 6),
+        "vector_score": None if vector is None else round(float(vector), 6),
         "bm25_score": round(float(chunk.get("bm25_score") or 0.0), 6),
         "rrf_score": round(float(chunk.get("rrf_score") or 0.0), 6),
         "rerank_score": None if rerank is None else round(float(rerank), 6),
@@ -511,6 +615,10 @@ def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
         "text_preview": str(chunk.get("text") or "")[
             :config.TRACE_TEXT_PREVIEW_CHARS],
     }
+
+
+def _rounded(value: Any) -> float | None:
+    return None if value is None else round(float(value), 6)
 
 
 def _build_trace_record(*, question: str, active: ActiveIndex,
@@ -537,10 +645,24 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
             for chunk in reranked_pool
         ],
         "final": [chunk["chunk_id"] for chunk in final],
+        # Full-fidelity detail for every final chunk, so `final` joins to
+        # `candidates` even when a chunk falls past the candidate cap.
+        "final_detail": [
+            {
+                "chunk_id": chunk["chunk_id"],
+                "doc_id": chunk.get("doc_id", ""),
+                "section": chunk.get("section", ""),
+                "vector_score": _rounded(chunk.get("vector_score")),
+                "bm25_score": _rounded(chunk.get("bm25_score")),
+                "rrf_score": _rounded(chunk.get("rrf_score")),
+                "rerank_score": _rounded(chunk.get("rerank_score")),
+            }
+            for chunk in final
+        ],
         "confidence": confidence,
         "signal": evidence["signal"],
-        "signal_score": round(float(evidence["signal_score"]), 6),
-        "cosine_score": round(float(evidence["cosine_score"]), 6),
+        "signal_score": _rounded(evidence["signal_score"]),
+        "cosine_score": _rounded(evidence["cosine_score"]),
         "coverage": round(float(evidence["coverage"]), 6),
         "unseen_terms": list(evidence["unseen_terms"]),
         "latency_ms": round(latency_ms, 2),
@@ -570,23 +692,36 @@ def retrieve(question: str, *, scope: dict | None = None,
     settings = settings or RetrievalSettings()
     started = time.perf_counter()
     active = get_active_index()
-    where = _scope_filter(scope=scope, include_company=include_company,
-                          audience=audience)
+    normalized = _normalized_scope(scope)
+    # Resolved once: raises for a scope the row metadata cannot honour
+    # (restricted tier + roles) before any model work happens.
+    source_types = _scope_source_types(normalized, include_company)
+    where = _scope_filter(scope=normalized, include_company=include_company,
+                          audience=audience, settings=settings,
+                          source_types=source_types)
 
     query_vector = get_embedder().encode_query(question)
     vector_rows = _vector_pool(active.table, query_vector, where,
                                settings.vector_top_k)
+    vector_ids = {metadata.chunk_key(row) for row in vector_rows}
 
     bm25_hits: list[dict] = []
     if settings.bm25_top_k and settings.keyword_weight > 0.0:
-        for hit in active.keyword.search(question, settings.bm25_top_k):
+        # Over-fetch the complete ranked list, filter, then cap: denied or
+        # other-site rows must never crowd allowed rows out of the top-k.
+        for hit in active.keyword.search(question, None):
             row = active.keyword.row_by_id.get(hit["id"], {})
-            if _row_matches(row, scope=scope,
+            if _row_matches(row, scope=normalized,
                             include_company=include_company,
-                            audience=audience):
+                            audience=audience, settings=settings,
+                            source_types=source_types):
                 bm25_hits.append(hit)
+                if len(bm25_hits) >= settings.bm25_top_k:
+                    break
 
-    fused = _fuse(vector_rows, bm25_hits, active, settings)
+    lexical_cosines = _lexical_cosines(
+        query_vector, bm25_hits, vector_ids, active)
+    fused = _fuse(vector_rows, bm25_hits, active, settings, lexical_cosines)
 
     pool = fused[:settings.rerank_pool]
     if settings.rerank_enabled and pool:

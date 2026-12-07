@@ -14,6 +14,7 @@ configurable; retrieval settings can disable tracing entirely (tests do).
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -38,20 +39,30 @@ def trace_path(directory: str | Path | None = None,
     return trace_directory(directory) / f"retrieval-{stamp}.jsonl"
 
 
-def append_trace(record: dict, directory: str | Path | None = None) -> Path:
-    """Append one record as one JSON line; returns the file written.
+def append_trace(record: dict,
+                 directory: str | Path | None = None) -> Path | None:
+    """Append one record as one JSON line; returns the file written or None.
 
-    ``default=str`` keeps a non-JSON value from ever raising inside the
-    serving path: a trace must never turn a working query into an error.
+    Tracing is diagnostics, never correctness: an unwritable trace directory
+    (read-only volume, a path that is a file, a full disk) must not turn a
+    working query into a 500. ``default=str`` keeps a non-JSON value from
+    raising inside the serving path, and an I/O error is logged to stderr in
+    one bounded line (error type and message only - never the record or any
+    payload) and dropped.
     """
     if not isinstance(record, dict):
         raise TypeError("trace record must be a mapping")
-    path = trace_path(directory)
-    line = json.dumps(record, ensure_ascii=False, default=str)
-    with _APPEND_LOCK:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    return path
+    try:
+        path = trace_path(directory)
+        line = json.dumps(record, ensure_ascii=False, default=str)
+        with _APPEND_LOCK:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        return path
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"nexmate trace: dropped a trace record "
+              f"({type(exc).__name__}: {exc})", file=sys.stderr)
+        return None
 
 
 def read_traces(path: str | Path) -> list[dict[str, Any]]:

@@ -69,7 +69,9 @@ the next phase starts.
       band, latency).
 - [x] 3.4 LanceDB metadata indexes on `site`, `audience`, `erpnext_version`,
       `visibility`.
-- [x] 3.5 Retrieval/rerank tests and tracing evidence; no dev regression.
+- [x] 3.5 Retrieval/rerank tests and tracing evidence. Dev probe: hit@4
+      0.848 -> 0.859 (+0.011), hit@10 flat 0.929, MRR 0.751 -> 0.702
+      (-0.049, a Phase 5 sweep input, not a gate result).
 
 ## Phase 4 — Scopes and intent
 
@@ -77,14 +79,18 @@ the next phase starts.
 - [ ] 4.2 Ephemeral per-session personal table (a dedicated personal writer
       keyed by `session_id`; company generations reject personal rows), TTL
       deletion, strict `session_id` filtering.
-- [ ] 4.3 Site/company permission filters before candidate selection.
+- [ ] 4.3 Site/company permission filters before candidate selection
+      (tiers/roles fully mapped or the scope refused; Phase 3 maps
+      tiers=["public"] and refuses restricted-with-roles).
 - [ ] 4.4 Developer/employee intent routing by `audience`.
 - [ ] 4.5 Isolation negative tests: personal-to-other-user and
       company-to-wrong-site probes pass.
 
 ## Phase 5 — Evaluation and tuning
 
-- [ ] 5.1 RAGAS with GLM-5.3-Flash judge over faithfulness,
+- [ ] 5.1 Replace the legacy Ollama/self judge in evaluation/ragas_eval.py
+      and ragas_score_helpers.py with GLM-5.3-Flash (RAGAS_JUDGE_MODEL).
+      RAGAS with GLM-5.3-Flash judge over faithfulness,
       answer_relevancy, context_precision, context_recall, answer_correctness
       plus binary safety checks.
 - [ ] 5.2 Dev sweeps, one variable per round, logged to
