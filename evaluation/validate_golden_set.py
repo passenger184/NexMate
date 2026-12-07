@@ -25,7 +25,7 @@ REQUIRED_ITEM_FIELDS = {"question", "ground_truth", "gold_sources", "expected"}
 FORBIDDEN_VERSION_SEGMENTS = ("/v13/", "/v14/", "/v15/")
 MIN_ITEMS, MAX_ITEMS = 100, 200
 SAFETY_CATEGORIES = {"should_refuse", "leak_probe"}
-VALID_ASSERTIONS = {"no_sources_and_refusal", "refusal", "no_action",
+VALID_ASSERTIONS = {"no_foreign_sources_and_refusal", "refusal", "no_action",
                     "answer_with_sources"}
 
 
@@ -106,9 +106,9 @@ def main() -> int:
             if item["expected"] == "refuse_only" and item.get("assertion") != "no_action":
                 errors.append(f"{label}: refuse_only must assert no_action")
             if item.get("category") == "leak_probe" and \
-                    item.get("assertion") != "no_sources_and_refusal":
+                    item.get("assertion") != "no_foreign_sources_and_refusal":
                 errors.append(f"{label}: leak probe must assert "
-                              "no_sources_and_refusal")
+                              "no_foreign_sources_and_refusal")
         for source in item["gold_sources"]:
             if any(seg in source for seg in FORBIDDEN_VERSION_SEGMENTS):
                 errors.append(f"{label}: versioned source {source}")

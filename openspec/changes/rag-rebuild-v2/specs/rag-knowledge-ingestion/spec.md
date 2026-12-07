@@ -35,21 +35,27 @@ Inline base64 screenshot data-URIs SHALL be stripped, chunks shorter than 50 cha
 
 ### Requirement: Built-in NexMate documentation
 
-The baseline corpus SHALL include NexMate's own documentation: user docs, installation/configuration, architecture, troubleshooting, feature guides and supported integrations/APIs, tagged as company knowledge for the owning site.
+The baseline corpus SHALL include NexMate's own documentation: user docs, installation/configuration, architecture, troubleshooting, feature guides and supported integrations/APIs, tagged as company knowledge for the owning site. The built-in source set is explicit: every `*.md` at the repository root (`PROJECT.md`, `ARCHITECTURE.md`, `SECURITY.md`, `DEVELOPMENT.md`, `EVALUATION.md`, ...), `docs/**/*.md` and `progress/**/*.md`, ingested as `source_type = "company_doc"` with `visibility = "company"` and the owning site.
 
 #### Scenario: NexMate docs indexed
 
 - **WHEN** a fresh install indexes its built-in documentation
 - **THEN** questions about installing, configuring and troubleshooting NexMate retrieve those pages with company visibility and the owning site.
 
+#### Scenario: repo product docs are retrievable
+
+- **WHEN** the golden set asks about a documented product rule (for example the service key requirements in `DEVELOPMENT.md` or the cloud egress policy in `SECURITY.md`)
+- **THEN** the corresponding repository markdown chunk is in the company generation with its `url_or_path`.
+
 ### Requirement: Version-pinned v16 baseline corpus
 
 The ingestion pipeline SHALL ship only official ERPNext v16 and Frappe v16
-documentation by default. Versioned subtrees (`/erpnext/v<digits>/...`,
-`/framework/v<digits>/...`) SHALL be excluded at load time, every row SHALL
-carry an `erpnext_version` value, and retrieval SHALL apply a strict
-`erpnext_version = "16"` filter unless an administrator explicitly adds
-another version.
+documentation by default, drawn from the official doc spaces `/erpnext/`,
+`/framework/` and `/hr/` (Frappe HR v16). Versioned subtrees
+(`/erpnext/v<digits>/...`, `/framework/v<digits>/...`, `/hr/v<digits>/...`)
+SHALL be excluded at load time, every row SHALL carry an `erpnext_version`
+value, and retrieval SHALL apply a strict `erpnext_version = "16"` filter
+unless an administrator explicitly adds another version.
 
 #### Scenario: v13 page never enters the baseline
 

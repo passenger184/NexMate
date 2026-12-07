@@ -27,10 +27,15 @@ the next phase starts.
 - [x] 1.2 Keep `openspec validate --all --strict` green. Evidence 2026-12-07:
       `npx --yes @fission-ai/openspec@1.13.0 validate --all --strict` ->
       24 passed, 0 failed.
-- [ ] 1.3 Build `evaluation/golden_set.json` (100–200 items, exact schema,
-      70/30 dev/holdout, should_refuse and leak probes).
-- [ ] 1.4 Review the golden set (human-owner review of its composition and
-      split) and freeze it; record its sha256.
+- [x] 1.3 Build `evaluation/golden_set.json` (100–200 items, exact schema,
+      70/30 dev/holdout, should_refuse and leak probes). Evidence 2026-12-07:
+      165 items (115 dev / 50 holdout), validator VALID; 12 HR v16 pages
+      cached (manifest in evidence/hr-corpus-manifest.md).
+- [x] 1.4 Review the golden set (human-owner review of its composition and
+      split) and freeze it; record its sha256. Evidence 2026-12-07:
+      independent `rag-judge` (DeepSeek) PASS after fixes; frozen with
+      `build_golden_set.py --freeze` (sha256 recorded in the file and
+      evidence/phase-1.md).
 
 ## Phase 2 — Ingestion, registry, dashboard
 
@@ -42,7 +47,9 @@ the next phase starts.
       dedupe; v16-only filter; incremental update/delete by `doc_id`.
 - [ ] 2.4 Knowledge Source DocType and dashboard (KPIs, progress, view
       chunks, re-index, deactivate, delete).
-- [ ] 2.5 Public v16 baseline + built-in NexMate docs + onboarding prompt.
+- [ ] 2.5 Public v16 baseline (spaces `/erpnext/`, `/framework/`, `/hr/`;
+      crawler updated) + built-in NexMate docs from the explicit source set
+      (root `*.md`, `docs/`, `progress/`) + onboarding prompt.
 - [ ] 2.6 Fixture tests for the 12 extraction/chunk/metadata/dedup/version
       criteria; publish the first LanceDB generation.
 

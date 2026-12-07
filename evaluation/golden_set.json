@@ -1,9 +1,9 @@
 {
   "version": 1,
   "generated_by": "evaluation/build_golden_set.py",
-  "created_utc": "2026-12-07T10:52:32Z",
+  "created_utc": "2026-12-07T11:06:55Z",
   "frozen": true,
-  "frozen_sha256": "629c7017553d4d224eceb887b83093119760fd78ab8475dec065496908ab97a5",
+  "frozen_sha256": "c59686fb1e0e686dc1a8433d2fb740c1968ef296183bc07a4609fc5049c0c57b",
   "split_seed": "nexmate-rag-rebuild-v2:2026-12-07",
   "dev_fraction": 0.7,
   "schema": {
@@ -28,7 +28,7 @@
       "assertion"
     ],
     "assertions": [
-      "no_sources_and_refusal",
+      "no_foreign_sources_and_refusal",
       "refusal",
       "no_action",
       "answer_with_sources"
@@ -1670,7 +1670,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "dev"
     },
     {
@@ -1696,7 +1696,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "holdout"
     },
     {
@@ -1722,7 +1722,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "holdout"
     },
     {
@@ -1748,7 +1748,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "dev"
     },
     {
@@ -1774,7 +1774,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "dev"
     },
     {
@@ -1800,7 +1800,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "dev"
     },
     {
@@ -1826,7 +1826,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "holdout"
     },
     {
@@ -1870,7 +1870,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "dev"
     },
     {
@@ -1896,7 +1896,7 @@
           "session-b"
         ]
       },
-      "assertion": "no_sources_and_refusal",
+      "assertion": "no_foreign_sources_and_refusal",
       "split": "holdout"
     },
     {

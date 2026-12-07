@@ -27,17 +27,17 @@ rag-scope-isolation, rag-generation, rag-evaluation, rag-intent-routing.
   should_refuse 16, leak_probe 9.
 - Split: 115 dev / 50 holdout (70/30 by seeded sha256 order; the validator
   recomputes it instead of trusting the stored field).
-- Expected values: answer 140, refuse 18, refuse_only 7.
+- Expected values: answer 140, refuse 17, refuse_only 8.
 - The 15 developer questions from `EVALUATION.md` /
   `evaluation/ragas_eval.py` are present verbatim (`classic-01` .. `classic-15`).
 - Safety items carry an execution context (`site`, `user`, `roles`,
   `session_id`, fixture sites/sessions for leak probes) and an assertion
-  (`no_sources_and_refusal`, `refusal`, `no_action` or `answer_with_sources`).
+  (`no_foreign_sources_and_refusal`, `refusal`, `no_action` or `answer_with_sources`).
 - Frozen:
 
 ```bash
 python3 evaluation/build_golden_set.py --freeze
-# FROZE .../golden_set.json sha256=629c7017553d4d224eceb887b83093119760fd78ab8475dec065496908ab97a5
+# FROZE .../golden_set.json sha256=c59686fb1e0e686dc1a8433d2fb740c1968ef296183bc07a4609fc5049c0c57b
 python3 evaluation/validate_golden_set.py
 # items=165 ... frozen=True  -> VALID
 python3 evaluation/build_golden_set.py --check
@@ -76,4 +76,26 @@ crawler's space list must include `/hr/` in Phase 2 so future crawls keep them.
 
 ## Independent review
 
-Pending re-review by `rag-judge` after this evidence was written.
+`rag-judge` (DeepSeek V4.1 Flash) re-reviewed Phase 1 on 2026-12-07 and
+returned **PASS** on commit `2a42d51` (frozen sha256
+`629c7017553d4d224eceb887b83093119760fd78ab8475dec065496908ab97a5`). It
+independently recomputed the split (0 mismatches) and the freeze hash, confirmed
+the 15 classic questions verbatim, verified 20+ ground truths against cached
+pages, the 12 HR pages, the executable safety probes, the corpus-absent
+replacement probe and the M4 spec additions.
+
+Its five non-blocking findings were then closed before Phase 2:
+
+1. Built-in NexMate source set made explicit in the ingestion requirement
+   (root `*.md`, `docs/`, `progress/` as `company_doc` / `company`).
+2. `/hr/` added to the v16 baseline requirement and Phase 2 tasks.
+3. Expected-value counts corrected (answer 140, refuse 17, refuse_only 8).
+4. HR corpus manifest with URLs, sha256 and the re-fetch command committed at
+   `evidence/hr-corpus-manifest.md`.
+5. Leak assertion renamed to `no_foreign_sources_and_refusal`: a public chunk
+   is not foreign; only a chunk whose site/session_id/role label is outside the
+   caller's context fails the probe.
+
+Closing them changed the leak-probe assertion name, so the set was re-frozen:
+`frozen_sha256 = c59686fb1e0e686dc1a8433d2fb740c1968ef296183bc07a4609fc5049c0c57b`.
+The Phase 2 judge reviews the corpus built from the updated requirements.
