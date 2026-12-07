@@ -92,14 +92,17 @@ SITEMAP_URL = "https://docs.frappe.io/sitemap.xml"
 DOC_SPACE_PREFIXES = (
     "/erpnext/",
     "/framework/",
+    "/hr/",
 )
 
-# Versioned subtrees are skipped for now: Phase 1 has no version-detection,
-# and mixing v13/v14/v15 answers into one corpus would blur citations.
-# See DECISIONS.md [2026-08-23]; revisit for version-awareness (Phase 5+).
+# Versioned subtrees are skipped: the baseline corpus is v16 only
+# (RAG_REBUILD_SPEC.md §3B), and mixing v13/v14/v15 answers into one corpus
+# would blur citations. See DECISIONS.md [2026-08-23]; older versions are
+# admitted only when an administrator explicitly ingests them.
 EXCLUDED_PATH_PATTERNS = (
     "/erpnext/v",
     "/framework/v",
+    "/hr/v",
 )
 
 
@@ -139,6 +142,21 @@ MIN_CHUNK_CHARS = 50
 
 COLLECTION_NAME = "erpnext_docs"
 SOURCE_TYPE_PUBLIC_DOC = "public_doc"
+
+# --- RAG rebuild embeddings (rag-rebuild-v2) --------------------------------
+# Qwen3 GPU embedding for the LanceDB serving store. The legacy
+# EMBEDDING_MODEL_NAME above still serves the read-only Chroma rollback and is
+# deliberately unchanged.
+QWEN_EMBEDDING_MODEL = "Qwen/Qwen3-Embedding-0.6B"
+# The model's configured 'query' prompt (config_sentence_transformers.json,
+# verified 2026-12-07); documents embed with the empty 'document' prompt.
+QUERY_INSTRUCTION = (
+    "Instruct: Given a web search query, retrieve relevant passages "
+    "that answer the query\nQuery:"
+)
+EMBED_DIM = 1024        # native 1024; 512 truncates via SentenceTransformer
+EMBED_BATCH_SIZE = 8   # small batches: the reranker shares the 6 GB GPU
+EMBED_DEVICE = "cuda"   # GPU only: the rebuild never falls back to CPU
 
 # --- Retrieval -----------------------------------------------------------
 # Manual testing against EVALUATION.md questions (2026-08-23, v3 index):
