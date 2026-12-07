@@ -1725,3 +1725,17 @@ in 17 files; `vue-tsc` clean; Vite build 47 modules (JS 162.20 kB / CSS 30.44
 kB); strict OpenSpec 5/0 changes and 18/0 specs; `git diff --check` and secret
 scan clean. No push, merge, deploy or live run; the temporary
 `frappe_app/node_modules` symlink was removed before commit.
+
+## 2026-12-07 — P2-5 live deployment
+
+Pushed `p2-5-write-decision-ui` to `main` (`b951794`) after independent code and
+security reviews returned PASS and the targeted fixes were verified. The
+systemd watcher deployed the head (`deploy ok b9517943de422b382c1d7fb26fd49203cf88fa43`);
+`http://localhost:8099` returned HTTP 200. Desk loads the new bundle; the served
+JS contains the proposal inbox (`cp-proposals-btn`, `list_write_proposals`, the
+empty/not-found messages) and the CSS contains the inbox classes. With the
+existing Administrator session, the owner-bound `list_write_proposals` POST
+returned 200 with an empty list; a session GET was 403 (POST-only) and a guest
+POST was 403. No proposal was decided or executed, no business write occurred,
+and the Administrator password was not changed. Still deferred: live
+decision/execution, live suite/CI, multi-process/restart, migration/rollback.

@@ -50,9 +50,9 @@ committed; generated `public/dist` stays ignored.
 
 **Limitations.** Per the owner's narrowed scope, the live suite in CI,
 multi-process/restart tests, migration/rollback and every RAG change are
-skipped. Nothing here is live-verified: no Desk browser run, no 8099 deploy, no
-real Frappe decision/execution was performed, and the branch is not pushed.
-The live-Frappe gate (task 9.4 and the live write lifecycle) remains open.
+skipped. No real Frappe decision/execution was performed, and the branch was
+not pushed until the reviews below passed. The live-Frappe gate (task 9.4 and
+the live write lifecycle) remains open.
 
 **Review follow-ups (same branch).** Both independent reviews of the first
 commit returned PASS with non-blocking findings, now fixed. The inbox list
@@ -70,11 +70,25 @@ the original read error, and the row status label trusts the server's
 fixes: focused `tests.test_write_api` 28 OK, full Python 1082 OK (1 skipped),
 Vitest 198/198 in 17 files, `vue-tsc` clean, Vite build 47 modules (JS 162.20
 kB / CSS 30.44 kB), strict OpenSpec 5/0 changes and 18/0 specs,
-`git diff --check` clean. Still no live run, push or deploy.
+`git diff --check` clean. The branch was then reviewed, merged and deployed as
+recorded below.
 
-**Next.** Independent code review of the branch diff, plus independent security
-review of the list API/owner binding and the decision/execution panels; then
-fix findings and push per the standing workflow.
+**Live deployment (2026-12-07).** `main` is `b951794`; the systemd watcher
+reported `deploy ok b9517943de422b382c1d7fb26fd49203cf88fa43` and
+`http://localhost:8099` returned HTTP 200. Desk loads
+`copilot.bundle.ClaVWtuI.js` / `copilot.bundle.DegyEauP.css`; the served
+bundle contains `cp-proposals-btn`, `list_write_proposals`, "No pending or
+approved proposals" and "Proposal not found", and the CSS contains the
+`cp-proposals*` classes. With the existing Administrator session, the
+`list_write_proposals` POST returned 200 `{"proposals": []}`; a session GET
+returned 403 (POST-only) and a guest POST returned 403. No proposal was
+decided or executed and no business document was touched. The live suite,
+multi-process restart, migration/rollback and real decision/execution remain
+unverified.
+
+**Next.** Owner review of the live proposal inbox. Live decision/execution,
+multi-process/restart, migration/rollback and the live suite remain deferred;
+no further P2-5 scope is claimed.
 
 ## 2026-12-05 — Vue-only UI and GitHub-driven live deploys
 
