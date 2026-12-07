@@ -462,6 +462,46 @@ describe("Desk business write proposal inbox", () => {
     fx.unmount();
   });
 
+  it("reports the compensating list failure, not the original read failure", async () => {
+    const { fx } = await openInbox();
+    fx.setFetch((url) => {
+      if (url === apiUrl("get_write_proposal")) {
+        return serverError("Proposal not found.");
+      }
+      if (url === apiUrl("list_write_proposals")) {
+        return serverError("Proposals are unavailable right now.");
+      }
+      return jsonResp({ message: {} });
+    });
+    await selectRow(fx, 0);
+    expect(proposalCalls(fx.calls, "get_write_proposal")).toHaveLength(1);
+    expect(proposalCalls(fx.calls, "list_write_proposals")).toHaveLength(2);
+    expect(fx.store.state.proposalsError).toBe(
+      "Proposals are unavailable right now.",
+    );
+    const error = fx.q(".cp-history-error").textContent || "";
+    expect(error).toContain("Proposals are unavailable right now.");
+    expect(error).not.toContain("Proposal not found.");
+    expect(fx.qa(".cp-proposal")).toHaveLength(0);
+    fx.unmount();
+  });
+
+  it("keeps an actionable server label when the client clock says expired", async () => {
+    const skewed: WriteProposalProjection = {
+      ...expired(),
+      proposal_id: "NMTP-00004",
+      can_decide: true,
+    };
+    const { fx } = await openInbox({ proposals: [skewed] });
+    const row = fx.q(".cp-proposal-row").textContent || "";
+    expect(row).toContain("pending");
+    expect(row).not.toContain("expired");
+    await selectRow(fx, 0);
+    // The server still allows the decision, so the control remains offered.
+    expect(has("#cp-proposal-approve")).toBe(true);
+    fx.unmount();
+  });
+
   it("shows nothing when the list response is not the exact contract", async () => {
     const { fx } = await openInbox({
       proposals: [

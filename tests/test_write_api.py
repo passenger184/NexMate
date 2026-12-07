@@ -68,6 +68,8 @@ def record(**overrides):
         "conversation_id": "NM-00001",
         "actor": "test-user",
         "site": "test-site",
+        "operation": "business_write",
+        "proposal_schema_version": 1,
         "_projection": dict(PROJECTION),
     }
     base.update(overrides)
@@ -91,6 +93,8 @@ class WriteApiTest(unittest.TestCase):
         self.frappe.roles = {"test-user": ["System Manager"]}
         self.proposals = types.ModuleType("erpnext_ai_copilot.proposals")
         self.proposals.ProposalError = ProposalError
+        self.proposals.WRITE_OPERATION = "business_write"
+        self.proposals.WRITE_SCHEMA_VERSION = 1
         self.proposals.UnknownProposal = ProposalError
         self.proposals.NotOwnedProposal = ProposalError
         self.proposals.ExpiredProposal = ProposalError
@@ -257,8 +261,19 @@ class WriteApiTest(unittest.TestCase):
     def test_list_queries_only_the_session_actor_and_site(self):
         self.api.list_write_proposals()
         self.proposals.list_proposals.assert_called_once_with(
-            actor="test-user", site="test-site")
+            actor="test-user", site="test-site",
+            statuses=frozenset({"pending", "approved"}), limit=50)
         self.proposals.get_write_proposal.assert_not_called()
+
+    def test_list_omits_legacy_m5_rows(self):
+        legacy_operation = listed("NMTP-LEGACY-OP", operation="code_edit")
+        legacy_schema = listed("NMTP-LEGACY-SCHEMA", proposal_schema_version=0)
+        self.proposals.list_proposals.return_value = [
+            legacy_operation, legacy_schema, listed("NMTP-OWN"),
+        ]
+        result = self.api.list_write_proposals()
+        self.assertEqual([item["proposal_id"] for item in result["proposals"]],
+                         ["NMTP-OWN"])
 
     def test_list_omits_foreign_and_other_site_records(self):
         self.proposals.list_proposals.return_value = [
@@ -343,6 +358,16 @@ class WriteApiTest(unittest.TestCase):
     def test_list_denies_a_store_failure_without_disclosure(self):
         self.proposals.list_proposals.side_effect = ProposalError(
             "frappe_unavailable", "detail")
+        with self.assertRaises(Exception) as caught:
+            self.api.list_write_proposals()
+        self.assertEqual(str(caught.exception),
+                         "Proposals are unavailable right now.")
+
+    def test_list_surfaces_a_frappe_query_failure_as_a_bounded_error(self):
+        # The durable store now re-raises a Frappe query failure instead of
+        # returning [], so the API must report an error, never an empty inbox.
+        self.proposals.list_proposals.side_effect = RuntimeError(
+            "database unavailable at 10.0.0.1")
         with self.assertRaises(Exception) as caught:
             self.api.list_write_proposals()
         self.assertEqual(str(caught.exception),

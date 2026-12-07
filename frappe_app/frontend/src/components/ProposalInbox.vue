@@ -45,6 +45,10 @@ watch(
 );
 
 function label(item: WriteProposalProjection): string {
+  // The server's `can_decide` is authoritative. Derive an "expired" label only
+  // when the server does not say the proposal is still decidable, so a client
+  // clock ahead of the server cannot hide an actionable proposal.
+  if (item.can_decide === true) return String(item.status || "unknown");
   return proposalStatusLabel(item);
 }
 

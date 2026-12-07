@@ -54,6 +54,24 @@ skipped. Nothing here is live-verified: no Desk browser run, no 8099 deploy, no
 real Frappe decision/execution was performed, and the branch is not pushed.
 The live-Frappe gate (task 9.4 and the live write lifecycle) remains open.
 
+**Review follow-ups (same branch).** Both independent reviews of the first
+commit returned PASS with non-blocking findings, now fixed. The inbox list
+skips any record that is not a normalized business-write proposal
+(`operation == "business_write"` and `proposal_schema_version == 1`), so legacy
+M5 rows never appear even when their status/actor/site match. `list_proposals`
+takes bounded `statuses`/`limit` arguments, applies them in the Frappe query
+(`status in`, `order_by "expiry desc"`, `limit_page_length`) and the fallback
+slice, and no longer swallows a Frappe query failure: it logs
+`proposal_list_query_failed` and re-raises so the API's bounded "Proposals are
+unavailable right now." message is reachable instead of an empty inbox. The
+inbox's compensating list re-read now reports its own failure text rather than
+the original read error, and the row status label trusts the server's
+`can_decide` over a skewed client clock. Refreshed offline evidence after the
+fixes: focused `tests.test_write_api` 28 OK, full Python 1082 OK (1 skipped),
+Vitest 198/198 in 17 files, `vue-tsc` clean, Vite build 47 modules (JS 162.20
+kB / CSS 30.44 kB), strict OpenSpec 5/0 changes and 18/0 specs,
+`git diff --check` clean. Still no live run, push or deploy.
+
 **Next.** Independent code review of the branch diff, plus independent security
 review of the list API/owner binding and the decision/execution panels; then
 fix findings and push per the standing workflow.

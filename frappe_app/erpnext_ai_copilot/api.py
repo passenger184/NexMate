@@ -1410,15 +1410,31 @@ def list_write_proposals() -> dict:
     """
     _refuse_extra_fields(WRITE_PROPOSAL_LIST_FIELDS)
     user, site = _write_identity()
-    from .proposals import list_proposals as _list, write_proposal_projection
+    from .proposals import (
+        WRITE_OPERATION,
+        WRITE_SCHEMA_VERSION,
+        list_proposals as _list,
+        write_proposal_projection,
+    )
     try:
-        records = _list(actor=user, site=site)
+        records = _list(
+            actor=user,
+            site=site,
+            statuses=WRITE_PROPOSAL_LIST_STATUSES,
+            limit=WRITE_PROPOSAL_LIST_LIMIT,
+        )
     except Exception:
         logger.warning("write_proposal_list_unavailable")
         frappe.throw("Proposals are unavailable right now.")
     projections = []
     for record in records or []:
         if not isinstance(record, dict):
+            continue
+        # Legacy M5 rows are never normalized business-write proposals, so they
+        # are not listable even when their status/actor/site match. This mirrors
+        # `proposals._require_write_schema`, which refuses them on read/decide.
+        if (record.get("operation") != WRITE_OPERATION
+                or record.get("proposal_schema_version") != WRITE_SCHEMA_VERSION):
             continue
         # Defense in depth: `list_proposals` is already owner/site filtered, and
         # a record that does not name this actor/site is never projected.

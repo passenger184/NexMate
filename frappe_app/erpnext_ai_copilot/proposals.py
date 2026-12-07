@@ -23,6 +23,7 @@ already-delivered answers are never retracted.
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -36,6 +37,8 @@ try:
 except Exception:
     frappe = None  # type: ignore
     HAS_FRAPPE = False
+
+logger = logging.getLogger("nexmate.proposals")
 
 # App-local durable contract (M5 frozen, mirrored from tools/contracts.py).
 # Intentionally duplicated (not imported) so the Frappe app is
@@ -2416,10 +2419,16 @@ def write_proposal_projection(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_proposals(actor: str | None = None, site: str | None = None) -> list[dict[str, Any]]:
+def list_proposals(actor: str | None = None, site: str | None = None,
+                   statuses: list[str] | tuple[str, ...] | None = None,
+                   limit: int | None = None) -> list[dict[str, Any]]:
     """List proposals — fails closed without Frappe unless explicit fallback.
 
     Frappe is authoritative; fallback is explicitly isolated dev/test only.
+    ``statuses`` and ``limit`` narrow the read in the database rather than
+    after it, so the inbox never loads every historical proposal. A Frappe
+    query failure is logged and re-raised so the caller can report a bounded
+    error instead of silently showing an empty inbox.
     """
     _require_durable_store()
     if _should_use_frappe():
@@ -2428,16 +2437,38 @@ def list_proposals(actor: str | None = None, site: str | None = None) -> list[di
             filters["actor"] = actor
         if site:
             filters["site"] = site
+        if statuses is not None:
+            filters["status"] = ["in", list(statuses)]
         try:
-            docs = frappe.get_all(TOOL_PROPOSAL_DOCTYPE, filters=filters, fields=["name"])
-            return [_frappe_to_dict(frappe.get_doc(TOOL_PROPOSAL_DOCTYPE, r.name, ignore_permissions=True)) for r in docs]
+            docs = frappe.get_all(
+                TOOL_PROPOSAL_DOCTYPE,
+                filters=filters,
+                fields=["name"],
+                order_by="expiry desc",
+                limit_page_length=limit,
+            )
         except Exception:
-            return []
+            logger.exception("proposal_list_query_failed")
+            raise
+        return [_frappe_to_dict(
+            frappe.get_doc(TOOL_PROPOSAL_DOCTYPE, r.name, ignore_permissions=True)
+        ) for r in docs]
     out = _list_fallback()
     if actor:
         out = [d for d in out if d.get("actor") == actor]
     if site:
         out = [d for d in out if d.get("site") == site]
+    if statuses is not None:
+        allowed = set(statuses)
+        out = [d for d in out if d.get("status") in allowed]
+    if limit is not None:
+        # The Frappe branch orders by expiry (creation + TTL) before limiting;
+        # mirror that so a bounded fallback read keeps the newest records.
+        out = sorted(
+            out,
+            key=lambda record: float(record.get("expiry_ts") or 0),
+            reverse=True,
+        )[:limit]
     return out
 
 def clear_fallback() -> None:

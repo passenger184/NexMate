@@ -1697,3 +1697,31 @@ tests, migration/rollback, RAG changes, push/merge/deploy. No live Desk,
 8099 or real Frappe decision/execution was run, so P2-5 is locally verified
 only; independent code and security review of the committed branch is the next
 step.
+
+## 2026-12-07 — P2-5 review follow-ups
+
+Both independent reviews of `59607e5` returned PASS with non-blocking
+findings; the requested fixes were applied on `p2-5-write-decision-ui` without
+changing scope. `list_write_proposals` now skips legacy M5 rows by requiring
+`operation == "business_write"` and `proposal_schema_version == 1` (mirroring
+`_require_write_schema`) before projecting. `proposals.list_proposals` gained
+optional `statuses`/`limit`, applied in the Frappe query
+(`filters["status"] = ["in", ...]`, `order_by="expiry desc"`,
+`limit_page_length`) and as a status filter plus newest-first slice in the
+fallback; a Frappe query failure is logged as `proposal_list_query_failed` and
+re-raised, so the API's bounded "Proposals are unavailable right now." error is
+reachable instead of a silent empty inbox. The API passes
+`statuses=WRITE_PROPOSAL_LIST_STATUSES, limit=WRITE_PROPOSAL_LIST_LIMIT`.
+`chatStore.selectProposal` now reports the compensating list re-read's own
+failure text. Optional F4 was applied in the inbox only: the row label trusts
+the server's `can_decide` over a skewed client clock (the shared read-only card
+helper is unchanged).
+
+New tests: legacy-row omission, the bounded store query/limit call shape, a
+Frappe-path failure surfacing the bounded API error, fallback status/limit
+slicing, the double-failure message, and the skewed-clock label. Evidence:
+`tests.test_write_api` 28 OK; full Python 1082 OK (1 skipped); Vitest 198/198
+in 17 files; `vue-tsc` clean; Vite build 47 modules (JS 162.20 kB / CSS 30.44
+kB); strict OpenSpec 5/0 changes and 18/0 specs; `git diff --check` and secret
+scan clean. No push, merge, deploy or live run; the temporary
+`frappe_app/node_modules` symlink was removed before commit.

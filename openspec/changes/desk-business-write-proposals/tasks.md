@@ -241,11 +241,13 @@ suite is `frappe_app/erpnext_ai_copilot/tests/test_live_write_lifecycle.py`
       narrowed Phase 1B scope (UI + local tests; live CI/live suite,
       multi-process/restart tests and the live-Frappe gate remain skipped).
       - `list_write_proposals` is POST-only with an exact `{cmd}` input
-        allowlist. It calls `proposals.list_proposals(actor, site)`, maps each
-        record through the bounded `write_proposal_projection`, keeps only
-        `pending` and `approved`, sorts newest first (expiry is creation plus
-        the policy TTL) and caps at 50. It returns exactly
-        `{"proposals": [...]}` and never decides, executes or creates.
+        allowlist. It calls `proposals.list_proposals(actor, site)` with the
+        inbox's status list and limit, maps each normalized
+        (`operation = "business_write"`, schema 1) record through the bounded
+        `write_proposal_projection`, keeps only `pending` and `approved`, sorts
+        newest first (expiry is creation plus the policy TTL) and caps at 50.
+        It returns exactly `{"proposals": [...]}` and never decides, executes
+        or creates.
       - `frontend/src/services/proposals.ts` calls only `frappeCall` (Desk
         POST + CSRF), validates every response against the exact projection
         and sends exactly `{proposal_id}` or

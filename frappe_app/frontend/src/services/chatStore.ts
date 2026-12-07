@@ -1245,11 +1245,12 @@ export function createChatStore(): ChatStore {
       state.proposalDetail = null;
       noteProposal(proposalErrorText(err), "danger");
       // A proposal the server no longer returns for this owner must stop
-      // showing its bounded summary too, so the list is read again.
+      // showing its bounded summary too, so the list is read again. If that
+      // compensating read fails, report its own error, not the first one.
       try {
         await reloadProposals();
-      } catch {
-        state.proposalsError = proposalErrorText(err);
+      } catch (refreshErr) {
+        state.proposalsError = proposalErrorText(refreshErr);
       }
     } finally {
       state.proposalBusy = false;

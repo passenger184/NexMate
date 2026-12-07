@@ -745,3 +745,20 @@ the earlier live Desk captures above predate the decision/execution controls.
   live write lifecycle, multi-process concurrency, migration/rollback and CI.
   Inference was not involved: the inbox uses only session-authenticated Frappe
   methods.
+
+### Review follow-ups (2026-12-07)
+
+After both independent reviews returned PASS with non-blocking findings, the
+inbox read was tightened: `list_write_proposals` omits any row that is not a
+normalized business-write proposal (`operation == "business_write"`,
+`proposal_schema_version == 1`), and `list_proposals` now takes `statuses` and
+`limit`, applies them in the Frappe query (`status in`, `order_by "expiry
+desc"`, `limit_page_length`) and the fallback slice, and re-raises a Frappe
+query failure (logged as `proposal_list_query_failed`) so the API's bounded
+"Proposals are unavailable right now." message is reachable. The inbox reports
+a failed compensating list re-read with its own text, and the row label trusts
+the server's `can_decide` over a skewed client clock. Refreshed offline
+evidence: 28 focused API tests, 1082 Python OK (1 skipped), 198/198 Vitest in
+17 files, `vue-tsc` clean, 47-module build, strict OpenSpec 5/0 changes and
+18/0 specs. Still offline only; no live decision/execution, migration, CI or
+deployment.

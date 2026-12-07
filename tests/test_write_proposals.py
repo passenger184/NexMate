@@ -454,6 +454,55 @@ class ProposalTestBase(unittest.TestCase):
             self.execute(legacy_id)
         self.assertEqual(ctx.exception.category, "unsupported_proposal")
 
+    # -- list projection -------------------------------------------------
+
+    def test_list_fallback_filters_statuses_and_keeps_newest(self):
+        for name, status, expiry, actor in (
+                ("NMTP-OLD", "pending", 100.0, "test-user"),
+                ("NMTP-NEW", "pending", 300.0, "test-user"),
+                ("NMTP-REJECTED", "rejected", 400.0, "test-user"),
+                ("NMTP-OTHER", "pending", 500.0, "other-user")):
+            self.proposals._write_fallback(name, {
+                "name": name, "actor": actor, "site": "test-site",
+                "operation": "business_write",
+                "proposal_schema_version": 1, "status": status,
+                "expiry_ts": expiry,
+            })
+        rows = self.proposals.list_proposals(
+            actor="test-user", site="test-site",
+            statuses=["pending"], limit=1)
+        self.assertEqual([row["name"] for row in rows], ["NMTP-NEW"])
+
+    def test_list_frappe_query_applies_statuses_order_and_limit(self):
+        with mock.patch.dict(os.environ, {"NEXMATE_DURABLE_FALLBACK": "0"}):
+            self.frappe.get_all = mock.Mock(return_value=[])
+            rows = self.proposals.list_proposals(
+                actor="test-user", site="test-site",
+                statuses=("pending", "approved"), limit=50)
+        self.assertEqual(rows, [])
+        self.frappe.get_all.assert_called_once_with(
+            self.proposals.TOOL_PROPOSAL_DOCTYPE,
+            filters={
+                "actor": "test-user",
+                "site": "test-site",
+                "status": ["in", ["pending", "approved"]],
+            },
+            fields=["name"],
+            order_by="expiry desc",
+            limit_page_length=50,
+        )
+
+    def test_list_frappe_failure_is_logged_and_raised(self):
+        with mock.patch.dict(os.environ, {"NEXMATE_DURABLE_FALLBACK": "0"}):
+            self.frappe.get_all = mock.Mock(
+                side_effect=RuntimeError("database unavailable"))
+            with self.assertLogs("nexmate.proposals", level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    self.proposals.list_proposals(
+                        actor="test-user", site="test-site",
+                        statuses=["pending"], limit=50)
+        self.assertIn("proposal_list_query_failed", logs.output[0])
+
     # -- execution -------------------------------------------------------
 
     def test_execute_records_result_releases_lock_and_audits(self):
