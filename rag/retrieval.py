@@ -101,7 +101,7 @@ class RetrievalSettings:
     bm25_top_k: int = 30
     rrf_k: int = 60
     vector_weight: float = 1.0
-    keyword_weight: float = 1.5
+    keyword_weight: float = 2.0  # round 5: correctness 0.582 -> 0.599 on dev
     # Corpus version served by the version filter. The shipping corpus is
     # official ERPNext/Frappe v16 docs (RAG_REBUILD_SPEC.md §3B); a sweep or
     # an admin-added corpus pins a different value here instead of editing

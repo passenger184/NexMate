@@ -185,3 +185,32 @@ once per candidate configuration at gates.
 
 Each resolution is recorded in the sweep log and the phase evidence before the
 next phase starts.
+
+## P3-3 owner decisions (binding, recorded 2026-12-08)
+
+The owner's P3-3 decisions are binding and are not changed by this design:
+
+- **U1** v1 is single-site; future shared inference with strict site isolation.
+  Alignment: every row carries `site`, retrieval filters on it before fusion,
+  public docs use `site=""`, and private knowledge stays per site. The
+  isolation negatives in Phase 4 pin the mechanism.
+- **U2** Option A: AI-owned rebuildable index with Frappe authorization and
+  business control. Alignment: LanceDB generations are owned by the inference
+  service, the Fraze registry authorizes and records what is indexed, and
+  generation/validate/publish/rollback plus complete deletion already exist.
+- **U4** HTTP+JSON, M2 service auth, versioned `/api/v1/`, signed short-lived
+  user context, tools via Frappe, Frappe realtime, provider adapters, no
+  message bus v1. Alignment: the service is HTTP+JSON behind the Frappe
+  gateway with M2 key auth; the `/api/v1/` versioned surface is a Phase 6
+  alignment task (not retrofitted mid-sweep).
+- **U7** at-least-once idempotent execution with reconcile-before-retry,
+  append-only audit with RBAC/redaction, default 1-year retention, RPO 15m /
+  RTO 24h. Alignment: writes stay Frappe-owned and audited; retention and
+  RPO/RTO are deployment concerns recorded in the Phase 6 handoff.
+- **U8** v16-only first, Python 3.12, SemVer 0.x, Bench + Docker, bench migrate,
+  tested backup/restore/rollback; no multi-version. Alignment: the baseline is
+  v16-only (`erpnext_version = "16"` filter), the venv is Python 3.12, and
+  packaging/release is Phase 6.
+
+These decisions are architecture direction, not production, cloud or release
+approval.
