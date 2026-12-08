@@ -1127,3 +1127,69 @@ business-write lifecycle is unchanged. Production writes remain
 
 **Provenance:** Owner mandate 2026-12-04, roadmap P0-1; implementation and
 negative tests in the same change.
+
+## [2026-12-08] P3-3 owner decisions — U1, U2, U4, U7, U8
+
+**Approver:** Product owner (passenger184).
+**Date:** 2026-12-08.
+**Status:** Accepted as owner decisions. Implementation and test evidence are pending; this record does not verify them, and it does not authorize production writes, cloud data consent, a release, or any topology beyond the decisions below.
+
+### U1 — Physical tenancy and repository binding
+
+**Decision:** v1 is **one Frappe site per NexMate deployment**. Future multi-site support uses a **shared inference service with strict site isolation**. The public documentation index is shared read-only and version-filtered to v16; company documents, code and indexes are private per site by default. Repositories are explicitly registered in the Knowledge Sources registry and mapped to the sites authorized to use them. Two Frappe sites belonging to the same company remain separate private knowledge spaces by default; a source is shared only by explicit administrator authorization. Every private knowledge record carries tenant/site identity, and retrieval, caches, background jobs and source management enforce that boundary; isolation is never left to a prompt.
+
+**Context:** v1 is single-site; immediate multi-tenancy increases complexity and security risk. The HLD required a decision on tenancy, public-index sharing and site-to-repository mapping.
+
+**Alternatives considered:** immediate shared multi-site v1; one inference/index instance per site.
+
+**Consequences:** simpler v1; tenant/site identity must be designed in from day one; public docs shared; private sources isolated; future shared inference needs enforced filters, not prompt instructions.
+
+**Code/test anchors:** single-site config and site identity (`config.py`, `rag/acl.py`, `frappe_app/erpnext_ai_copilot/api.py`), Knowledge Sources registry (RAG branch); `tests/test_acl_retrieval.py`; new cross-site, public-sharing and repository-mapping tests. Evidence pending.
+
+### U2 — Index/ingestion ownership
+
+**Decision:** **Option A: the AI service owns the index; Frappe owns authorization and business control.** Responsibilities: **Frappe** — user permissions, source registration, approve ingestion, start ingestion job, authorize publication, audit history. **AI service** — extract/chunk, generate embeddings, write LanceDB, delete indexed chunks, publish a validated generation, execute rollback with Frappe authorization, retrieval. LanceDB is a **rebuildable cache**, not the authoritative source; Frappe keeps the source registry and permissions; original documents/repositories remain the source of content. Never modify the active index during ingestion: build a new generation, validate chunk counts, fingerprints and permissions, publish, and keep the previous generation for rollback. Deletion is complete and immediate: remove chunks from active and retired generations, BM25 indexes and relevant caches; track and retry failed deletion.
+
+**Context:** M4 exercised a generation/publication/rollback mechanism, but ownership and deletion guarantees were undecided.
+
+**Alternatives considered:** Frappe-mediated ingestion/writes; inference direct access without Frappe authorization.
+
+**Consequences:** clean separation; Frappe does not manage RAG internals; the AI service must validate/publish; deletion and rollback must be audited and retried.
+
+**Code/test anchors:** `rag/generations.py`, `rag/retriever.py`, `ingestion/`; new RAG-branch `rag/lancedb_store.py`, `ingestion/build_generation.py`; `tests/test_acl_retrieval.py`, new generation/publish/rollback/deletion tests. Evidence pending.
+
+### U4 — Service/tool/provider contracts
+
+**Decision:** **HTTPS REST + JSON** between Frappe, inference, tools and providers; keep **M2 shared-secret service authentication**. Use a versioned **`/api/v1/`** contract with `contract_version`; backwards-compatible additions within v1, breaking changes require v2, and provide a capabilities endpoint. Frappe issues a **signed, short-lived user-context token/context** containing site, authenticated user, conversation ID, request ID, expiry and relevant authorization context. Frappe remains authoritative for permissions; inference must not trust browser-supplied user/site and must not grant ERPNext permissions independently. **Tool calls go through Frappe**, which validates user, site, tool allowlist and DocType permissions and returns a normalized result/error; tool calls retain the original site/user context. Standardize error codes, overall/tool/provider deadlines, cancellation, and safe retries; never automatically repeat non-idempotent writes. Browser streaming uses **Frappe realtime** with a consistent event format and user/conversation-scoped subscriptions; no direct inference-to-browser traffic. Providers use a common NexMate adapter interface normalizing model identity, input/output, streaming, tool/structured output, token usage, timeouts/rate limits/errors, cancellation and capability reporting; capabilities must be declared and verified. **No message bus for v1.**
+
+**Context:** M2 established a shared-secret service-authentication mechanism, not the full caller/site propagation, result, versioning, provider, error or streaming contract.
+
+**Alternatives considered:** a message bus or new transport; browser direct to inference; a single provider-specific API.
+
+**Consequences:** build on M2; define schemas, signed user context, capabilities, error/timeout/cancellation and per-provider conformance; no silent provider fallback.
+
+**Code/test anchors:** `service/auth.py`, `frappe_app/erpnext_ai_copilot/api.py`, `tools/contracts.py`, `rag/providers.py`/new adapter registry; `tests/test_service_auth.py`, `tests/test_frappe_gateway.py`, new contract/version/error/timeout/capabilities/streaming/provider-conformance tests. Evidence pending.
+
+### U7 — Durable workflow/audit
+
+**Decision:** **At-least-once execution with persistent idempotency keys; always reconcile against ERPNext before retrying when the outcome is unknown; never create duplicate documents.** Audit records are **append-only** with role-based access and controlled redaction; no silent modification or ordinary deletion of audit history. Retention is configurable per deployment, defaulting to **one year**. Initial recovery targets: **RPO 15 minutes and RTO 24 hours**; RPO and RTO are distinct and must be verified by actual backup/restoration tests.
+
+**Context:** M5 built a durable proposal/audit mechanism but did not select the state machine, idempotency, uncertain-outcome, retention or restore guarantees.
+
+**Alternatives considered:** at-most-once; retry without reconciliation; shorter/longer retention; no restore target.
+
+**Consequences:** need idempotency/reconciliation, append-only audit/RBAC/redaction, retention/restore implementation and tests; P3-2 backup/restore evidence.
+
+**Code/test anchors:** `frappe_app/erpnext_ai_copilot/proposals.py`, `audit.py`, `tools/contracts.py`; `tests/test_durable.py`, `tests/test_audit_ledger.py`, `tests/test_write_proposals.py`; new uncertain-outcome/replay/retention/RPO/RTO/restore tests. Evidence pending.
+
+### U8 — Versions and packaging
+
+**Decision:** **v16-only first** (Frappe/ERPNext v16.x), **Python 3.12**, **SemVer 0.x**, **Bench + Docker**, normal `bench migrate`, tested backup/restore/rollback. No multi-version support until the first matrix is proven.
+
+**Context:** Current metadata declares dynamic 0.1.0 and Frappe >=15 against a v16 product scope; packaging/Docker parity and upgrade/rollback are unproven.
+
+**Alternatives considered:** multi-version from day one; Bench-only or Docker-only.
+
+**Consequences:** update version/packaging policy; validate install/upgrade/backup/restore/rollback in both deployment forms; document the supported matrix.
+
+**Code/test anchors:** `frappe_app/pyproject.toml`, `apps.json`, `scripts/live/compose.yaml`, `scripts/deploy-live.sh`, planned Docker packaging; `tests/test_live_deploy.py`; new install/upgrade/backup/restore/rollback matrix tests (P3-2). Evidence pending.

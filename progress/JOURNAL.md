@@ -1815,3 +1815,7 @@ decision/execution, business write or Administrator password change occurred.
 Carried notes: the script is the cache gate; FE-02 refuses all deletes while
 busy/streaming (conservative); the npx OpenSpec fallback is manual-only,
 version-pinned, and has no tarball integrity hash.
+
+## 2026-12-08 — P3-3 owner decisions recorded
+
+The product owner approved U1/U2/U4/U7/U8 (see DECISIONS.md): v1 single-site/future shared inference with strict isolation; AI-owned rebuildable index with Frappe authorization; HTTP+JSON/M2 auth/versioned /api/v1/signed user context/tools via Frappe/Frappe realtime/provider adapters; at-least-once idempotent execution with reconcile-before-retry, append-only audit/RBAC/redaction, 1-year default retention, RPO 15m/RTO 24h; v16-only/Python 3.12/SemVer 0.x/Bench+Docker/bench migrate/backup/restore/rollback. U-table updated; implementation/test evidence pending; no production/cloud/release approval; RAG branch untouched.

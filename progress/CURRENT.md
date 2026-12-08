@@ -1,3 +1,6 @@
+## 2026-12-08 — P3-3 owner decisions recorded
+
+The product owner approved U1/U2/U4/U7/U8 (see `DECISIONS.md`): U1 v1 single-site, future shared inference with strict site isolation, public docs shared read-only, private knowledge per site, explicit repository mapping; U2 Option A AI-owned rebuildable index with Frappe authorization and complete deletion; U4 HTTP+JSON, M2 service auth, versioned `/api/v1/`, signed user context, tools through Frappe, Frappe realtime, provider adapters, no message bus v1; U7 at-least-once idempotent execution with reconcile-before-retry, append-only audit/RBAC/redaction, default 1-year retention, RPO 15m/RTO 24h verified by restore tests; U8 v16-only first, Python 3.12, SemVer 0.x, Bench + Docker, bench migrate, tested backup/restore/rollback. The U-table is updated; implementation and test evidence remain pending. No production-write, cloud-consent or release approval is granted. P3-3 code/test anchors follow; the RAG branch is untouched.
 ## 2026-12-08 — P3-1 local-only quality: FE-01/FE-02 + local lint/coverage
 
 Local-only slice of P3-1 on branch `p3-1-local-quality` (base `main` `10d3cc3`)
