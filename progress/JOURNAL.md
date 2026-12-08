@@ -1793,3 +1793,25 @@ checks minus OpenSpec, with a shim `npx` on `PATH` proven **not** invoked.
 FE-01/FE-02 code and tests unchanged. The retired 2026-12-05 legacy IIFE
 harness was not reintroduced. No live verification claimed; committed on the
 branch only, awaiting independent review.
+
+## 2026-12-08 — P3-1 merged and live
+
+Merged `p3-1-local-quality` into `main` (`3eaa1ac`) after independent code
+review PASS and security review PASS. FE-01 (duplicate message ids) and FE-02
+(delete-while-streaming) are fixed with regression tests that fail on the
+pre-fix store and pass at the tip. Local-only quality tooling is in place:
+`ruff.toml`, `.coveragerc`, `requirements-dev.txt`, and
+`scripts/local-checks.sh`; the security hardening uses a private
+`~/.cache/nexmate` cache root (mode 700) and a `SKIP_OPENSPEC=1` no-network
+path. Local evidence: ruff all passed; Python 1082 OK (1 skipped on a dirty
+tree); coverage 75.71% with a measured floor of 75; frontend 200/200 in 17
+files; typecheck clean; build 47 modules; strict OpenSpec 5/0 changes and
+18/0 specs. No GitHub Actions/CI was used or edited; the legacy IIFE harness
+was not reintroduced. The watcher reported
+`deploy ok 3eaa1ac8286314f11cdbe8a81de5d2c9b8332e58`; `http://localhost:8099`
+returned HTTP 200 and Desk loaded `copilot.bundle.B6sglrHQ.js` /
+`copilot.bundle.DegyEauP.css`. No backend/API change, proposal
+decision/execution, business write or Administrator password change occurred.
+Carried notes: the script is the cache gate; FE-02 refuses all deletes while
+busy/streaming (conservative); the npx OpenSpec fallback is manual-only,
+version-pinned, and has no tarball integrity hash.

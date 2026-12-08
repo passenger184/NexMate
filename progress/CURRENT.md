@@ -68,8 +68,9 @@ small variance is a conditionally skipped line). Floor = round down to **75**.
   a shim `npx` on `PATH` was **not** invoked; `git status` clean.
 - `ruff check .` → `All checks passed!` (cache under the private root)
 - `PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m coverage run -m unittest discover -s tests`
-  → `Ran 1082 tests`, `OK (skipped=1)` on a dirty tree (the dirty-tree test
-  runs when the tree is clean); `coverage report` `TOTAL 7965 1933 76%`,
+  → `Ran 1082 tests`, `OK (skipped=1)` on a dirty tree; clean-tree runs show
+  plain `OK` (the one skip is the dirty-tree legacy test). `coverage report`
+  `TOTAL 7965 1933 76%`,
   `fail_under=75` satisfied
 - `corepack yarn typecheck` → clean (`vue-tsc --noEmit`)
 - `corepack yarn test` → `Test Files 17 passed (17)`, `Tests 200 passed (200)`
@@ -79,7 +80,27 @@ small variance is a conditionally skipped line). Floor = round down to **75**.
 **Scope notes / blockers.** GitHub Actions is retired: nothing under
 `.github/workflows` was edited and no CI was run. The legacy vanilla IIFE
 harness was retired 2026-12-05 and was not reintroduced. No live verification
-is claimed. Not pushed or merged; awaiting independent review.
+was claimed by the local slice.
+
+**Independent review and live deployment (2026-12-08).** Code review PASS:
+both regression tests fail on the pre-fix store and pass at the tip; the diff
+stays within P3-1, `.gitignore` is unchanged from base, and no RAG/CI/P2-5
+surface moved. Security review PASS; its non-blocking npx-fetch and `/tmp`
+findings were hardened in `3eaa1ac` with a private `~/.cache/nexmate` cache root
+(mode 700) and a `SKIP_OPENSPEC=1` no-network path. `3eaa1ac` was fast-forwarded
+to `main` and the watcher reported
+`deploy ok 3eaa1ac8286314f11cdbe8a81de5d2c9b8332e58`; `http://localhost:8099`
+returned HTTP 200 and Desk loaded `copilot.bundle.B6sglrHQ.js` /
+`copilot.bundle.DegyEauP.css` — a new JS hash versus P2-5's `ClaVWtuI.js`. No
+backend/API change, proposal decision/execution, business write or
+Administrator password change occurred.
+
+Review notes carried forward: bare `ruff`/`coverage` runs outside
+`scripts/local-checks.sh` can create cache files in the checkout, so the script
+is the gate; FE-02 refuses every delete while busy/streaming, including a
+non-active thread (conservative, silent no-op, documented); the default
+OpenSpec fallback is version-pinned but has no tarball integrity hash and is
+manual-only.
 
 ## 2026-12-07 — P2-5 write-decision UI (owner-narrowed: UI + local tests)
 
