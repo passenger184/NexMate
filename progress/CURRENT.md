@@ -1,8 +1,9 @@
 ## 2026-12-08 — P3-3 decision evidence (partial; U1/U7/U8 tests, U8 policy)
 
 Worktree `/home/nexmate/NexMate-p3-3`, branch `p3-3-decision-evidence`
-(base `main` `642ce02`). No push/merge/deploy, no live-stack action, no RAG
-branch or RAG/LanceDB/knowledge code touched. **No U-item is marked fully
+(base `main` `642ce02`). The local slice did not push, merge or deploy; after
+review, `48bb9c7` was fast-forwarded to `main` and deployed (below). No RAG
+branch or RAG/LanceDB/knowledge code was touched. **No U-item is marked fully
 verified**; U2/U4 are RAG-branch evidence, and retention/RPO/RTO plus Docker
 Python parity remain P3-2 gaps.
 
@@ -54,6 +55,18 @@ U7 one-year retention, RPO 15m/RTO 24h, and the legacy `code_edit` fallback's
 retries can create a new proposal; the Frappe branch has no creation-time
 dedup; dormant today with no non-test callers or product-API path, not fixed);
 U8 Python-3.12 Docker parity, Docker matrix, backup/restore/rollback.
+
+**Review and live deployment (2026-12-08).** Independent code and security
+reviews returned PASS. The security review confirmed the fallback audit
+actor+site fix is strictly narrower and fail-closed, and that the legacy
+`code_edit` dedup gap is dormant (no non-test callers, not whitelisted); the
+evidence wording was widened to `pending`/`approved`/`uncertain` and the
+Frappe branch's lack of creation-time dedup. `48bb9c7` was fast-forwarded to
+`main`; the watcher reported
+`deploy ok 48bb9c774b8255161c2b75c7dfa010764136afd0`; `http://localhost:8099`
+returned HTTP 200. P3-3 changes are tests/docs/audit/packaging only; no
+frontend bundle change, no U-item marked verified, no production write or
+Administrator password change.
 
 ## 2026-12-08 — P3-3 owner decisions recorded
 

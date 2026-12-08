@@ -1882,3 +1882,22 @@ only dedup (same-key `pending`/`approved`/`uncertain` retries can create a new
 proposal; the Frappe branch has no creation-time dedup; dormant today with no
 non-test callers or product-API path, not fixed); U8 Python-3.12
 Docker parity, Docker matrix, backup/restore/rollback.
+
+## 2026-12-08 — P3-3 evidence merged and deployed
+
+P3-3 decision evidence merged to `main` (`48bb9c7`) after independent code and
+security reviews PASS. Added decision-level tests for U1 (public docs global,
+private sources per site, restricted-role overlap, fail-closed metadata,
+browser cannot supply site/user/scope), U7 (persistent idempotency replay,
+uncertain-outcome read-back before retry, append-only/redacted/actor+site
+audit), and U8 (Python `>=3.12`, Frappe `>=16,<17`, SemVer 0.x, `apps.json`,
+pinned v16 live image, normal `bench migrate`). Found and fixed a fallback
+`audit.query_by_correlation` cross-site leak: it now requires actor and site.
+Evidence report: `NEXMATE_EXPERTISE/ARCHITECTURE/P3-3_DECISION_EVIDENCE.md`;
+no U-item is marked fully verified. U2/U4 remain RAG-branch evidence and were
+not touched; U1 repository registry/shared inference, U7 retention/RPO/RTO and
+the dormant legacy `code_edit` dedup gap, and U8 Docker/backup/restore/rollback
+remain gaps. Local evidence: 1096 tests OK, coverage 76% (floor 75), ruff,
+frontend 200/200, typecheck/build, OpenSpec 5/0 + 18/0. Watcher deployed
+`48bb9c7`; 8099 returned HTTP 200. No production write, RAG change or
+Administrator password change.
