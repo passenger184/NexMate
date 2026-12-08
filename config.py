@@ -291,6 +291,27 @@ LANCEDB_GENERATIONS_DIR = GENERATIONS_DIR / "lancedb"
 LANCEDB_ACTIVE_POINTER = "active.json"
 LANCEDB_TABLE_PREFIX = "chunks__"
 
+# --- RAG rebuild personal scope (rag-rebuild-v2 Phase 4) -------------------
+# Personal Conversation Knowledge lives in its own ephemeral table per chat
+# inside the same LanceDB database as the company generations - never in a
+# company generation table. The table name is a hash of the session id, so a
+# raw session id (which may identify a person) never becomes a path or table
+# name. TTL deletion is driven by a sidecar timestamp under the LanceDB
+# generation ledger; purge runs (bounded) on every personal write and read.
+PERSONAL_TABLE_PREFIX = "personal__"
+PERSONAL_SIDECAR_DIR = LANCEDB_GENERATIONS_DIR / "personal"
+PERSONAL_TTL_HOURS = float(os.environ.get("PERSONAL_TTL_HOURS", "24"))
+PERSONAL_MAX_SESSION_ID_CHARS = int(
+    os.environ.get("PERSONAL_MAX_SESSION_ID_CHARS", "200"))
+PERSONAL_PURGE_MAX_TABLES = int(
+    os.environ.get("PERSONAL_PURGE_MAX_TABLES", "64"))
+PERSONAL_MAX_ROWS_PER_WRITE = int(
+    os.environ.get("PERSONAL_MAX_ROWS_PER_WRITE", "1000"))
+# The personal vector pool is fused into the company RRF as its own weighted
+# list (Phase 4); both are sweep variables in Phase 5.
+PERSONAL_TOP_K = 10
+PERSONAL_FUSION_WEIGHT = 1.0
+
 # --- M4 egress policy ------------------------------------------------------
 # Deny-by-default: a provider call transmits only under an explicit
 # (data_class, provider, purpose) grant. The configured generation provider

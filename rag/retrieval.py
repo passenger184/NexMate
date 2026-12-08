@@ -13,9 +13,20 @@ Authorization predicates are applied INSIDE the vector query
 (``where(..., prefilter=True)``) and to every lexical candidate BEFORE
 fusion; denied content never enters a candidate list. ``scope=None``
 degrades to the legacy public-only scope - it never means unscoped company
-access. Personal-visibility rows are not served here (Phase 4 owns the
-per-session personal scope); the serving filter always pins
-``visibility = 'company'``.
+access. The company serving filter always pins ``visibility = 'company'``.
+
+Personal Conversation Knowledge (Phase 4, design D7) is a SEPARATE pool: it
+is only searched when the caller passes its own ``personal_session_id``, and
+the per-session table is queried with ``session_id = '<caller>'`` prefiltered
+inside LanceDB (defense in depth on top of the per-session table). Personal
+rows are fused into the same RRF as their own weighted list and are never
+reachable without that session id.
+
+Audience routing (Phase 4, RAG_REBUILD_SPEC.md §3D): when the caller does not
+pass an explicit ``audience``, the question is classified developer/employee
+with the deterministic lexicon in ``rag.intent`` and the audience filter
+becomes ``(intent, "both")``. The classification is recorded in the trace;
+it is a routing hint only and never widens the authorization scope.
 
 The legacy Chroma path stays in ``rag/retriever.py`` as read-only rollback.
 
@@ -41,7 +52,8 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 import config
-from rag import acl, keyword_index, lancedb_store, metadata, tracing
+from rag import (acl, intent, keyword_index, lancedb_store, metadata,
+                 personal_store, tracing)
 from rag.embedder import get_embedder
 from rag.reranker import get_reranker
 
@@ -98,6 +110,13 @@ class RetrievalSettings:
     rerank_pool: int = 30
     rerank_top_k: int = 4
     rerank_enabled: bool = True
+    # Personal Conversation Knowledge pool (Phase 4): its own weighted RRF
+    # list, fused with the company lists. Only used when the caller supplies
+    # a personal_session_id; both are Phase 5 sweep variables.
+    personal_top_k: int = config.PERSONAL_TOP_K
+    personal_weight: float = config.PERSONAL_FUSION_WEIGHT
+    # TTL override for the bounded personal purge (None = config default).
+    personal_ttl_hours: float | None = None
     # Confidence: the signal is an explicit decision (rerank score after
     # reranking); both signals are computed and traced either way.
     confidence_signal: str = "rerank"
@@ -131,12 +150,15 @@ class RetrievalSettings:
                 or not self.erpnext_version.strip():
             raise ValueError("erpnext_version must be a non-empty string")
         for name in ("vector_top_k", "bm25_top_k", "rerank_pool",
-                     "rerank_top_k", "rrf_k"):
+                     "rerank_top_k", "rrf_k", "personal_top_k"):
             if int(getattr(self, name)) < 0:
                 raise ValueError(f"{name} must be >= 0")
-        for name in ("vector_weight", "keyword_weight"):
+        for name in ("vector_weight", "keyword_weight", "personal_weight"):
             if float(getattr(self, name)) < 0.0:
                 raise ValueError(f"{name} must be >= 0")
+        if (self.personal_ttl_hours is not None
+                and float(self.personal_ttl_hours) <= 0.0):
+            raise ValueError("personal_ttl_hours must be positive when set")
 
 
 # --- SQL filter ---------------------------------------------------------------
@@ -468,8 +490,15 @@ def _lexical_cosines(query_vector, hits: list[dict], vector_ids: set[str],
 def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
           settings: RetrievalSettings,
           lexical_cosines: dict[str, float] | None = None,
+          personal_rows: list[dict] | None = None,
+          personal_generation: str | None = None,
           ) -> list[dict[str, Any]]:
-    """Weighted Reciprocal Rank Fusion of the vector and BM25 pools."""
+    """Weighted Reciprocal Rank Fusion of the company and personal pools.
+
+    The personal pool is its own ranked list with ``personal_weight``: it
+    shares the RRF formula but never the company candidate identity, and its
+    rows keep ``visibility = "personal"`` whatever the stored value says.
+    """
     lexical_cosines = lexical_cosines or {}
     candidates: dict[str, dict[str, Any]] = {}
     for rank, row in enumerate(vector_rows, start=1):
@@ -493,6 +522,24 @@ def _fuse(vector_rows: list[dict], bm25_hits: list[dict], active: ActiveIndex,
         candidate["bm25_rank"] = rank
         candidate["bm25_score"] = float(hit.get("bm25_score") or 0.0)
         candidate["rrf_score"] += settings.keyword_weight / (
+            settings.rrf_k + rank)
+
+    generation = personal_generation or "personal"
+    for rank, row in enumerate(personal_rows or (), start=1):
+        # Namespaced id: a personal candidate can never merge into a company
+        # candidate even if the stored fields somehow collide.
+        chunk_id = "personal:" + metadata.chunk_key(row)
+        candidate = candidates.get(chunk_id)
+        if candidate is None:
+            candidate = _new_candidate(row, generation)
+            candidate["chunk_id"] = chunk_id
+            candidate["vector_score"] = (
+                None if row.get("vector_score") is None
+                else float(row["vector_score"]))
+            candidates[chunk_id] = candidate
+        candidate["visibility"] = "personal"
+        candidate["personal_rank"] = rank
+        candidate["rrf_score"] += settings.personal_weight / (
             settings.rrf_k + rank)
 
     return sorted(
@@ -617,8 +664,10 @@ def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
         "section": chunk.get("section", ""),
         "url_or_path": chunk.get("url_or_path", ""),
         "source_type": chunk.get("source_type", ""),
+        "visibility": chunk.get("visibility", ""),
         "vector_rank": chunk.get("vector_rank"),
         "bm25_rank": chunk.get("bm25_rank"),
+        "personal_rank": chunk.get("personal_rank"),
         "vector_score": None if vector is None else round(float(vector), 6),
         "bm25_score": round(float(chunk.get("bm25_score") or 0.0), 6),
         "rrf_score": round(float(chunk.get("rrf_score") or 0.0), 6),
@@ -638,7 +687,10 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
                         where: str, fused: list[dict],
                         reranked_pool: list[dict], final: list[dict],
                         confidence: str, evidence: dict,
-                        latency_ms: float) -> dict[str, Any]:
+                        latency_ms: float,
+                        intent_result: intent.Intent | None = None,
+                        audience: tuple[str, ...] | None = None,
+                        personal_table: str | None = None) -> dict[str, Any]:
     return {
         "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "question": question[:500],
@@ -646,6 +698,13 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
         "settings": asdict(settings),
         "scope": scope,
         "filter": where,
+        # Intent routing evidence: classification is a hint, never authority.
+        "intent": None if intent_result is None else intent_result.intent,
+        "intent_terms": ([] if intent_result is None
+                         else list(intent_result.matched_terms)),
+        "audience": None if audience is None else list(audience),
+        # Hashed personal table name only: never the raw session id.
+        "personal_table": personal_table,
         "candidates": [
             _trace_candidate(rank, chunk)
             for rank, chunk in enumerate(
@@ -664,6 +723,7 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
                 "chunk_id": chunk["chunk_id"],
                 "doc_id": chunk.get("doc_id", ""),
                 "section": chunk.get("section", ""),
+                "visibility": chunk.get("visibility", ""),
                 "vector_score": _rounded(chunk.get("vector_score")),
                 "bm25_score": _rounded(chunk.get("bm25_score")),
                 "rrf_score": _rounded(chunk.get("rrf_score")),
@@ -688,11 +748,23 @@ def retrieve(question: str, *, scope: dict | None = None,
              audience: str | Iterable[str] | None = None,
              k: int | None = None,
              settings: RetrievalSettings | None = None,
-             trace: dict | None = None) -> list[dict[str, Any]]:
+             trace: dict | None = None,
+             personal_session_id: str | None = None,
+             ) -> list[dict[str, Any]]:
     """Hybrid retrieve -> fuse -> rerank; returns the final top-k chunks.
 
     Each result carries the stored metadata plus ``vector_score`` (cosine),
     ``bm25_score``, ``rrf_score``, ``rerank_score`` and ``generation``.
+
+    ``personal_session_id`` adds that chat's Personal Conversation Knowledge
+    pool (its own RRF list). It is the ONLY way personal rows can enter the
+    result: without it no personal table is opened and no personal chunk is
+    returned. The id is bounded and hashed into the table name; the raw id is
+    never traced.
+
+    ``audience``, when omitted, is derived from the deterministic
+    developer/employee intent classification (``rag.intent``); the intent and
+    its matched terms are recorded in the trace.
 
     ``trace``, when given, is filled in place with the bounded trace record
     (also appended to the JSONL trace file unless tracing is disabled in
@@ -707,9 +779,28 @@ def retrieve(question: str, *, scope: dict | None = None,
     # Resolved once: raises ScopeNotSupported for a scope the row metadata
     # cannot honour (any restricted tier) before any model or index work.
     source_types = _scope_source_types(normalized, include_company)
+
+    if personal_session_id is not None:
+        personal_session_id = personal_store.validate_session_id(
+            personal_session_id)
+    # Intent routing only fills in an audience the caller did not decide.
+    intent_result: intent.Intent | None = None
+    if audience is None:
+        intent_result = intent.classify_intent_detail(question)
+        audience_values: tuple[str, ...] | str | Iterable[str] = \
+            intent.audience_filter(intent_result.intent)
+    else:
+        audience_values = audience
+    # Normalize once: generators must not be half-consumed by the filter and
+    # then empty in the trace.
+    audience_trace: tuple[str, ...] | None = (
+        (audience_values,) if isinstance(audience_values, str)
+        else tuple(audience_values))
+    audience_trace = audience_trace or None
+
     active = get_active_index()
     where = _scope_filter(scope=normalized, include_company=include_company,
-                          audience=audience, settings=settings,
+                          audience=audience_values, settings=settings,
                           source_types=source_types)
 
     query_vector = get_embedder().encode_query(question)
@@ -725,15 +816,31 @@ def retrieve(question: str, *, scope: dict | None = None,
             row = active.keyword.row_by_id.get(hit["id"], {})
             if _row_matches(row, scope=normalized,
                             include_company=include_company,
-                            audience=audience, settings=settings,
+                            audience=audience_values, settings=settings,
                             source_types=source_types):
                 bm25_hits.append(hit)
                 if len(bm25_hits) >= settings.bm25_top_k:
                     break
 
+    personal_rows: list[dict] = []
+    personal_table: str | None = None
+    if personal_session_id is not None:
+        personal_table = personal_store.session_table_name(
+            personal_session_id)
+        personal_rows = personal_store.search_personal(
+            personal_session_id, query_vector,
+            top_k=settings.personal_top_k, settings=settings)
+        # Defense in depth: the store already prefilters and re-checks.
+        personal_rows = [
+            row for row in personal_rows
+            if str(row.get("session_id") or "") == personal_session_id
+        ]
+
     lexical_cosines = _lexical_cosines(
         query_vector, bm25_hits, vector_ids, active)
-    fused = _fuse(vector_rows, bm25_hits, active, settings, lexical_cosines)
+    fused = _fuse(vector_rows, bm25_hits, active, settings, lexical_cosines,
+                  personal_rows=personal_rows,
+                  personal_generation=personal_table)
 
     pool = fused[:settings.rerank_pool]
     if settings.rerank_enabled and pool:
@@ -762,7 +869,8 @@ def retrieve(question: str, *, scope: dict | None = None,
             question=question, active=active, settings=settings,
             scope=scope, where=where, fused=fused, reranked_pool=pool,
             final=final, confidence=confidence, evidence=evidence,
-            latency_ms=latency_ms)
+            latency_ms=latency_ms, intent_result=intent_result,
+            audience=audience_trace, personal_table=personal_table)
         if trace is not None:
             trace.update(record)
         if settings.trace_enabled:

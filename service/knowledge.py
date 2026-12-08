@@ -7,12 +7,16 @@ store (RAG_REBUILD_SPEC.md §3A/§3C, design D1/D7/D9):
     POST /knowledge/delete   drop 100% of one doc_id
     POST /knowledge/ingest   chunk/embed documents and replace their doc_ids
     POST /knowledge/reindex  the same for exactly one document
+    POST /knowledge/personal/ingest       write Personal Conversation Knowledge
+    DELETE /knowledge/personal/{session}  drop one chat's personal table
 
 Every mutation clones the ACTIVE generation into a NEW table, rebuilds its
 metadata indexes, verifies it against the live embedding fingerprint and
 publishes it by atomic pointer swap; the active table is never the target of
 a write (design D1). Personal knowledge has its own scope path and is refused
-here: nothing personal may enter the company table (design D7).
+in the company ingest: nothing personal may enter the company table (design
+D7). The personal endpoints write only to the per-session table in
+``rag.personal_store`` and never touch the company generation.
 
 Auth is the existing ``ServiceAuthMiddleware`` in service/main.py; this
 router adds no second scheme. Every failure is a bounded detail code, never
@@ -26,8 +30,9 @@ import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 from ingestion.chunking import chunk_code, chunk_markdown
-from rag import lancedb_store, metadata
+from rag import lancedb_store, metadata, personal_store
 from rag.embedder import get_embedder
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -40,6 +45,9 @@ MAX_DOC_ID_CHARS = 2048
 MAX_METADATA_FIELDS = 40
 MAX_METADATA_KEY_CHARS = 128
 MAX_METADATA_VALUE_CHARS = 8192
+# The delete path carries the session id in the URL; the same bound as the
+# store applies (the store re-validates it).
+MAX_SESSION_ID_CHARS = config.PERSONAL_MAX_SESSION_ID_CHARS
 # Code documents are chunked at symbol boundaries; bound the raw file so one
 # request cannot hand the chunker an unbounded source.
 MAX_CODE_TEXT_BYTES = 2 * 1024 * 1024
@@ -97,6 +105,24 @@ class ReindexRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     doc_id: str = Field(min_length=1, max_length=MAX_DOC_ID_CHARS)
+
+
+class PersonalIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(min_length=1, max_length=MAX_SESSION_ID_CHARS)
+    documents: list[KnowledgeDocument] = Field(
+        default_factory=list, max_length=MAX_DOCUMENTS_PER_REQUEST)
+
+
+class PersonalIngestResponse(BaseModel):
+    table: str
+    rows: int
+
+
+class PersonalDeleteResponse(BaseModel):
+    table: str
+    deleted: bool
 
 
 class StatusResponse(BaseModel):
@@ -221,6 +247,20 @@ def _site_scope(table) -> list[str]:
 
 # --- document validation and row building ------------------------------------
 
+def _bounded_metadata(meta: dict) -> dict:
+    """Enforce the per-request metadata size bounds (shared by both scopes)."""
+    if len(meta) > MAX_METADATA_FIELDS:
+        raise HTTPException(status_code=422, detail="invalid_metadata")
+    for key, value in meta.items():
+        if (not isinstance(key, str) or not key
+                or len(key) > MAX_METADATA_KEY_CHARS
+                or any(ord(char) < 32 for char in key)
+                or (isinstance(value, str)
+                    and len(value) > MAX_METADATA_VALUE_CHARS)):
+            raise HTTPException(status_code=422, detail="invalid_metadata")
+    return meta
+
+
 def _validated_metadata(meta: dict) -> dict:
     """Bound-check caller metadata and enforce the company-scope contract.
 
@@ -244,16 +284,26 @@ def _validated_metadata(meta: dict) -> dict:
         if not isinstance(site, str) or not site.strip():
             raise HTTPException(
                 status_code=422, detail="company_site_required")
-    if len(result) > MAX_METADATA_FIELDS:
-        raise HTTPException(status_code=422, detail="invalid_metadata")
-    for key, value in result.items():
-        if (not isinstance(key, str) or not key
-                or len(key) > MAX_METADATA_KEY_CHARS
-                or any(ord(char) < 32 for char in key)
-                or (isinstance(value, str)
-                    and len(value) > MAX_METADATA_VALUE_CHARS)):
-            raise HTTPException(status_code=422, detail="invalid_metadata")
-    return result
+    return _bounded_metadata(result)
+
+
+def _validated_personal_metadata(meta: dict, session_id: str) -> dict:
+    """Personal-scope metadata: personal visibility, the caller's session.
+
+    Company metadata is refused: a row destined for the personal table may
+    not claim company visibility, and a session id that differs from the
+    authenticated caller's is a cross-session write attempt.
+    """
+    result = dict(meta)
+    if result.get("visibility") not in (None, "personal"):
+        raise HTTPException(
+            status_code=422, detail="personal_visibility_required")
+    existing = result.get("session_id")
+    if existing not in (None, "") and existing != session_id:
+        raise HTTPException(status_code=422, detail="session_id_mismatch")
+    result["visibility"] = "personal"
+    result["session_id"] = session_id
+    return _bounded_metadata(result)
 
 
 def _code_chunk_rows(text: str, meta: dict, doc_id: str) -> list[dict]:
@@ -277,55 +327,53 @@ def _code_chunk_rows(text: str, meta: dict, doc_id: str) -> list[dict]:
     return rows
 
 
-def _rows_for_documents(
-        documents: list[KnowledgeDocument]) -> tuple[list[dict], list[str]]:
-    """Chunk, validate and embed every document; returns (rows, doc_ids)."""
-    rows: list[dict] = []
-    doc_ids: list[str] = []
-    seen: set[str] = set()
-    for document in documents:
-        meta = _validated_metadata(document.metadata)
-        doc_id = str(meta.get("doc_id") or "")
-        if not doc_id.strip():
-            raise HTTPException(status_code=422, detail="invalid_metadata")
-        if doc_id in seen:
-            raise HTTPException(status_code=422, detail="duplicate_doc_id")
-        seen.add(doc_id)
-        doc_ids.append(doc_id)
-        meta = {
-            **meta,
-            "doc_id": doc_id,
-            "document_id": doc_id,
-            "ref_doc_id": doc_id,
-            "hash": metadata.hash_text(document.text),
-        }
-        if meta.get("source_type") == "code":
-            chunk_rows = _code_chunk_rows(document.text, meta, doc_id)
-        else:
-            try:
-                chunk_rows = chunk_markdown(
-                    document.text, meta,
-                    chunk_size_tokens=CHUNK_SIZE_TOKENS,
-                    overlap_tokens=CHUNK_OVERLAP_TOKENS,
-                    min_chars=MIN_CHUNK_CHARS)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=422, detail="invalid_document") from exc
-        if not chunk_rows:
-            raise HTTPException(
-                status_code=422, detail="document_produced_no_chunks")
-        for row in chunk_rows:
-            row["doc_id"] = doc_id
-            row["document_id"] = doc_id
-            row["ref_doc_id"] = doc_id
-            row["hash"] = meta["hash"]
-            try:
-                metadata.validate_row(row)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=422, detail="invalid_metadata") from exc
-            rows.append(row)
+def _prepare_metadata(document: KnowledgeDocument, meta: dict) -> tuple[str, dict]:
+    """Stamp document identity + content hash on one document's metadata."""
+    doc_id = str(meta.get("doc_id") or "")
+    if not doc_id.strip():
+        raise HTTPException(status_code=422, detail="invalid_metadata")
+    return doc_id, {
+        **meta,
+        "doc_id": doc_id,
+        "document_id": doc_id,
+        "ref_doc_id": doc_id,
+        "hash": metadata.hash_text(document.text),
+    }
 
+
+def _chunk_rows(document: KnowledgeDocument, meta: dict) -> list[dict]:
+    """Chunk one document (markdown or code) and validate every row."""
+    doc_id = meta["doc_id"]
+    if meta.get("source_type") == "code":
+        chunk_rows = _code_chunk_rows(document.text, meta, doc_id)
+    else:
+        try:
+            chunk_rows = chunk_markdown(
+                document.text, meta,
+                chunk_size_tokens=CHUNK_SIZE_TOKENS,
+                overlap_tokens=CHUNK_OVERLAP_TOKENS,
+                min_chars=MIN_CHUNK_CHARS)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail="invalid_document") from exc
+    if not chunk_rows:
+        raise HTTPException(
+            status_code=422, detail="document_produced_no_chunks")
+    for row in chunk_rows:
+        row["doc_id"] = doc_id
+        row["document_id"] = doc_id
+        row["ref_doc_id"] = doc_id
+        row["hash"] = meta["hash"]
+        try:
+            metadata.validate_row(row)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail="invalid_metadata") from exc
+    return chunk_rows
+
+
+def _embed_rows(rows: list[dict]) -> list[dict]:
+    """Embed every chunk text in one batch; fails bounded, never silently."""
     try:
         vectors = get_embedder().encode_documents(
             [row["text"] for row in rows])
@@ -336,7 +384,45 @@ def _rows_for_documents(
         raise HTTPException(status_code=503, detail="embedding_unavailable")
     for row, vector in zip(rows, vectors):
         row["vector"] = vector
-    return rows, doc_ids
+    return rows
+
+
+def _rows_for_documents(
+        documents: list[KnowledgeDocument]) -> tuple[list[dict], list[str]]:
+    """Chunk, validate and embed every company document; (rows, doc_ids)."""
+    rows: list[dict] = []
+    doc_ids: list[str] = []
+    seen: set[str] = set()
+    for document in documents:
+        meta = _validated_metadata(document.metadata)
+        doc_id, meta = _prepare_metadata(document, meta)
+        if doc_id in seen:
+            raise HTTPException(status_code=422, detail="duplicate_doc_id")
+        seen.add(doc_id)
+        doc_ids.append(doc_id)
+        rows.extend(_chunk_rows(document, meta))
+    return _embed_rows(rows), doc_ids
+
+
+def _personal_rows_for_documents(
+        session_id: str,
+        documents: list[KnowledgeDocument]) -> list[dict]:
+    """Chunk, validate and embed personal documents; rows stay personal.
+
+    Nothing here can reach the company generation: metadata is forced to
+    ``visibility="personal"`` with the caller's session id, and the rows are
+    written by ``personal_store`` to the per-session table only.
+    """
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for document in documents:
+        meta = _validated_personal_metadata(document.metadata, session_id)
+        doc_id, meta = _prepare_metadata(document, meta)
+        if doc_id in seen:
+            raise HTTPException(status_code=422, detail="duplicate_doc_id")
+        seen.add(doc_id)
+        rows.extend(_chunk_rows(document, meta))
+    return _embed_rows(rows)
 
 
 # --- endpoints -----------------------------------------------------------------
@@ -466,6 +552,63 @@ def knowledge_reindex(req: ReindexRequest) -> IngestResponse:
         counts={str(key): int(value)
                 for key, value in (manifest.get("counts") or {}).items()},
     )
+
+
+# --- personal conversation knowledge (Phase 4, design D7) ---------------------
+
+@router.post("/personal/ingest", response_model=PersonalIngestResponse)
+def knowledge_personal_ingest(
+        req: PersonalIngestRequest) -> PersonalIngestResponse:
+    """Write one chat's personal documents to its ephemeral session table.
+
+    Independent of the company scope: no active company generation is
+    required, and the company generation is never read or written. Metadata
+    is forced to personal visibility with the caller's session id; company
+    metadata is refused. The response names the hashed table, never the raw
+    session id.
+    """
+    try:
+        session_id = personal_store.validate_session_id(req.session_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="invalid_session_id") from exc
+    documents = list(req.documents)
+    if not documents:
+        raise HTTPException(status_code=422, detail="empty_documents")
+    total_bytes = sum(
+        len(document.text.encode("utf-8")) for document in documents)
+    if total_bytes > MAX_REQUEST_TEXT_BYTES:
+        raise HTTPException(status_code=413, detail="documents_too_large")
+
+    fingerprint = _current_fingerprint()  # fail fast before chunking
+    rows = _personal_rows_for_documents(session_id, documents)
+    try:
+        result = personal_store.write_personal_rows(
+            session_id, rows, fingerprint=fingerprint)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="invalid_personal_rows") from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="personal_store_failed") from exc
+    return PersonalIngestResponse(table=result["table"], rows=result["rows"])
+
+
+@router.delete("/personal/{session_id}", response_model=PersonalDeleteResponse)
+def knowledge_personal_delete(session_id: str) -> PersonalDeleteResponse:
+    """Drop one chat's personal table (idempotent) and its TTL sidecar."""
+    try:
+        session_id = personal_store.validate_session_id(session_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="invalid_session_id") from exc
+    try:
+        table = personal_store.session_table_name(session_id)
+        deleted = personal_store.delete_personal_session(session_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="personal_store_failed") from exc
+    return PersonalDeleteResponse(table=table, deleted=deleted)
 
 
 # --- read endpoints for the registry dashboard ---------------------------------

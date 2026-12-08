@@ -476,7 +476,11 @@ class RetrievalTest(_RetrievalBase):
     def test_default_returns_rerank_top_k_ordered_by_rerank(self) -> None:
         self.reranker.scorer = (
             lambda query, passage: 0.9 if "accounts" in passage else 0.1)
-        results = self.run_retrieve("accounts payable")
+        # Explicit broad audience: this test pins rerank ordering, not the
+        # Phase 4 intent filter (which would exclude the developer-only row
+        # for an employee-flavoured question).
+        results = self.run_retrieve(
+            "accounts payable", audience=("employee", "developer", "both"))
         self.assertEqual(len(results), 4)
         self.assertIn("accounts", results[0]["text"])
         scores = [row["rerank_score"] for row in results]
@@ -716,11 +720,91 @@ class RetrievalTest(_RetrievalBase):
         self.assertNotEqual(candidate["vector_score"], 0.0)
 
 
+# --- intent routing and personal pool (Phase 4) -------------------------------
+
+class IntentRoutingTest(_RetrievalBase):
+    def test_intent_is_classified_and_traced_when_audience_is_omitted(self) -> None:
+        record: dict = {}
+        self.run_retrieve("hooks whitelist", trace=record)
+        self.assertEqual(record["intent"], "developer")
+        self.assertEqual(record["intent_terms"], ["hook", "whitelist"])
+        self.assertEqual(record["audience"], ["developer", "both"])
+
+    def test_employee_question_excludes_developer_only_rows(self) -> None:
+        results = self.run_retrieve(
+            "employee onboarding workflow procedure", k=10,
+            settings=RetrievalSettings(rerank_enabled=False,
+                                       trace_enabled=False))
+        doc_ids = {row["doc_id"] for row in results}
+        self.assertIn("emp", doc_ids)
+        self.assertNotIn("dev", doc_ids)
+
+    def test_explicit_audience_wins_over_classification(self) -> None:
+        record: dict = {}
+        self.run_retrieve("hooks whitelist", audience=("employee", "both"),
+                          trace=record)
+        self.assertIsNone(record["intent"])
+        self.assertEqual(record["intent_terms"], [])
+        self.assertEqual(record["audience"], ["employee", "both"])
+
+
+class PersonalPoolTest(_RetrievalBase):
+    def personal_row(self) -> dict:
+        return make_row(doc_id="pers-new", visibility="personal",
+                        session_id="ses-9", url_or_path="personal-new.md",
+                        text="personal payroll notes", _similarity=0.99)
+
+    def test_personal_pool_requires_the_callers_session_id(self) -> None:
+        with mock.patch.object(
+                retrieval.personal_store, "search_personal",
+                return_value=[self.personal_row()]) as search:
+            without = self.run_retrieve(
+                "personal payroll notes", k=10,
+                settings=RetrievalSettings(rerank_enabled=False,
+                                           trace_enabled=False))
+            search.assert_not_called()
+            self.assertFalse(any(row["visibility"] == "personal"
+                                 for row in without))
+            self.assertNotIn("personal-new.md",
+                             [row["url_or_path"] for row in without])
+
+            with_session = self.run_retrieve(
+                "personal payroll notes", k=10,
+                personal_session_id="ses-9",
+                settings=RetrievalSettings(rerank_enabled=False,
+                                           trace_enabled=False))
+            search.assert_called_once()
+            self.assertEqual(search.call_args.args[0], "ses-9")
+            self.assertEqual(search.call_args.kwargs["top_k"], 10)
+            personal = [row for row in with_session
+                        if row["visibility"] == "personal"]
+            self.assertEqual([row["doc_id"] for row in personal], ["pers-new"])
+            self.assertTrue(
+                personal[0]["chunk_id"].startswith("personal:"))
+
+    def test_personal_weight_is_applied_to_its_rrf_list(self) -> None:
+        with mock.patch.object(
+                retrieval.personal_store, "search_personal",
+                return_value=[self.personal_row()]):
+            results = self.run_retrieve(
+                "personal payroll notes", k=10, personal_session_id="ses-9",
+                settings=RetrievalSettings(
+                    rerank_enabled=False, trace_enabled=False,
+                    personal_weight=2.0, rrf_k=60))
+        personal = [row for row in results if row["visibility"] == "personal"]
+        self.assertEqual(len(personal), 1)
+        self.assertAlmostEqual(personal[0]["rrf_score"], 2.0 / 61.0, places=6)
+
+    def test_invalid_personal_session_ids_are_rejected(self) -> None:
+        for value in ("", "   ", "a\nb", 42, ["ses"]):
+            with self.subTest(value=value):
+                with self.assertRaises((ValueError, TypeError)):
+                    self.run_retrieve("invoice", personal_session_id=value)
+
+
 # --- confidence --------------------------------------------------------------
 
 class ConfidenceTest(_RetrievalBase):
-    # Explicit bands on the 0..1 fake-score scale: these tests pin the
-    # decision logic, not the uncalibrated placeholder values.
     BANDS = RetrievalSettings(confidence_high_rerank=0.5,
                               confidence_low_rerank=0.1,
                               trace_enabled=False)

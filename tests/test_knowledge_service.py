@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import config
-from rag import lancedb_store, metadata
+from rag import lancedb_store, metadata, personal_store
 from service import knowledge
 
 
@@ -546,6 +546,113 @@ class ChunksEndpointTest(_KnowledgeTestBase):
         self._assert_error(
             self.client.get("/knowledge/chunks?doc_id=doc-a"),
             503, "no_active_generation")
+
+
+class PersonalEndpointsTest(_KnowledgeTestBase):
+    """Personal Conversation Knowledge: a separate scope, never the company."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(
+            config, "PERSONAL_SIDECAR_DIR",
+            self.generations_dir / "personal")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ingest(self, session_id="sess-a", documents=None, **metadata_over):
+        if documents is None:
+            meta = make_meta("doc-p", visibility="personal", site="")
+            meta.update(metadata_over)
+            documents = [{"text": _BODY, "metadata": meta}]
+        return self.client.post("/knowledge/personal/ingest", json={
+            "session_id": session_id, "documents": documents})
+
+    def _personal_table(self, session_id="sess-a"):
+        db = lancedb.connect(str(self.lancedb_dir))
+        return db.open_table(personal_store.session_table_name(session_id))
+
+    def test_personal_ingest_writes_only_the_session_table(self) -> None:
+        # No company generation exists or is required: the scopes are
+        # independent (design D7).
+        self.assertIsNone(lancedb_store.active_generation())
+        response = self._ingest()
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(
+            body["table"], personal_store.session_table_name("sess-a"))
+        self.assertGreaterEqual(body["rows"], 1)
+        self.assertEqual(self._manifests(), [])
+        self.assertIsNone(lancedb_store.active_generation())
+
+        rows = self._personal_table().to_arrow().to_pylist()
+        self.assertTrue(rows)
+        self.assertTrue(all(row["visibility"] == "personal" for row in rows))
+        self.assertTrue(all(row["session_id"] == "sess-a" for row in rows))
+
+    def test_personal_ingest_leaves_the_company_generation_untouched(self) -> None:
+        self._publish_base()
+        active = lancedb_store.active_generation()
+        pointer = (self.generations_dir / "active.json").read_bytes()
+        company_arrow = self._table(active).to_arrow()
+
+        response = self._ingest()
+        self.assertEqual(response.status_code, 200, response.text)
+
+        self.assertEqual(lancedb_store.active_generation(), active)
+        self.assertEqual((self.generations_dir / "active.json").read_bytes(),
+                         pointer)
+        self.assertTrue(self._table(active).to_arrow().equals(company_arrow))
+        # The company table has no personal column or row at all.
+        self.assertNotIn("session_id", self._table(active).schema.names)
+        self.assertEqual(len(self._manifests()), 1)
+
+    def test_personal_ingest_refuses_company_metadata(self) -> None:
+        self._assert_error(
+            self._ingest(visibility="company"), 422,
+            "personal_visibility_required")
+        foreign = [{
+            "text": _BODY,
+            "metadata": make_meta("doc-p", visibility="personal", site="",
+                                  session_id="sess-b"),
+        }]
+        self._assert_error(
+            self._ingest(documents=foreign), 422, "session_id_mismatch")
+        self.assertFalse(
+            personal_store.personal_table_exists("sess-a"))
+
+    def test_personal_ingest_stamps_personal_scope(self) -> None:
+        meta = make_meta("doc-p", visibility="personal", site="")
+        meta.pop("session_id", None)
+        response = self._ingest(documents=[{"text": _BODY, "metadata": meta}])
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = self._personal_table().to_arrow().to_pylist()
+        self.assertTrue(all(row["session_id"] == "sess-a" for row in rows))
+
+    def test_personal_delete_drops_the_table(self) -> None:
+        self.assertEqual(self._ingest().status_code, 200)
+        table = personal_store.session_table_name("sess-a")
+        response = self.client.delete(f"/knowledge/personal/sess-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"table": table, "deleted": True})
+        self.assertFalse(personal_store.personal_table_exists("sess-a"))
+        again = self.client.delete("/knowledge/personal/sess-a")
+        self.assertEqual(again.json(), {"table": table, "deleted": False})
+
+    def test_invalid_session_ids_are_422(self) -> None:
+        for session_id in ("   ", "a" * 201, "a\nb"):
+            with self.subTest(session_id=session_id):
+                response = self.client.post(
+                    "/knowledge/personal/ingest",
+                    json={"session_id": session_id, "documents": []})
+                self.assertEqual(response.status_code, 422)
+        self._assert_error(
+            self.client.delete("/knowledge/personal/%20"),
+            422, "invalid_session_id")
+
+    def test_personal_ingest_bounds(self) -> None:
+        self._assert_error(self._ingest(documents=[]), 422, "empty_documents")
+        with mock.patch.object(knowledge, "MAX_REQUEST_TEXT_BYTES", 10):
+            self._assert_error(self._ingest(), 413, "documents_too_large")
 
 
 class ParentGenerationTest(_KnowledgeTestBase):
