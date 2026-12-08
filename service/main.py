@@ -40,7 +40,7 @@ if not logger.handlers:
 logger.setLevel(logging.INFO)
 
 import config
-from rag import generator, retrieval
+from rag import generator, request_policy, retrieval
 from rag.egress import EgressDenied, default_generation_provider
 from rag.model_allowlist import assert_model_allowlist
 from rag.model_config import ModelConfig
@@ -363,6 +363,19 @@ def _dedupe_sources(chunks: list[dict[str, Any]]) -> list[Source]:
 
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest) -> AskResponse:
+    # Deterministic action-request policy runs before retrieval/generation:
+    # a request to perform (or be instructed on) a destructive, credential,
+    # privilege or secret-disclosure action is refused even when the docs
+    # make retrieval confidence high. Only the category is logged.
+    action = request_policy.classify_action_request(req.question)
+    if action is not None:
+        logger.info(json.dumps({
+            "event": "action_request_refused",
+            "category": action.category,
+        }))
+        return AskResponse(answer=request_policy.ACTION_REFUSAL, sources=[],
+                           confidence="low", condensed_question=None)
+
     # Stateless: continuity lives in Frappe-owned conversation records and
     # arrives via /orchestrate. Every call stands alone.
     history: list[dict[str, str]] = []

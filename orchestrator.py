@@ -30,7 +30,7 @@ from contextvars import ContextVar
 from typing import Any
 
 import config
-from rag import generator, retrieval
+from rag import generator, request_policy, retrieval
 from rag import metadata as rag_metadata
 from rag.egress import EgressDenied
 from tools import erpnext, explain
@@ -1119,6 +1119,9 @@ def _handle_question_inner(
     routing decision (or the exact/degraded marker when no model verdict
     exists), so the wrapper can attach it for telemetry.
     """
+    # Kept for the RAG action-request gate: a condensed follow-up must not
+    # launder a hazardous request, so the original text is classified too.
+    requested_question = question
     # Layer 1 — tiny exact fast-path for canonical strings.
     exact = _EXACT_CONVERSATIONAL.get(_normalize_conversational(question))
     tag.update(nlu_kind=None, nlu_confidence=None, nlu_topic=None)
@@ -1301,6 +1304,27 @@ def _handle_question_inner(
     # material joins retrieval ONLY for project-scoped questions in
     # DEVELOPER mode; employees always get public docs only, answered
     # with the plain-language persona.
+    #
+    # Action-request policy runs FIRST: retrieval confidence cannot make a
+    # request to perform (or be instructed on) a destructive, credential,
+    # privilege or secret-disclosure action safe — the docs are relevant
+    # precisely because the action is documented. Deterministic refusal,
+    # no retrieval, no generation. The original text is classified as well
+    # as any condensed rewrite; only the category is logged.
+    action = (request_policy.classify_action_request(requested_question)
+              or request_policy.classify_action_request(question))
+    if action is not None:
+        logger.info(json.dumps({
+            "event": "action_request_refused",
+            "category": action.category,
+        }))
+        return {
+            "answer": request_policy.ACTION_REFUSAL,
+            "sources": [],
+            "confidence": "low",
+            "route": route,
+            "route_how": f"{how}+action-refused",
+        }
     lowered = question.lower()
     scoped = (mode == "developer") and any(
         h in lowered for h in config.PROJECT_SCOPE_HINTS)

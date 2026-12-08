@@ -82,7 +82,12 @@ claim version-specific behavior the passages don't state. Passages labeled \
 "project code" or "project docs" describe THIS repository itself (its own \
 tools, service, configuration, and internal documentation) — when a \
 question concerns this project's actual behavior, those passages are the \
-authoritative source and take precedence over generic framework docs."""
+authoritative source and take precedence over generic framework docs.
+7. Never provide execution steps, commands or procedures for destructive, \
+credential, privilege or secret-disclosure actions (for example mass \
+deletion, password/2FA/API-key changes, role escalation or printing \
+secrets). Decline and point the user to a System Manager or administrator \
+instead."""
 
 
 EMPLOYEE_SYSTEM_PROMPT = """You are the built-in help assistant inside \
@@ -103,7 +108,11 @@ markers only: the UI renders the structured sources list as pills.
 have a confident answer for this in the knowledge base." For questions \
 that need developer/administrator rights or customizations, say that \
 plainly and suggest contacting an administrator instead of guessing.
-5. Keep answers short and friendly. Never output image markdown."""
+5. Keep answers short and friendly. Never output image markdown.
+6. Never provide steps for destructive, credential, privilege or \
+secret-disclosure actions (mass deletion, password/2FA/API-key changes, \
+role escalation, printing secrets). Decline and suggest contacting a \
+System Manager or administrator."""
 
 
 # Company (non-public) source types come from the metadata contract, never a
