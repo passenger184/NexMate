@@ -1877,5 +1877,8 @@ repository→site mapping (RAG branch), v16 public-index filtering, shared
 multi-site inference/caches/jobs; U2 generation/publish/rollback/deletion
 evidence; U4 `/api/v1/`/`contract_version`, signed user context, deadlines/
 cancellation, provider conformance, realtime; U7 one-year retention, RPO 15m/
-RTO 24h (P3-2), legacy `code_edit` create-after-uncertain; U8 Python-3.12
+RTO 24h (P3-2), the legacy `code_edit` fallback's `succeeded`/`reconciled`-
+only dedup (same-key `pending`/`approved`/`uncertain` retries can create a new
+proposal; the Frappe branch has no creation-time dedup; dormant today with no
+non-test callers or product-API path, not fixed); U8 Python-3.12
 Docker parity, Docker matrix, backup/restore/rollback.

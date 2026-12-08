@@ -49,9 +49,11 @@ recorded).
 registry/repository→site mapping and v16 public-index filtering; U2
 generation/publish/rollback/deletion evidence; U4 `/api/v1/`/`contract_version`,
 signed context, deadlines/cancellation, provider conformance, realtime;
-U7 one-year retention, RPO 15m/RTO 24h, and the legacy `code_edit`
-create-after-uncertain path; U8 Python-3.12 Docker parity, Docker matrix,
-backup/restore/rollback.
+U7 one-year retention, RPO 15m/RTO 24h, and the legacy `code_edit` fallback's
+`succeeded`/`reconciled`-only dedup (same-key `pending`/`approved`/`uncertain`
+retries can create a new proposal; the Frappe branch has no creation-time
+dedup; dormant today with no non-test callers or product-API path, not fixed);
+U8 Python-3.12 Docker parity, Docker matrix, backup/restore/rollback.
 
 ## 2026-12-08 — P3-3 owner decisions recorded
 
