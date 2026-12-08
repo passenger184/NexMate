@@ -12,13 +12,14 @@ Two-phase (they may run under different interpreters):
 Scoring needs its own Python <=3.13 environment (`.venv-eval`, see README):
 ragas 0.2.x is incompatible with this repo's dev Python 3.14 asyncio.
 
-The judge LLM/embedding are the local Ollama generation model and local
-bge-small embeddings — self-judging is a known approximation; treat scores
-as comparative baselines (EVALUATION.md), recorded in progress/CURRENT.md.
+The judge LLM is GLM-5.3-Flash through the owner-approved LiteLLM proxy
+(``evaluation/ragas_glm.py``: never the generation model, never a local model,
+never Ollama) and the judge embeddings are the Qwen3 GPU embedder. Scores are
+recorded in progress/CURRENT.md / the phase evidence.
 
 Usage (from repo root):
     python -m evaluation.ragas_eval generate            # phase 1
-    python -m evaluation.ragas_eval score <samples.json>  # phase 2 (.venv-eval)
+    python -m evaluation.ragas_eval score <samples.json>  # phase 2
 """
 
 import argparse
@@ -89,43 +90,25 @@ def build_samples() -> tuple[list[dict], list[dict]]:
 
 
 def run_ragas(rows: list[dict]) -> dict:
-    """Score with local Ollama as judge and local bge embeddings."""
+    """Score with the GLM-5.3-Flash proxy judge and Qwen3 GPU embeddings."""
     from datasets import Dataset
-    from langchain_huggingface import HuggingFaceEmbeddings
-    from langchain_ollama import ChatOllama
     from ragas import evaluate
-    from ragas.embeddings import LangchainEmbeddingsWrapper
-    from ragas.llms import LangchainLLMWrapper
-    from ragas.metrics import answer_relevancy, context_precision, faithfulness
+    from ragas.metrics import (answer_correctness, answer_relevancy,
+                               context_precision, context_recall,
+                               faithfulness)
     from ragas.run_config import RunConfig
-    from rag import egress
 
-    # The judge is a provider path like any other: explicit grant required.
-    egress.check("eval", "ollama", "evaluate")
+    from evaluation.ragas_glm import judge_embeddings, judge_llm
 
-    judge_llm = LangchainLLMWrapper(ChatOllama(
-        model=os.environ["GENERATION_MODEL"],
-        base_url=os.environ.get("OLLAMA_BASE_URL"),
-        temperature=0.0,
-        num_predict=1024,
-        timeout=300,
-    ))
-    judge_embeds = LangchainEmbeddingsWrapper(HuggingFaceEmbeddings(
-        model_name="BAAI/bge-small-en-v1.5",
-    ))
-
-    # NOTE: timeout must stay None on Python 3.14 — ragas 0.2.x wraps each
-    # metric call in asyncio.wait_for(timeouts.timeout), which raises
-    # "Timeout should be used inside a task" under 3.14's stricter asyncio.
-    # With timeout=None that code path is skipped entirely.
     dataset = Dataset.from_list(rows)
     result = evaluate(
         dataset,
-        metrics=[faithfulness, answer_relevancy, context_precision],
-        llm=judge_llm,
-        embeddings=judge_embeds,
+        metrics=[faithfulness, answer_relevancy, context_precision,
+                 context_recall, answer_correctness],
+        llm=judge_llm(),
+        embeddings=judge_embeddings(),
         raise_exceptions=False,
-        run_config=RunConfig(max_workers=2, timeout=None),
+        run_config=RunConfig(max_workers=4, timeout=None),
     )
     return result.to_pandas().to_dict(orient="list")
 
@@ -164,7 +147,8 @@ def main() -> None:
 
     means = {
         k: _mean_valid(scored[k])
-        for k in ("faithfulness", "answer_relevancy", "context_precision")
+        for k in ("faithfulness", "answer_relevancy", "context_precision",
+                  "context_recall", "answer_correctness")
         if any(v is not None and v == v for v in scored[k])
     }
     out_path = args.samples.replace("_samples_", "_baseline_").replace(

@@ -109,12 +109,17 @@ class NoSwitchingGuardTest(unittest.TestCase):
         self.assertTrue(hits[0].startswith("providers.py:"),
                         f"unexpected transmission site: {hits}")
 
-    def test_judge_construction_is_local_only(self) -> None:
-        text = (Path(__file__).resolve().parents[1]
-                / "evaluation" / "ragas_eval.py").read_text(encoding="utf-8")
-        self.assertIn("ChatOllama(", text)
-        self.assertNotIn("ChatOpenAI(", text)
-        self.assertNotIn("ChatAnthropic(", text)
+    def test_judge_construction_is_glm_only(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        factory = (root / "evaluation" / "ragas_glm.py").read_text(
+            encoding="utf-8")
+        self.assertIn("ChatOpenAI(", factory)
+        self.assertNotIn("ChatOllama(", factory)
+        for name in ("ragas_eval.py", "ragas_score_helpers.py"):
+            text = (root / "evaluation" / name).read_text(encoding="utf-8")
+            self.assertNotIn("ChatOllama(", text)
+            self.assertNotIn("ChatOpenAI(", text)
+            self.assertIn("ragas_glm", text)
 
 
 class MarkerTest(unittest.TestCase):

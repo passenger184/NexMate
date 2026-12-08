@@ -338,66 +338,101 @@ def build_generation(
     limit: int | None = None,
     publish: bool = False,
     gen_id: str | None = None,
+    chunk_size: int | None = None,
+    overlap: int | None = None,
+    embed_dim: int | None = None,
 ) -> dict:
     """Build, verify and (optionally) publish one LanceDB generation.
 
     Always writes a NEW generation table; the active generation is never
     overwritten. ``limit`` caps the number of SOURCE documents (smoke runs).
-    Returns the written manifest.
+
+    ``chunk_size``, ``overlap`` and ``embed_dim`` are the Phase 5 sweep
+    overrides: chunk knobs go to the chunker, and an embedding-dimension
+    override temporarily reconfigures ``config.EMBED_DIM`` and reloads the
+    embedder (1024 native or 512 truncated) for this build only, restoring
+    both afterwards. The generation fingerprint records the dimension used,
+    so serving a mismatched index fails loud instead of silently ranking
+    with the wrong vectors. Returns the written manifest.
     """
     if not isinstance(site, str) or not site.strip():
         raise ValueError("build_generation requires a non-empty site")
     if limit is not None and limit < 1:
         raise ValueError(f"limit must be >= 1, got {limit!r}")
+    if chunk_size is not None and int(chunk_size) < 1:
+        raise ValueError(f"chunk_size must be >= 1, got {chunk_size!r}")
+    if overlap is not None and int(overlap) < 0:
+        raise ValueError(f"overlap must be >= 0, got {overlap!r}")
 
-    sources = load_markdown_sources(config.RAW_DOCS_DIR, site="")
-    sources.extend(load_repo_docs(config.ROOT_DIR, site=site))
-    if limit is not None:
-        sources = sources[:limit]
-    if not sources:
-        raise RuntimeError(
-            "build_generation: no source documents found under "
-            f"{config.RAW_DOCS_DIR} or {config.ROOT_DIR}")
+    from rag import embedder as embedder_module
 
-    embedder = get_embedder()
-    fingerprint = embedder.fingerprint()
-    skipped: list[tuple[str, str]] = []
-    chunk_stats: dict = {}
-    rows = build_rows(sources, embedder=embedder, skipped=skipped,
-                      stats=chunk_stats)
-    if skipped:
-        print(f"Skipped {len(skipped)} empty source(s) (fail-loud list):")
-        for doc_id, reason in skipped[:20]:
-            print(f"  - {doc_id}: {reason}")
-        if len(skipped) > 20:
-            print(f"  ... and {len(skipped) - 20} more")
-    counts = _counts_for(rows)
-    source_roots = {
-        source_type: str(config.ROOT_DIR if source_type == "company_doc"
-                         else config.RAW_DOCS_DIR)
-        for source_type in counts
-    }
+    previous_dim = config.EMBED_DIM
+    try:
+        if embed_dim is not None:
+            if int(embed_dim) not in (1024, 512):
+                raise ValueError(
+                    f"embed_dim must be 1024 or 512, got {embed_dim!r}")
+            if int(embed_dim) != previous_dim:
+                config.EMBED_DIM = int(embed_dim)
+                embedder_module.reset_embedder()
 
-    gen_id = gen_id or lancedb_store.new_generation_id()
-    parent = lancedb_store.active_generation()
-    manifest = lancedb_store.write_generation(
-        gen_id,
-        rows,
-        parent=parent,
-        fingerprint=fingerprint,
-        sources=source_roots,
-        counts=counts,
-        extra={"chunk_stats": chunk_stats},
-    )
-    table = lancedb_store.open_generation_table(gen_id)
-    lancedb_store.create_metadata_indexes(table)
-    lancedb_store.verify_generation(gen_id, fingerprint)
-    if publish:
-        lancedb_store.publish_generation(
+        sources = load_markdown_sources(config.RAW_DOCS_DIR, site="")
+        sources.extend(load_repo_docs(config.ROOT_DIR, site=site))
+        if limit is not None:
+            sources = sources[:limit]
+        if not sources:
+            raise RuntimeError(
+                "build_generation: no source documents found under "
+                f"{config.RAW_DOCS_DIR} or {config.ROOT_DIR}")
+
+        embedder = embedder_module.get_embedder()
+        fingerprint = embedder.fingerprint()
+        skipped: list[tuple[str, str]] = []
+        chunk_stats: dict = {}
+        chunk_kwargs = {}
+        if chunk_size is not None:
+            chunk_kwargs["chunk_size"] = int(chunk_size)
+        if overlap is not None:
+            chunk_kwargs["overlap"] = int(overlap)
+        rows = build_rows(sources, embedder=embedder, skipped=skipped,
+                          stats=chunk_stats, **chunk_kwargs)
+        if skipped:
+            print(f"Skipped {len(skipped)} empty source(s) (fail-loud list):")
+            for doc_id, reason in skipped[:20]:
+                print(f"  - {doc_id}: {reason}")
+            if len(skipped) > 20:
+                print(f"  ... and {len(skipped) - 20} more")
+        counts = _counts_for(rows)
+        source_roots = {
+            source_type: str(config.ROOT_DIR if source_type == "company_doc"
+                             else config.RAW_DOCS_DIR)
+            for source_type in counts
+        }
+
+        gen_id = gen_id or lancedb_store.new_generation_id()
+        parent = lancedb_store.active_generation()
+        manifest = lancedb_store.write_generation(
             gen_id,
-            lambda: lancedb_store.verify_generation(gen_id, fingerprint),
+            rows,
+            parent=parent,
+            fingerprint=fingerprint,
+            sources=source_roots,
+            counts=counts,
+            extra={"chunk_stats": chunk_stats},
         )
-    return manifest
+        table = lancedb_store.open_generation_table(gen_id)
+        lancedb_store.create_metadata_indexes(table)
+        lancedb_store.verify_generation(gen_id, fingerprint)
+        if publish:
+            lancedb_store.publish_generation(
+                gen_id,
+                lambda: lancedb_store.verify_generation(gen_id, fingerprint),
+            )
+        return manifest
+    finally:
+        if config.EMBED_DIM != previous_dim:
+            config.EMBED_DIM = previous_dim
+            embedder_module.reset_embedder()
 
 
 # --------------------------------------------------------------------------
@@ -415,6 +450,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="activate the generation after verification")
     parser.add_argument("--gen-id", default=None,
                         help="explicit generation id (default: timestamped)")
+    parser.add_argument("--chunk-size", type=int, default=None,
+                        help="sweep override: chunker token ceiling")
+    parser.add_argument("--chunk-overlap", type=int, default=None,
+                        help="sweep override: chunker token overlap")
+    parser.add_argument("--embed-dim", type=int, default=None,
+                        choices=(1024, 512),
+                        help="sweep override: embedding dimension")
     args = parser.parse_args(argv)
 
     manifest = build_generation(
@@ -422,6 +464,9 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
         publish=args.publish,
         gen_id=args.gen_id,
+        chunk_size=args.chunk_size,
+        overlap=args.chunk_overlap,
+        embed_dim=args.embed_dim,
     )
     print(f"Generation {manifest['id']}: {manifest['rows']} rows "
           f"{manifest['counts']} (parent {manifest['parent']})")

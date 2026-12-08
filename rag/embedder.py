@@ -84,6 +84,18 @@ def get_embedder() -> "Qwen3Embedder":
         return _EMBEDDER
 
 
+def reset_embedder() -> None:
+    """Drop the process-wide singleton (embedding-dimension changes, tests).
+
+    The loaded ``SentenceTransformer`` is built for one ``config.EMBED_DIM``
+    (1024 native or 512 truncated); a sweep that changes the dimension must
+    rebuild the model, not reuse the old one.
+    """
+    global _EMBEDDER
+    with _SINGLETON_LOCK:
+        _EMBEDDER = None
+
+
 class Qwen3Embedder:
     """Lazy CUDA fp16 wrapper around ``Qwen/Qwen3-Embedding-0.6B``."""
 

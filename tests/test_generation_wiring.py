@@ -240,6 +240,8 @@ class RebuildCloudGrantTest(unittest.TestCase):
                     for purpose in ("answer", "retry", "condense", "nlu")}
         expected |= {("company_content", PROXY, purpose)
                      for purpose in ("answer", "retry", "nlu")}
+        # Phase 5: the independent RAGAS judge transmits under eval/evaluate.
+        expected |= {("eval", PROXY, "evaluate")}
         self.assertTrue(expected <= grants)
         with mock.patch.object(egress, "_grants", grants):
             for data_class, provider, purpose in expected:
@@ -248,11 +250,13 @@ class RebuildCloudGrantTest(unittest.TestCase):
 
     def test_unused_grants_are_not_carried(self) -> None:
         # Over-grants widen what could leave the box with no caller needing
-        # it: company content is never condensed, and the eval judge is not
-        # wired until Phase 5.
+        # it: company content is never condensed, and only the eval data
+        # class may use the evaluate purpose.
         grants = self._grants(True)
         self.assertNotIn(("company_content", PROXY, "condense"), grants)
-        self.assertNotIn(("eval", PROXY, "evaluate"), grants)
+        self.assertIn(("eval", PROXY, "evaluate"), grants)
+        for data_class in ("prompt", "history", "company_content"):
+            self.assertNotIn((data_class, PROXY, "evaluate"), grants)
 
     def test_grant_absent_when_not_approved(self) -> None:
         grants = self._grants(False)
@@ -306,6 +310,9 @@ REBUILT_TRANSMISSIONS = frozenset({
     # and history, so a company_content/condense pair has no call site.
     ("company_content", "answer"), ("company_content", "retry"),
     ("company_content", "nlu"),
+    # The independent RAGAS judge (evaluation/ragas_glm.py) transmits the
+    # eval data class with the evaluate purpose.
+    ("eval", "evaluate"),
     # REFUSED pending recorded owner approval (SECURITY.md): live ERP
     # results for answering/retrying ...
     ("live_result", "answer"), ("live_result", "retry"),
@@ -336,7 +343,8 @@ class RebuildGrantCompletenessTest(unittest.TestCase):
             for data_class in ("prompt", "history")
             for purpose in ("answer", "retry", "condense", "nlu")
         } | {("company_content", purpose)
-             for purpose in ("answer", "retry", "nlu")})
+             for purpose in ("answer", "retry", "nlu")}
+        | {("eval", "evaluate")})
         # No pair is unclassified: everything not granted is on the explicit
         # refused list, and nothing on it is granted.
         self.assertEqual(REBUILT_TRANSMISSIONS - granted,
