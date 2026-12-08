@@ -109,7 +109,7 @@ class RetrievalSettings:
     erpnext_version: str = "16"
     # Reranking.
     rerank_pool: int = 30
-    rerank_top_k: int = 8  # round 1: recall 0.61 -> 0.76 on dev (kept)
+    rerank_top_k: int = 12  # rounds: gold hit 0.929(k=8) -> 0.970(k=12), saturates
     rerank_enabled: bool = True
     # Personal Conversation Knowledge pool (Phase 4): its own weighted RRF
     # list, fused with the company lists. Only used when the caller supplies
