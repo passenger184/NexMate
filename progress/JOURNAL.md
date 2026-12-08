@@ -1771,10 +1771,22 @@ live stack, no production writes, no proposal-inbox/card change, no RAG code.
   typecheck/test/build, and OpenSpec strict (uses `openspec` if present, else
   pinned `npx @fission-ai/openspec@1.13.0`).
 
-Evidence (`./scripts/local-checks.sh`, exit 0): ruff `All checks passed!`;
-Python `Ran 1082 tests in 58.360s`, `OK (skipped=1)`; coverage
-`TOTAL 7965 1935 76%` with floor 75; Vitest 17 files / 200 tests passed;
-`vue-tsc` clean; Vite build 47 modules (JS 162.25 kB / CSS 30.44 kB); OpenSpec
-strict changes 5/0 and specs 18/0. The retired 2026-12-05 legacy IIFE harness
-was not reintroduced. No live verification claimed; committed on the branch
-only, awaiting independent review.
+**Correction (same branch).** `.gitignore` is a likely shared file with the RAG
+branch, so the commit's `.gitignore` addition was reverted; the file is back to
+its base content. Tool output now stays outside the checkout:
+`ruff.toml` `cache-dir = /tmp/nexmate-ruff-cache`, `.coveragerc`
+`data_file = /tmp/nexmate-coverage`, and `local-checks.sh` also exports
+`RUFF_CACHE_DIR`/`COVERAGE_FILE` and fails if `.coverage`, `.ruff_cache` or
+`htmlcov` appears in the worktree. `.gitignore` untouched.
+
+Evidence (`./scripts/local-checks.sh`, exit 0, correction run): ruff
+`All checks passed!`; Python `Ran 1082 tests in 36.079s`, `OK (skipped=1)`;
+coverage `TOTAL 7965 1935 76%` with floor 75 (measured 75.71%, 6030/7965);
+Vitest 17 files / 200 tests passed; `vue-tsc` clean; Vite build 47 modules
+(JS 162.25 kB / CSS 30.44 kB); OpenSpec strict changes 5/0 and specs 18/0 via
+`npx --yes @fission-ai/openspec@1.13.0`, fetched into the local npx cache for
+this run only — provenance is the takeover-audit pin, and it is not a project
+or runtime dependency. `git status` clean after the run; FE-01/FE-02 code and
+tests unchanged. The retired 2026-12-05 legacy IIFE harness was not
+reintroduced. No live verification claimed; committed on the branch only,
+awaiting independent review.

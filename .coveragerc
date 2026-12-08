@@ -1,5 +1,8 @@
 [run]
 # Python coverage for the locally-run unittest suite (P3-1; no CI).
+# Write the data file outside the checkout: .gitignore is a shared file with
+# the RAG branch and must not be changed for local tool output.
+data_file = /tmp/nexmate-coverage
 # Measures the importable project modules the tests exercise.
 source =
     capabilities

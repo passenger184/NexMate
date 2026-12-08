@@ -7,6 +7,10 @@
 target-version = "py312"
 line-length = 88
 
+# Keep ruff's cache outside the checkout: .gitignore is a shared file with the
+# RAG branch and must not be changed for local tool output.
+cache-dir = "/tmp/nexmate-ruff-cache"
+
 exclude = [
     ".git",
     ".venv",

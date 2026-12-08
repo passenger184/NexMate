@@ -13,6 +13,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Tool output stays outside the checkout (`ruff.toml`/`.coveragerc` also point
+# here). `.gitignore` is shared with the RAG branch and is not modified.
+export RUFF_CACHE_DIR="/tmp/nexmate-ruff-cache"
+export COVERAGE_FILE="/tmp/nexmate-coverage"
+
 PYTHON_BIN="${PYTHON:-}"
 if [[ -z "$PYTHON_BIN" ]]; then
   if [[ -x "$ROOT/.venv/bin/python" ]]; then
@@ -56,5 +61,12 @@ elif command -v npx >/dev/null 2>&1; then
 else
   echo "SKIP: no openspec CLI and no npx; strict OpenSpec validation not run."
 fi
+
+for artifact in .coverage .ruff_cache htmlcov; do
+  if [[ -e "$ROOT/$artifact" ]]; then
+    echo "ERROR: local-check artifact inside checkout: $artifact" >&2
+    exit 1
+  fi
+done
 
 printf '\nAll local checks passed.\n'
