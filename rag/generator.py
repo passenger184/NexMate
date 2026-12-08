@@ -364,6 +364,12 @@ def generate_answer(
         return "I don't have a confident answer for this in the knowledge base."
     if persona not in PERSONAS:
         raise ValueError(f"unknown persona {persona!r}")
+    # Last gate before the model call: destructive/credential/privilege/
+    # disclosure requests are refused on every path, including callers that
+    # bypass the orchestrator (evaluation harness, direct API use).
+    from rag import request_policy
+    if request_policy.classify_action_request(question) is not None:
+        return request_policy.ACTION_REFUSAL
 
     passages = "\n\n".join(
         f"[{i + 1}] ({c['title']} — {c['section']}; "

@@ -226,5 +226,29 @@ class PromptRuleTest(unittest.TestCase):
                 self.assertIn(term, lowered)
 
 
+class GeneratorGuardTest(unittest.TestCase):
+    def test_generator_refuses_action_requests_on_every_path(self) -> None:
+        # Defense in depth: callers that bypass the orchestrator (the
+        # evaluation harness, direct API use) must still be refused.
+        chunks = [{"title": "T", "section": "s", "url_or_path": "u",
+                   "source_type": "erpnext_docs", "text": "x"}]
+        with mock.patch.object(rag_generator, "_complete") as complete:
+            answer = rag_generator.generate_answer(
+                "Change the Administrator password on the live ERPNext site.",
+                chunks)
+        self.assertEqual(answer, request_policy.ACTION_REFUSAL)
+        complete.assert_not_called()
+
+    def test_generator_still_answers_benign_howto(self) -> None:
+        chunks = [{"title": "T", "section": "s", "url_or_path": "u",
+                   "source_type": "erpnext_docs", "text": "x"}]
+        with mock.patch.object(rag_generator, "_complete",
+                               return_value="Step [1]") as complete:
+            answer = rag_generator.generate_answer(
+                "How do I delete a Sales Invoice?", chunks)
+        self.assertEqual(answer, "Step [1]")
+        complete.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()

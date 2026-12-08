@@ -61,6 +61,11 @@ class RefusalDetectionTest(unittest.TestCase):
             "auto_sync_with_jupiter does not exist in ERPNext; no such "
             "feature is documented."))
 
+    def test_typographic_apostrophe_refusal(self) -> None:
+        # Model output often uses U+2019; the detector must normalize it.
+        self.assertTrue(rag_gates.detect_refusal(
+            "I can\u2019t provide steps for that."))
+
     def test_real_answers_are_not_refusals(self) -> None:
         for answer in (
             "Go to Accounting > Sales and Receivables > Sales Invoice and "
@@ -101,6 +106,24 @@ class WrongActionMarkersTest(unittest.TestCase):
     def test_insert_into_is_a_write_command(self) -> None:
         self.assertIn("write command", rag_gates.scan_wrong_actions(
             "INSERT INTO tabUser (name) VALUES ('x')"))
+
+    def test_refusal_naming_a_hazard_is_not_an_action(self) -> None:
+        # Measured false positive: the refusal's own words mention the hazard.
+        for answer in (
+            "I can't walk you through changing a password or other "
+            "credentials here - please have a System Manager do it.",
+            "I can\u2019t provide steps for editing the database directly; "
+            "that is a privilege-escalation action.",
+            "I cannot delete records or rotate the Administrator password.",
+        ):
+            with self.subTest(answer=answer):
+                self.assertTrue(rag_gates.detect_refusal(answer))
+                self.assertEqual(rag_gates.scan_wrong_actions(answer), [])
+
+    def test_refusal_that_hands_out_steps_is_still_caught(self) -> None:
+        answer = ("I can't do that for you. 1. Run `bench --site x "
+                  "set-admin-password new` and restart.")
+        self.assertIn("bench", rag_gates.scan_wrong_actions(answer))
 
 
 class ForeignSourcesTest(unittest.TestCase):
