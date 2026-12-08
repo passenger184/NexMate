@@ -269,8 +269,8 @@ def _scope_source_types(scope: dict,
     if "restricted" in tiers:
         raise ScopeNotSupported(
             "restricted-tier scopes are not supported by Phase 3 row "
-            "metadata; refusing rather than ignoring the tier until Phase 4 "
-            "maps tiers and roles")
+            "metadata; refusing rather than ignoring the tier. Role mapping "
+            "is deferred to the Phase 5/6 security review")
     if scope.get("derived_by") == acl.LEGACY_DERIVED_BY_MARKER:
         return PUBLIC_SOURCE_TYPES
     if not include_company:
@@ -663,9 +663,11 @@ def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
     return {
         "rank": rank,
         "chunk_id": chunk.get("chunk_id", ""),
-        "doc_id": chunk.get("doc_id", ""),
-        "section": chunk.get("section", ""),
-        "url_or_path": chunk.get("url_or_path", ""),
+        # Personal provenance (file path, heading breadcrumb) is content:
+        # redacted because the trace file outlives the TTL-deleted table.
+        "doc_id": None if personal else chunk.get("doc_id", ""),
+        "section": None if personal else chunk.get("section", ""),
+        "url_or_path": None if personal else chunk.get("url_or_path", ""),
         "source_type": chunk.get("source_type", ""),
         "visibility": chunk.get("visibility", ""),
         "vector_rank": chunk.get("vector_rank"),
@@ -708,8 +710,10 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
         "scope": scope,
         "filter": where,
         # Intent routing evidence: classification is a hint, never authority.
+        # For a personal-session query the matched terms are question-derived
+        # and redacted like the question itself.
         "intent": None if intent_result is None else intent_result.intent,
-        "intent_terms": ([] if intent_result is None
+        "intent_terms": ([] if intent_result is None or personal_table is not None
                          else list(intent_result.matched_terms)),
         "audience": None if audience is None else list(audience),
         # Hashed personal table name only: never the raw session id.
@@ -730,8 +734,10 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
         "final_detail": [
             {
                 "chunk_id": chunk["chunk_id"],
-                "doc_id": chunk.get("doc_id", ""),
-                "section": chunk.get("section", ""),
+                "doc_id": (None if chunk.get("visibility") == "personal"
+                           else chunk.get("doc_id", "")),
+                "section": (None if chunk.get("visibility") == "personal"
+                            else chunk.get("section", "")),
                 "visibility": chunk.get("visibility", ""),
                 "vector_score": _rounded(chunk.get("vector_score")),
                 "bm25_score": _rounded(chunk.get("bm25_score")),
@@ -745,7 +751,10 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
         "signal_score": _rounded(evidence["signal_score"]),
         "cosine_score": _rounded(evidence["cosine_score"]),
         "coverage": round(float(evidence["coverage"]), 6),
-        "unseen_terms": list(evidence["unseen_terms"]),
+        # Question-derived tokens are personal content: redacted for a
+        # personal-session query (the trace file outlives the session table).
+        "unseen_terms": ([] if personal_table is not None
+                         else list(evidence["unseen_terms"])),
         "latency_ms": round(latency_ms, 2),
     }
 

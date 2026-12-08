@@ -285,18 +285,31 @@ class IntentTraceTest(_IsolationBase):
 
     def test_personal_text_and_question_never_reach_the_trace(self) -> None:
         # The per-session table is TTL-deleted; the trace file is not. Personal
-        # chunk text and the personal query must therefore be redacted.
+        # chunk text, its provenance and the personal query (whole and as
+        # tokens) must therefore be redacted.
         record: dict = {}
         rows = self.retrieve(IDENTICAL_TEXT, scope=SITE_A_SCOPE,
                              personal_session_id="session-b", trace=record)
         self.assertTrue(any(r["visibility"] == "personal" for r in rows))
         dumped = json.dumps(record)
         self.assertNotIn(IDENTICAL_TEXT, dumped)
+        for token in IDENTICAL_TEXT.split():
+            self.assertNotIn(token, dumped)
         self.assertTrue(record["question"].startswith("sha256:"))
+        self.assertEqual(record["unseen_terms"], [])
+        self.assertEqual(record["intent_terms"], [])
         personal = [c for c in record["candidates"]
                     if c["visibility"] == "personal"]
         self.assertTrue(personal)
-        self.assertTrue(all(c["text_preview"] is None for c in personal))
+        for candidate in personal:
+            self.assertIsNone(candidate["text_preview"])
+            self.assertIsNone(candidate["section"])
+            self.assertIsNone(candidate["doc_id"])
+            self.assertIsNone(candidate["url_or_path"])
+        for detail in record["final_detail"]:
+            if detail["visibility"] == "personal":
+                self.assertIsNone(detail["section"])
+                self.assertIsNone(detail["doc_id"])
 
 
 if __name__ == "__main__":

@@ -56,13 +56,23 @@ FastAPI 0.141 `_IncludedRouter` route-inventory mismatch). Log:
   shape; it now asserts `personal_session_id=None` for the stateless envelope.
   The earlier "1380 tests / 0 failures" line was wrong and is corrected above.
 - B2: personal content no longer reaches the shared trace file: personal
-  candidates store `text_preview = null` and a personal-session query stores
-  `sha256:<16 hex>` instead of the question (the trace file outlives the
-  TTL-deleted session table). Test
-  `test_personal_text_and_question_never_reach_the_trace`.
+  candidates store `null` for `text_preview`, `section`, `doc_id` and
+  `url_or_path`; a personal-session query stores `sha256:<16 hex>` instead of
+  the question and emits empty `unseen_terms` and `intent_terms` (the trace
+  file outlives the TTL-deleted session table). Test
+  `test_personal_text_and_question_never_reach_the_trace` asserts the whole
+  phrase, every token and the provenance fields are absent.
 - M1: stale comments that promised Phase 4 role isolation now point at the
-  Phase 5/6 security review; the personal-store docstring records the
-  conversation-id uniqueness assumption.
+  Phase 5/6 security review (including the raised message string); the
+  personal-store docstring records the conversation-id uniqueness assumption.
+- Residual notes, documented as accepted or by design:
+  - Structured telemetry still logs the raw `conversation_id`
+    (`service/main.py`); it is pre-existing and accepted for debugging
+    correlation.
+  - The personal ingest/delete endpoints rely on the existing service
+    middleware; under `NEXMATE_ENV=development` + `NEXMATE_DEV_UNAUTHENTICATED=1`
+    an unauthenticated caller could write/delete session tables. Dev-only, and
+    the router adds no second auth scheme by design (`service/knowledge.py`).
 
 ## Known limits
 
