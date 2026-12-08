@@ -38,11 +38,11 @@ the lexicon was not tuned on the golden set.
 ```
 python -m unittest tests.test_personal_store tests.test_intent \
     tests.test_isolation_negatives tests.test_retrieval tests.test_knowledge_service
-  -> Ran 147 tests ... OK
+  -> Ran 148 tests ... OK (183 with tests.test_orchestrator's 35)
 python -m unittest tests.test_orchestrator
   -> Ran 35 tests ... OK
 PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s tests
-  -> Ran 1382 tests ... FAILED (errors=24, skipped=1), 0 failures
+  -> Ran 1382 tests ... FAILED (errors=24), 0 failures
 ```
 
 The 24 errors are the same pre-existing environment errors recorded in the
