@@ -566,6 +566,34 @@ class ProposalTestBase(unittest.TestCase):
             self.execute(record["name"], executor=lambda _record: self.succeeded())
         self.assertEqual(ctx.exception.category, "uncertain_outcome")
 
+    def test_uncertain_write_blocks_replay_until_reconciled(self):
+        """P3-3/U7: an unknown outcome cannot be replayed into a new proposal.
+
+        The persistent idempotency scope resolves the retry to the same row
+        while it is uncertain (refused as terminal), and reconciliation with
+        read-back makes the replay return that row without executing again.
+        """
+        record = self.approved()
+        self.execute(
+            record["name"],
+            executor=lambda _record: self.erpnext_write.WriteOutcome(
+                "uncertain", "uncertain_outcome"))
+        with self.assertRaises(self.proposals.ConflictingProposal):
+            self.create()
+        reconciled = self.proposals.reconcile_proposal(
+            record["name"], outcome="succeeded",
+            read_back_fn=lambda _proposal: (True, {"exists": True}))
+        self.assertEqual(reconciled["status"], "reconciled")
+        replay = self.create()
+        self.assertEqual(replay["name"], record["name"])
+        self.assertTrue(replay.get("idempotent_replay"))
+        calls = []
+        again = self.execute(
+            record["name"],
+            executor=lambda _record: calls.append(1) or self.succeeded())
+        self.assertEqual(again["status"], "succeeded")
+        self.assertEqual(calls, [])
+
     def test_stale_lock_is_reclaimed_and_released_by_repair(self):
         record = self.approved(fields={"customer_name": "Stale"})
         stored = self.stored(record)

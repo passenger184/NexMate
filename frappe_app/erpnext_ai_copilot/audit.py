@@ -408,11 +408,10 @@ def query_by_correlation(correlation: str, actor: str | None = None, site: str |
             entry = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        # Access control: only actor/site owner or env test user
+        # Access control: actor and site must both match. The explicit
+        # dev/test System Manager override may read a whole correlation.
         if entry.get("actor") != actor or entry.get("site") != site:
-            # Allow System Manager in test env if actor is test user? For test, we allow any if no real roles
-            # Check if caller is System Manager via env flag
-            if os.environ.get("NEXMATE_TEST_IS_MANAGER") != "1" and actor != entry.get("actor"):
+            if os.environ.get("NEXMATE_TEST_IS_MANAGER") != "1":
                 continue
         out.append(entry)
     return sorted(out, key=lambda x: x.get("timestamp", 0))

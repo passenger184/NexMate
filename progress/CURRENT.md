@@ -1,3 +1,58 @@
+## 2026-12-08 — P3-3 decision evidence (partial; U1/U7/U8 tests, U8 policy)
+
+Worktree `/home/nexmate/NexMate-p3-3`, branch `p3-3-decision-evidence`
+(base `main` `642ce02`). No push/merge/deploy, no live-stack action, no RAG
+branch or RAG/LanceDB/knowledge code touched. **No U-item is marked fully
+verified**; U2/U4 are RAG-branch evidence, and retention/RPO/RTO plus Docker
+Python parity remain P3-2 gaps.
+
+**Added tests.** `tests/test_p3_3_decisions.py` (13 tests): U1 public-doc
+global metadata, private per-site (same company), restricted role overlap,
+fail-closed unstamped/invalid metadata, and the gateway form surface excludes
+`site`/`user`/`scope`; U7 persistent-key replay never executes twice,
+uncertain→confirmed read-back→no duplicate, and audit append-only/redacted/
+actor+site bounded; U8 Python/Frappe bounds, SemVer 0.x, `apps.json`, pinned
+`frappe/erpnext:v16.33.0`, normal `bench migrate`. Added
+`tests/test_write_proposals.py::test_uncertain_write_blocks_replay_until_reconciled`
+for the normalized business-write path.
+
+**Narrow fix found by the new U7 audit test.** The fallback
+`audit.query_by_correlation` filter let a caller with a matching `actor` read
+entries from another `site`; it now requires actor **and** site (the explicit
+`NEXMATE_TEST_IS_MANAGER=1` test override is unchanged). The Frappe-side
+per-correlation owner visibility was not changed.
+
+**U8 metadata.** `frappe_app/pyproject.toml` now declares
+`requires-python = ">=3.12"` and `frappe = ">=16,<17"`; `__version__` stays
+`0.1.0`. The live v16.33.0 image's Python 3.14 is not silently capped with
+`<3.13`; exact Python-3.12 Docker parity is P3-2.
+
+**Evidence report.**
+`NEXMATE_EXPERTISE/ARCHITECTURE/P3-3_DECISION_EVIDENCE.md` maps U1/U2/U4/U7/U8
+to decisions, anchors, existing/new tests, status and gaps. `ARCHITECTURE.md`
+and `DECISIONS.md` were not edited (shared documentation; decisions already
+recorded).
+
+**Verification (local only, no GitHub Actions/CI):**
+- First `scripts/local-checks.sh` run stopped at frontend typecheck:
+  `vue-tsc: not found` (fresh worktree had no `frappe_app/node_modules`).
+  Fixed with `cd frappe_app && corepack yarn install --frozen-lockfile`
+  ("Done in 2.18s"); no tracked file changed.
+- `scripts/local-checks.sh` → exit `0`: ruff "All checks passed!";
+  `Ran 1096 tests in 44.809s`, coverage `TOTAL 7965 1933 76%` (floor 75);
+  frontend typecheck passed, vitest `17 files / 200 tests passed`, vite build
+  emitted `copilot.bundle.B6sglrHQ.js` / `copilot.bundle.DegyEauP.css`;
+  OpenSpec strict `18 passed, 0 failed (18 items)`.
+- `git diff --check` → exit `0`.
+
+**Remaining gaps reported, not claimed:** U1 Knowledge Sources repository
+registry/repository→site mapping and v16 public-index filtering; U2
+generation/publish/rollback/deletion evidence; U4 `/api/v1/`/`contract_version`,
+signed context, deadlines/cancellation, provider conformance, realtime;
+U7 one-year retention, RPO 15m/RTO 24h, and the legacy `code_edit`
+create-after-uncertain path; U8 Python-3.12 Docker parity, Docker matrix,
+backup/restore/rollback.
+
 ## 2026-12-08 — P3-3 owner decisions recorded
 
 The product owner approved U1/U2/U4/U7/U8 (see `DECISIONS.md`): U1 v1 single-site, future shared inference with strict site isolation, public docs shared read-only, private knowledge per site, explicit repository mapping; U2 Option A AI-owned rebuildable index with Frappe authorization and complete deletion; U4 HTTP+JSON, M2 service auth, versioned `/api/v1/`, signed user context, tools through Frappe, Frappe realtime, provider adapters, no message bus v1; U7 at-least-once idempotent execution with reconcile-before-retry, append-only audit/RBAC/redaction, default 1-year retention, RPO 15m/RTO 24h verified by restore tests; U8 v16-only first, Python 3.12, SemVer 0.x, Bench + Docker, bench migrate, tested backup/restore/rollback. The U-table is updated; implementation and test evidence remain pending. No production-write, cloud-consent or release approval is granted. P3-3 code/test anchors follow; the RAG branch is untouched.

@@ -1819,3 +1819,63 @@ version-pinned, and has no tarball integrity hash.
 ## 2026-12-08 — P3-3 owner decisions recorded
 
 The product owner approved U1/U2/U4/U7/U8 (see DECISIONS.md): v1 single-site/future shared inference with strict isolation; AI-owned rebuildable index with Frappe authorization; HTTP+JSON/M2 auth/versioned /api/v1/signed user context/tools via Frappe/Frappe realtime/provider adapters; at-least-once idempotent execution with reconcile-before-retry, append-only audit/RBAC/redaction, 1-year default retention, RPO 15m/RTO 24h; v16-only/Python 3.12/SemVer 0.x/Bench+Docker/bench migrate/backup/restore/rollback. U-table updated; implementation/test evidence pending; no production/cloud/release approval; RAG branch untouched.
+
+## 2026-12-08 — P3-3 decision evidence (partial)
+
+Implemented bounded decision evidence in worktree `/home/nexmate/NexMate-p3-3`
+on branch `p3-3-decision-evidence` (base `main` `642ce02`). No push, merge,
+deploy, live-stack action, RAG-branch edit or RAG/LanceDB/knowledge-code
+change. No U-item is marked fully verified.
+
+- Added `tests/test_p3_3_decisions.py` (13 tests). U1: public metadata is
+  global for any site, company/code/resolved-issue records are private per site
+  including two sites of one company, restricted chunks still need role
+  overlap, unstamped/invalid metadata fails closed, and the gateway form
+  surface excludes `site`/`user`/`scope` (behavioral anchors:
+  `tests/test_frappe_gateway.py::test_scope_field_cannot_be_supplied_by_browser`,
+  `::test_current_site_is_canonical_not_public_hostname`). U7: a persistent
+  idempotency key replays the stored proposal without a second execution, an
+  uncertain outcome refuses blind retry and requires confirmed read-back before
+  reconciliation, and audit entries are append-only/redacted/actor+site
+  bounded. U8: `requires-python = ">=3.12"`, `frappe = ">=16,<17"`, SemVer 0.x,
+  `apps.json` `directory: frappe_app`, pinned `frappe/erpnext:v16.33.0`, and
+  the deploy script's normal `bench migrate`.
+- Added
+  `tests/test_write_proposals.py::test_uncertain_write_blocks_replay_until_reconciled`
+  for the normalized business-write path: an uncertain write cannot be replayed
+  into a new proposal, and after read-back reconciliation the replay returns the
+  same row without invoking the executor.
+- Narrow fix found by the new audit test: fallback
+  `audit.query_by_correlation` required only a matching actor, so a same-actor
+  query for another site returned entries. It now requires actor **and** site
+  (explicit `NEXMATE_TEST_IS_MANAGER=1` override unchanged). No Frappe-side
+  visibility behavior changed.
+- `frappe_app/pyproject.toml` now declares Python `>=3.12` and Frappe
+  `>=16,<17`; `__version__` remains `0.1.0`. The live v16.33.0 image is not
+  capped below Python 3.13; exact Python-3.12 Docker parity is P3-2.
+- Added `NEXMATE_EXPERTISE/ARCHITECTURE/P3-3_DECISION_EVIDENCE.md` mapping
+  U1/U2/U4/U7/U8 to decisions, anchors, existing/new tests, status and gaps.
+  U2/U4 RAG-branch anchors are listed by path only and were not verified or
+  touched. `ARCHITECTURE.md`/`DECISIONS.md` were not edited.
+
+Verification (local only; GitHub Actions/CI retired):
+- First `scripts/local-checks.sh` failed at frontend typecheck with
+  `vue-tsc: not found` because the fresh worktree had no
+  `frappe_app/node_modules`. Installed with
+  `cd frappe_app && corepack yarn install --frozen-lockfile` ("Done in
+  2.18s"); no tracked file changed.
+- Rerun `scripts/local-checks.sh` → exit `0`: ruff "All checks passed!";
+  `Ran 1096 tests in 44.809s`; coverage `TOTAL 7965 1933 76%` (floor 75);
+  frontend typecheck passed; vitest `17 passed (17)` files / `200 passed
+  (200)` tests; vite build `copilot.bundle.B6sglrHQ.js` /
+  `copilot.bundle.DegyEauP.css`; OpenSpec strict `18 passed, 0 failed
+  (18 items)`.
+- `git diff --check` → exit `0`.
+
+Reported gaps, not claimed: U1 Knowledge Sources repository registry and
+repository→site mapping (RAG branch), v16 public-index filtering, shared
+multi-site inference/caches/jobs; U2 generation/publish/rollback/deletion
+evidence; U4 `/api/v1/`/`contract_version`, signed user context, deadlines/
+cancellation, provider conformance, realtime; U7 one-year retention, RPO 15m/
+RTO 24h (P3-2), legacy `code_edit` create-after-uncertain; U8 Python-3.12
+Docker parity, Docker matrix, backup/restore/rollback.
