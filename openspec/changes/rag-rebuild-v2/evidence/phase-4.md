@@ -42,12 +42,27 @@ python -m unittest tests.test_personal_store tests.test_intent \
 python -m unittest tests.test_orchestrator
   -> Ran 35 tests ... OK
 PYTHON_DOTENV_DISABLED=1 python -m unittest discover -s tests
-  -> Ran 1380 tests ... FAILED (errors=24, skipped=1), 0 failures
+  -> Ran 1382 tests ... FAILED (errors=24, skipped=1), 0 failures
 ```
 
 The 24 errors are the same pre-existing environment errors recorded in the
 Phase 3 evidence (9 missing `chromadb`, 14 `tools.memory` setUp defects, 1
-FastAPI 0.141 route-inventory mismatch).
+FastAPI 0.141 `_IncludedRouter` route-inventory mismatch). Log:
+`/tmp/root-suite-phase4b.log`.
+
+## Judge follow-ups (closed)
+
+- B1: `tests/test_chat_boundary.py` asserted the pre-Phase-4 `retrieve` call
+  shape; it now asserts `personal_session_id=None` for the stateless envelope.
+  The earlier "1380 tests / 0 failures" line was wrong and is corrected above.
+- B2: personal content no longer reaches the shared trace file: personal
+  candidates store `text_preview = null` and a personal-session query stores
+  `sha256:<16 hex>` instead of the question (the trace file outlives the
+  TTL-deleted session table). Test
+  `test_personal_text_and_question_never_reach_the_trace`.
+- M1: stale comments that promised Phase 4 role isolation now point at the
+  Phase 5/6 security review; the personal-store docstring records the
+  conversation-id uniqueness assumption.
 
 ## Known limits
 

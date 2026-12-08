@@ -405,7 +405,7 @@ class ChatBoundaryTest(unittest.TestCase):
                 response = self.post(dict(ENVELOPE, question="Explain this project", mode=mode))
             self.assertEqual(response.status_code, 200, response.text)
             self.retrieve.assert_called_with("Explain this project", include_company=mode == "developer",
-                                               scope=None)
+                                               scope=None, personal_session_id=None)
             self.generate.assert_called_with("Explain this project", [CHUNK], [],
                                              extra_system="", persona=mode)
             self.assertEqual(response.json()["sources"][0]["url_or_path"], "manual")

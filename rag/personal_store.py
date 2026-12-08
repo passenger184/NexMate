@@ -23,7 +23,13 @@ Design D7 / RAG_REBUILD_SPEC.md §3C:
 - TTL: each table has a sidecar JSON with its last write/access time; a
   bounded purge drops tables untouched for ``config.PERSONAL_TTL_HOURS``.
   Purge runs on every personal write and read.
-"""
+
+
+Session key: the personal table is named by the session id, which the
+chat path takes from the Frappe-owned conversation id. Frappe names
+conversations with a per-site global series (`NM-#####`), so ids are unique
+on a served site; a future change to a per-user series must not break that
+uniqueness assumption."""
 
 from __future__ import annotations
 

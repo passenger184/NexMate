@@ -44,6 +44,7 @@ evidence.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import threading
 import time
@@ -261,7 +262,8 @@ def _scope_source_types(scope: dict,
     - ANY scope naming the ``restricted`` tier is refused: Phase 3 row
       metadata has no role column, so a restricted scope (with or without
       roles) cannot be enforced. Serving it would silently widen access to
-      every company row of the site. Phase 4 adds the role-aware isolation.
+      every company row of the site. Role-aware isolation is deferred to the
+    Phase 5/6 security review; refusing is the fail-closed behaviour.
     """
     tiers = tuple(scope.get("tiers") or ())
     if "restricted" in tiers:
@@ -657,6 +659,7 @@ def classify_confidence(chunks: list[dict[str, Any]], question: str, *,
 def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
     rerank = chunk.get("rerank_score")
     vector = chunk.get("vector_score")
+    personal = chunk.get("visibility") == "personal"
     return {
         "rank": rank,
         "chunk_id": chunk.get("chunk_id", ""),
@@ -672,8 +675,10 @@ def _trace_candidate(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
         "bm25_score": round(float(chunk.get("bm25_score") or 0.0), 6),
         "rrf_score": round(float(chunk.get("rrf_score") or 0.0), 6),
         "rerank_score": None if rerank is None else round(float(rerank), 6),
-        # Bounded preview, never the full chunk text.
-        "text_preview": str(chunk.get("text") or "")[
+        # Bounded preview, never the full chunk text. Personal content is
+        # redacted: its table is TTL-deleted but the trace file is not, so the
+        # trace must not outlive the session's data.
+        "text_preview": None if personal else str(chunk.get("text") or "")[
             :config.TRACE_TEXT_PREVIEW_CHARS],
     }
 
@@ -693,7 +698,11 @@ def _build_trace_record(*, question: str, active: ActiveIndex,
                         personal_table: str | None = None) -> dict[str, Any]:
     return {
         "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-        "question": question[:500],
+        # A personal-session query is redacted to a correlation hash: the
+        # per-session table is TTL-deleted, the trace file is not.
+        "question": (
+            "sha256:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16]
+            if personal_table is not None else question[:500]),
         "generation": active.generation,
         "settings": asdict(settings),
         "scope": scope,

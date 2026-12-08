@@ -1311,8 +1311,8 @@ def _handle_question_inner(
     except retrieval.ScopeNotSupported:
         # A scope asking for the restricted tier cannot be honoured by
         # Phase 3 row metadata (no role column). Refuse as a bounded
-        # low-confidence answer - never an uncaught 500 - until Phase 4
-        # maps tiers and roles.
+        # low-confidence answer - never an uncaught 500. Role mapping is
+        # deferred to the Phase 5/6 security review.
         return {
             "answer": NO_ANSWER,
             "sources": [],

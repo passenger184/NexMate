@@ -283,6 +283,21 @@ class IntentTraceTest(_IsolationBase):
                          personal_store.session_table_name("session-b"))
         self.assertNotIn("session-b", json.dumps(record))
 
+    def test_personal_text_and_question_never_reach_the_trace(self) -> None:
+        # The per-session table is TTL-deleted; the trace file is not. Personal
+        # chunk text and the personal query must therefore be redacted.
+        record: dict = {}
+        rows = self.retrieve(IDENTICAL_TEXT, scope=SITE_A_SCOPE,
+                             personal_session_id="session-b", trace=record)
+        self.assertTrue(any(r["visibility"] == "personal" for r in rows))
+        dumped = json.dumps(record)
+        self.assertNotIn(IDENTICAL_TEXT, dumped)
+        self.assertTrue(record["question"].startswith("sha256:"))
+        personal = [c for c in record["candidates"]
+                    if c["visibility"] == "personal"]
+        self.assertTrue(personal)
+        self.assertTrue(all(c["text_preview"] is None for c in personal))
+
 
 if __name__ == "__main__":
     unittest.main()
