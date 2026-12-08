@@ -75,15 +75,15 @@ the next phase starts.
 
 ## Phase 4 — Scopes and intent
 
-- [ ] 4.1 Company vs personal separate ingestion/retrieval.
-- [ ] 4.2 Ephemeral per-session personal table (a dedicated personal writer
+- [x] 4.1 Company vs personal separate ingestion/retrieval.
+- [x] 4.2 Ephemeral per-session personal table (a dedicated personal writer
       keyed by `session_id`; company generations reject personal rows), TTL
       deletion, strict `session_id` filtering.
-- [ ] 4.3 Site/company permission filters before candidate selection
+- [x] 4.3 Site/company permission filters before candidate selection
       (tiers/roles fully mapped or the scope refused; Phase 3 maps
       tiers=["public"] and refuses restricted-with-roles).
-- [ ] 4.4 Developer/employee intent routing by `audience`.
-- [ ] 4.5 Isolation negative tests: personal-to-other-user and
+- [x] 4.4 Developer/employee intent routing by `audience`.
+- [x] 4.5 Isolation negative tests: personal-to-other-user and
       company-to-wrong-site probes pass.
 
 ## Phase 5 — Evaluation and tuning

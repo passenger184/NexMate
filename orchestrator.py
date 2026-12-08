@@ -1305,8 +1305,9 @@ def _handle_question_inner(
     scoped = (mode == "developer") and any(
         h in lowered for h in config.PROJECT_SCOPE_HINTS)
     try:
-        chunks = retrieval.retrieve(question, include_company=scoped,
-                                    scope=scope)
+        chunks = retrieval.retrieve(
+            question, include_company=scoped, scope=scope,
+            personal_session_id=conversation_id or None)
     except retrieval.ScopeNotSupported:
         # A scope asking for the restricted tier cannot be honoured by
         # Phase 3 row metadata (no role column). Refuse as a bounded

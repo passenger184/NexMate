@@ -202,6 +202,28 @@ class HandleQuestionRouting(unittest.TestCase):
         self.assertIn("VERSION LINE",
                       gen.call_args.kwargs.get("extra_system", ""))
 
+    def test_rag_route_wires_conversation_id_into_personal_scope(self) -> None:
+        # Personal Conversation Knowledge is keyed by the Frappe-owned
+        # conversation id: the chat path must hand it to retrieval.
+        fake_chunk = {"title": "T", "section": "s", "url_or_path": "u",
+                      "source_type": "public_doc", "score": 0.9, "text": "x"}
+        for conversation_id, expected in (("conv-42", "conv-42"),
+                                          (None, None)):
+            with mock.patch.object(orchestrator, "_understand_with_llm",
+                                   return_value=dict(self.TASK_NLU)), \
+                    mock.patch.object(orchestrator.retrieval, "retrieve",
+                                      return_value=[fake_chunk]) as ret, \
+                    mock.patch.object(orchestrator.retrieval,
+                                      "classify_confidence",
+                                      return_value="low"), \
+                    mock.patch.object(orchestrator, "decide_route",
+                                      return_value=("rag", "classifier")):
+                orchestrator.handle_question(
+                    "How do I make a DocType?",
+                    conversation_id=conversation_id)
+            self.assertEqual(
+                ret.call_args.kwargs.get("personal_session_id"), expected)
+
     def test_bare_fragment_clarifies_before_rag_answer(self) -> None:
         # "vague thing" is a short verbless fragment, so the bare-fragment
         # guard clarifies before the RAG branch runs: generation never
