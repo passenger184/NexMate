@@ -1007,8 +1007,11 @@ export function createChatStore(): ChatStore {
     options: { kind: "server" | "network"; status?: number },
   ): void {
     const last = state.messages[state.messages.length - 1];
+    // Reuse the id only when replacing the trailing assistant turn; otherwise
+    // allocate a fresh id. Reusing a user/error id would create duplicate
+    // :key values in App.vue's message loop, e.g. after consecutive failures.
     const error = {
-      id: last?.id || nextMessageId++,
+      id: last && last.role === "assistant" ? last.id : nextMessageId++,
       role: "error" as const,
       content: "",
       status: "error" as const,
@@ -1373,6 +1376,9 @@ export function createChatStore(): ChatStore {
   }
 
   async function deleteConversation(id: string): Promise<void> {
+    // Refuse while a turn is in flight: resetting the active thread mid-stream
+    // lets the pending response rewrite conversationId and resurrect it.
+    if (state.busy || state.streaming) return;
     if (
       typeof window.confirm === "function" &&
       !window.confirm("Delete this conversation? This cannot be undone.")

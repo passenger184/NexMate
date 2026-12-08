@@ -1,0 +1,25 @@
+# Local lint scope for P3-1 (run locally only; there is no CI workflow).
+#
+# Deliberately minimal: syntax errors and undefined names only (E9, F63, F7,
+# F82). Broader style rules are out of scope for this change and would require
+# unrelated edits across the tree. Excludes cover generated/third-party output
+# and the parked RAGAS evaluation owned by the RAG Architect.
+target-version = "py312"
+line-length = 88
+
+exclude = [
+    ".git",
+    ".venv",
+    ".venv-eval",
+    "node_modules",
+    "frappe_app/node_modules",
+    "frappe_app/erpnext_ai_copilot/public/dist",
+    "build",
+    ".ruff_cache",
+    "__pycache__",
+    # Parked RAGAS evaluation (P2-1) and RAG-owned code; not P3-1 scope.
+    "evaluation",
+]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]

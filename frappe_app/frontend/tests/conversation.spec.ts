@@ -596,4 +596,83 @@ describe("Desk conversations", () => {
     expect(askBodies).toHaveLength(0);
     fx.unmount();
   });
+
+  it("Desk consecutive failed loads allocate unique message ids (FE-01)", async () => {
+    const rejects: Array<(reason: Error) => void> = [];
+    const router: FetchImpl = (url) => {
+      if (url === apiUrl("get_conversation")) {
+        return new Promise<ResponseLike>((_resolve, reject) => {
+          rejects.push(reject);
+        });
+      }
+      return deskRouter()(url, { body: "{}" } as RequestInit);
+    };
+    const fx = await createFixture(false, router);
+    await fx.settle(30);
+
+    // Two thread loads in flight, both failing. The second failure lands while
+    // the first error is the trailing (non-assistant) message; reusing its id
+    // would give App.vue's v-for duplicate :key values.
+    const firstLoad = fx.store.selectConversation("NM-00C01");
+    const secondLoad = fx.store.selectConversation("NM-00C02");
+    expect(rejects).toHaveLength(2);
+    rejects[0](new Error("load failed"));
+    await firstLoad;
+    await fx.settle(5);
+    rejects[1](new Error("load failed"));
+    await secondLoad;
+    await fx.settle(5);
+
+    const messages = fx.store.state.messages;
+    const ids = messages.map((message) => message.id);
+    expect(messages).toHaveLength(2);
+    expect(messages.every((message) => message.role === "error")).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    // The message loop renders both failures once each.
+    expect(fx.qa(".cp-msg")).toHaveLength(2);
+    fx.unmount();
+  });
+
+  it("Desk refuses to delete the active thread while streaming (FE-02)", async () => {
+    let resolveStream: ((value: ResponseLike) => void) | null = null;
+    const router: FetchImpl = (url) => {
+      if (url === apiUrl("start_conversation")) {
+        return jsonResp({ message: { conversation_id: "NM-00S01" } });
+      }
+      if (url === apiUrl("ask")) {
+        return new Promise<ResponseLike>((resolve) => {
+          resolveStream = resolve;
+        });
+      }
+      return deskRouter()(url, { body: "{}" } as RequestInit);
+    };
+    const fx = await createFixture(false, router);
+    await fx.settle(30);
+    const cid = fx.store.state.conversationId as string;
+    fx.send("stream me");
+    await fx.settle(10);
+    expect(fx.store.state.streaming).toBe(true);
+    expect(fx.store.state.messages.length).toBeGreaterThan(0);
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const before = fx.calls.length;
+    await fx.store.deleteConversation(cid);
+    await fx.settle(10);
+
+    // The guard runs before confirmation and before any reset request.
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(fx.calls.length).toBe(before);
+    expect(
+      fx.calls.some(([url]) => url === apiUrl("reset_conversation")),
+    ).toBe(false);
+    expect(fx.store.state.conversationId).toBe(cid);
+    expect(fx.store.state.messages.length).toBeGreaterThan(0);
+
+    // Let the pending turn settle so the fixture does not leak an open request.
+    resolveStream!(await deskResponse(cid, "employee", "final answer"));
+    await fx.settle(20);
+    expect(fx.store.state.conversationId).toBe(cid);
+    confirmSpy.mockRestore();
+    fx.unmount();
+  });
 });

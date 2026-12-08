@@ -1739,3 +1739,42 @@ returned 200 with an empty list; a session GET was 403 (POST-only) and a guest
 POST was 403. No proposal was decided or executed, no business write occurred,
 and the Administrator password was not changed. Still deferred: live
 decision/execution, live suite/CI, multi-process/restart, migration/rollback.
+
+## 2026-12-08 — P3-1 local-only quality (FE-01/FE-02 + local checks)
+
+Isolated worktree `/home/nexmate/NexMate-p3-1`, branch `p3-1-local-quality`,
+base `main` `10d3cc3`. No CI (GitHub Actions retired), no push/merge/deploy, no
+live stack, no production writes, no proposal-inbox/card change, no RAG code.
+
+- **FE-01** (`chatStore.ts` `appendError`): reuse the id only when replacing
+  the trailing assistant turn; otherwise allocate `nextMessageId++`. Added
+  `Desk consecutive failed loads allocate unique message ids (FE-01)` — two
+  in-flight failing `selectConversation` loads so the second error lands while
+  the first error is the trailing non-assistant message; asserts unique
+  `state.messages` ids and two rendered `.cp-msg`. Confirmed failing on the
+  pre-fix store.
+- **FE-02** (`deleteConversation`): added `if (state.busy || state.streaming)
+  return;` before confirmation/reset. Added `Desk refuses to delete the active
+  thread while streaming (FE-02)` — pending `ask`, delete is refused, no
+  `confirm`, no `reset_conversation`, thread/messages kept; stream then
+  resolved. Confirmed failing on the pre-fix store.
+- Installed `ruff==0.17.6` and `coverage==7.18.0` into
+  `/home/nexmate/NexMate/.venv`; pinned them in new `requirements-dev.txt`.
+  `requirements.txt` untouched.
+- New `ruff.toml`: minimal `E9,F63,F7,F82`, excludes for venvs/node_modules/
+  dist/build/caches plus `evaluation/` (parked P2-1 RAGAS eval; two pre-existing
+  `F821` left per the RAG boundary).
+- New `.coveragerc`: sources `capabilities,config,orchestrator,ingestion,rag,
+  service,tools,frappe_app`; `fail_under = 75`. Measured total **75.71%**
+  (6030/7965); a clean run was 75.73% (6032/7965). Floor = 75 (round down).
+- New `scripts/local-checks.sh` runs ruff, coverage+unittest, frontend
+  typecheck/test/build, and OpenSpec strict (uses `openspec` if present, else
+  pinned `npx @fission-ai/openspec@1.13.0`).
+
+Evidence (`./scripts/local-checks.sh`, exit 0): ruff `All checks passed!`;
+Python `Ran 1082 tests in 58.360s`, `OK (skipped=1)`; coverage
+`TOTAL 7965 1935 76%` with floor 75; Vitest 17 files / 200 tests passed;
+`vue-tsc` clean; Vite build 47 modules (JS 162.25 kB / CSS 30.44 kB); OpenSpec
+strict changes 5/0 and specs 18/0. The retired 2026-12-05 legacy IIFE harness
+was not reintroduced. No live verification claimed; committed on the branch
+only, awaiting independent review.

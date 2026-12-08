@@ -32,3 +32,8 @@ frappe_app/erpnext_ai_copilot/public/preview/copilot.css
 .commandcode/
 /*.png
 *.whl
+
+# P3-1 local quality tooling output
+.coverage
+htmlcov/
+.ruff_cache/

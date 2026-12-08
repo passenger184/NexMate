@@ -1,3 +1,70 @@
+## 2026-12-08 — P3-1 local-only quality: FE-01/FE-02 + local lint/coverage
+
+Local-only slice of P3-1 on branch `p3-1-local-quality` (base `main` `10d3cc3`)
+in the isolated worktree `/home/nexmate/NexMate-p3-1`. No CI, no push/merge,
+no live stack, no production writes, and no change to the proposal inbox/card
+or `requirements.txt`/RAG code.
+
+**FE-01 — duplicate message ids after consecutive errors (fixed).**
+`appendError` in `frappe_app/frontend/src/services/chatStore.ts` previously
+allocated `id: last?.id || nextMessageId++`, so a pushed error reused the
+trailing non-assistant id. It now reuses an id only when replacing the trailing
+assistant turn (`last && last.role === "assistant" ? last.id :
+nextMessageId++`); every pushed error gets a fresh id. Regression test
+`Desk consecutive failed loads allocate unique message ids (FE-01)` in
+`frappe_app/frontend/tests/conversation.spec.ts` puts two failing
+`selectConversation` loads in flight so the second failure lands while the
+first error is the trailing non-assistant message, then asserts all
+`state.messages` ids are unique and both errors render
+(`.cp-msg` length 2). Verified the test **fails on the pre-fix
+`chatStore.ts`** (duplicate id) and passes with the fix.
+
+**FE-02 — delete-while-streaming (fixed).** `deleteConversation` now returns
+immediately when `state.busy || state.streaming`, before `window.confirm` and
+before any `reset_conversation` call (matching `selectConversation`). This
+prevents a pending response from rewriting `conversationId` and resurrecting a
+deleted thread. Regression test `Desk refuses to delete the active thread while
+streaming (FE-02)` starts a pending `ask`, calls `deleteConversation`, and
+asserts `confirm` is not called, no `reset_conversation` request is issued, and
+the thread/messages remain; it then resolves the stream. Verified it **fails on
+the pre-fix store**. Existing non-streaming delete tests still pass.
+
+**Local tooling (no CI).** Added `requirements-dev.txt` pinning the tools
+installed into the shared host venv `/home/nexmate/NexMate/.venv`:
+`ruff==0.17.6`, `coverage==7.18.0` (`ruff 0.17.6`, `coverage 7.18.0`). Added
+`ruff.toml` with a deliberately minimal scope — `select = ["E9", "F63", "F7",
+"F82"]` (syntax + undefined names) — and excludes for `.venv*`, `node_modules`,
+`public/dist`, `build`, caches, and `evaluation/`. `evaluation/` is excluded
+because it is the parked P2-1 RAGAS evaluation owned by the RAG Architect; its
+two pre-existing `F821` (`os` undefined in `evaluation/ragas_eval.py`) were
+left untouched per the boundary. Added `.coveragerc` measuring `capabilities`,
+`config`, `orchestrator`, `ingestion`, `rag`, `service`, `tools`, `frappe_app`
+(omitting tests/frontend/evaluation/venv) with `fail_under = 75`. Added
+`scripts/local-checks.sh` (ruff → coverage+unittest → frontend
+typecheck/test/build → OpenSpec strict).
+
+**Coverage floor derivation.** Measured `coverage report --format=total` =
+**75.71%** (6030/7965 statements; a clean run measured 75.73%, 6032/7965 — the
+small variance is a conditionally skipped line). Floor = round down to **75**.
+
+**Evidence (exact, from `./scripts/local-checks.sh`, exit 0).**
+- `ruff check .` → `All checks passed!`
+- `PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m coverage run -m unittest discover -s tests`
+  → `Ran 1082 tests in 58.360s`, `OK (skipped=1)`
+- `coverage report` → `TOTAL 7965 1935 76%` (display), `fail_under=75` satisfied
+- `corepack yarn typecheck` → clean (`vue-tsc --noEmit`)
+- `corepack yarn test` → `Test Files 17 passed (17)`, `Tests 200 passed (200)`
+- `corepack yarn build` → 47 modules, JS 162.25 kB / CSS 30.44 kB (output under
+  ignored `frappe_app/erpnext_ai_copilot/public/dist/`)
+- OpenSpec strict (no `openspec` binary; `npx --yes @fission-ai/openspec@1.13.0`
+  as pinned in the takeover audit): `--changes` 5 passed / 0 failed,
+  `--specs` 18 passed / 0 failed.
+
+**Scope notes / blockers.** GitHub Actions is retired: nothing under
+`.github/workflows` was edited and no CI was run. The legacy vanilla IIFE
+harness was retired 2026-12-05 and was not reintroduced. No live verification
+is claimed. Not pushed or merged; awaiting independent review.
+
 ## 2026-12-07 — P2-5 write-decision UI (owner-narrowed: UI + local tests)
 
 Implemented the Desk proposal inbox and its owner-bound list API on

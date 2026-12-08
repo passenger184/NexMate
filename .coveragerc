@@ -1,0 +1,32 @@
+[run]
+# Python coverage for the locally-run unittest suite (P3-1; no CI).
+# Measures the importable project modules the tests exercise.
+source =
+    capabilities
+    config
+    orchestrator
+    ingestion
+    rag
+    service
+    tools
+    frappe_app
+
+omit =
+    tests/*
+    evaluation/*
+    frappe_app/frontend/*
+    frappe_app/node_modules/*
+    */.venv/*
+    */.venv-eval/*
+    */__pycache__/*
+
+[report]
+# Measured total at introduction (2026-12-08): 75.73% (6032/7965 statements).
+# Floor is that total rounded down to a whole percent; raise it, never lower it
+# without recording why in progress/CURRENT.md.
+fail_under = 75
+show_missing = True
+skip_covered = False
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:

@@ -1,0 +1,4 @@
+# Local-only dev/quality tools for P3-1. Not needed at runtime; runtime deps
+# stay in requirements.txt (do not merge these two files).
+ruff==0.17.6
+coverage==7.18.0
