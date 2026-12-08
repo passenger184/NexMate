@@ -45,31 +45,36 @@ typecheck/test/build → OpenSpec strict).
 
 **Tool output stays outside the checkout.** `.gitignore` is a likely shared
 file with the RAG branch, so it was **not modified** (the earlier addition was
-reverted). `ruff.toml` sets `cache-dir = "/tmp/nexmate-ruff-cache"`;
-`.coveragerc` sets `data_file = /tmp/nexmate-coverage`; `local-checks.sh` also
-exports `RUFF_CACHE_DIR`/`COVERAGE_FILE` and fails if `.coverage`, `.ruff_cache`
-or `htmlcov` appears in the worktree. `git status` is clean after a full run.
+reverted). `local-checks.sh` creates a private cache root
+`${XDG_CACHE_HOME:-$HOME/.cache}/nexmate` (mode 700) and exports
+`RUFF_CACHE_DIR`/`COVERAGE_FILE` beneath it; `ruff.toml`/`.coveragerc` carry no
+absolute paths. The script fails if `.coverage`, `.ruff_cache` or `htmlcov`
+appears in the worktree, and `git status` is clean after a full run.
+
+**No-network mode.** `SKIP_OPENSPEC=1` skips only the OpenSpec step with
+`SKIP: SKIP_OPENSPEC=1 (no network fetch)` and still runs everything else. The
+default `npx --yes @fission-ai/openspec@1.13.0` fallback fetches and executes
+that exactly pinned third-party CLI from the npm registry as the local user; it
+is manual-only and not a project/runtime dependency.
 
 **Coverage floor derivation.** Measured `coverage report --format=total` =
 **75.71%** (6030/7965 statements; a clean run measured 75.73%, 6032/7965 — the
 small variance is a conditionally skipped line). Floor = round down to **75**.
 
-**Evidence (exact, from `./scripts/local-checks.sh`, exit 0, correction run).**
-- `ruff check .` → `All checks passed!` (cache under `/tmp`)
+**Evidence (exact, from `./scripts/local-checks.sh`, exit 0).**
+- Default run: full checks plus OpenSpec strict (`--changes` 5/0,
+  `--specs` 18/0); `git status` clean.
+- `SKIP_OPENSPEC=1` run: same suite, OpenSpec skipped with the message above;
+  a shim `npx` on `PATH` was **not** invoked; `git status` clean.
+- `ruff check .` → `All checks passed!` (cache under the private root)
 - `PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m coverage run -m unittest discover -s tests`
-  → `Ran 1082 tests in 36.079s`, `OK (skipped=1)`
-- `coverage report` → `TOTAL 7965 1935 76%` (display), `fail_under=75` satisfied;
-  data at `/tmp/nexmate-coverage`
+  → `Ran 1082 tests`, `OK (skipped=1)` on a dirty tree (the dirty-tree test
+  runs when the tree is clean); `coverage report` `TOTAL 7965 1933 76%`,
+  `fail_under=75` satisfied
 - `corepack yarn typecheck` → clean (`vue-tsc --noEmit`)
 - `corepack yarn test` → `Test Files 17 passed (17)`, `Tests 200 passed (200)`
 - `corepack yarn build` → 47 modules, JS 162.25 kB / CSS 30.44 kB (output under
   the pre-existing ignored `frappe_app/erpnext_ai_copilot/public/dist/`)
-- OpenSpec strict: no `openspec` binary on PATH, so
-  `npx --yes @fission-ai/openspec@1.13.0 validate ...` (the version pinned in
-  `NEXMATE_EXPERTISE/RESEARCH/TAKEOVER_AUDIT.md`) was fetched into the local
-  npx cache and run. This is a local invocation only, **not** a project or
-  runtime dependency. Result: `--changes` 5 passed / 0 failed,
-  `--specs` 18 passed / 0 failed. No `node_modules` or lockfile change.
 
 **Scope notes / blockers.** GitHub Actions is retired: nothing under
 `.github/workflows` was edited and no CI was run. The legacy vanilla IIFE
