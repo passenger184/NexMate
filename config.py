@@ -329,7 +329,7 @@ EGRESS_MARKER_PREFIX = "NXM4MARK"
 # The rebuilt flow generates through the owner-approved LiteLLM proxy
 # (RAG_REBUILD_SPEC.md §2); Ollama survives only as the legacy rollback path
 # (`GENERATION_PROVIDER=ollama`). The proxy serves DeepSeek V4.1 Flash for
-# generation and GLM-5.3-Flash for the independent RAGAS judge. The proxy key
+# generation and GLM-5.3 for the independent RAGAS judge. The proxy key
 # is LITELLM_MASTER_KEY in the environment at call time: never a config value,
 # never logged, never placed in a prompt.
 GENERATION_PROVIDER = os.environ.get("GENERATION_PROVIDER", "litellm_proxy")
@@ -342,7 +342,7 @@ GENERATION_BASE_URL = os.environ.get(
 GENERATION_MAX_TOKENS = int(os.environ.get("GENERATION_MAX_TOKENS", "2048"))
 # The RAGAS judge MUST remain a different model from the generator
 # (RAG_REBUILD_SPEC.md §2: never self-judge).
-RAGAS_JUDGE_MODEL = os.environ.get("RAGAS_JUDGE_MODEL", "glm-5.3-flash")
+RAGAS_JUDGE_MODEL = os.environ.get("RAGAS_JUDGE_MODEL", "glm-5.3")
 
 # Explicit owner-approved cloud grant for the rebuilt flow (RAG_REBUILD_SPEC
 # §2 approves cloud access for this rebuild). Only the named proxy is granted:

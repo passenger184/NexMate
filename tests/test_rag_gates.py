@@ -450,7 +450,7 @@ class JudgeFactoryTest(unittest.TestCase):
         judge = self._judge()
         self.assertIsInstance(judge, FakeChatOpenAI)
         kwargs = FakeChatOpenAI.calls[0]
-        self.assertEqual(kwargs["model"], "glm-5.3-flash")
+        self.assertEqual(kwargs["model"], "glm-5.3")
         self.assertEqual(kwargs["model"], config.RAGAS_JUDGE_MODEL)
         self.assertEqual(kwargs["base_url"],
                          config.GENERATION_BASE_URL + "/v1")

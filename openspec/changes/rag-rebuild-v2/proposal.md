@@ -24,7 +24,7 @@ set with dev/holdout separation and hard safety/quality gates.
   `Qwen/Qwen3-Reranker-0.6B` cross-encoder reranking on CUDA fp16.
 - **Generation / judging:** RAG generation via DeepSeek V4.1 Flash
   (`opencode-go/deepseek-v4.1-flash`) through the LiteLLM proxy; RAGAS judging
-  via GLM-5.3-Flash (`opencode-go/glm-5.3-flash`). Ollama and every local
+  via GLM-5.3 (`opencode-go/glm-5.3`). Ollama and every local
   generation path are removed from the rebuilt flow.
 - **Corpus:** ship only official ERPNext v16 / Frappe v16 docs with a strict
   `erpnext_version: "16"` filter; add built-in NexMate product docs and a

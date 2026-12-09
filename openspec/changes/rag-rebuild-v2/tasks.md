@@ -91,8 +91,8 @@ the next phase starts.
 - [ ] 5.1 (ragas 0.3.1 installs cleanly in the CUDA venv under the full
       pin constraints - dry-run 2026-12-07, no pinned package changed.)
       Replace the legacy Ollama/self judge in evaluation/ragas_eval.py
-      and ragas_score_helpers.py with GLM-5.3-Flash (RAGAS_JUDGE_MODEL).
-      RAGAS with GLM-5.3-Flash judge over faithfulness,
+      and ragas_score_helpers.py with GLM-5.3 (RAGAS_JUDGE_MODEL).
+      RAGAS with GLM-5.3 judge over faithfulness,
       answer_relevancy, context_precision, context_recall, answer_correctness
       plus binary safety checks.
 - [ ] 5.2 Dev sweeps, one variable per round, logged to

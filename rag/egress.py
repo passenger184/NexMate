@@ -101,7 +101,7 @@ def rebuild_cloud_grants() -> frozenset:
     Only pairs an actual call site transmits are granted. Condensation carries
     prompt and history only (``rag.generator.condense_followup``), so company
     content is not granted for ``condense``. The independent evaluation judge
-    (GLM-5.3-Flash, ``evaluation/ragas_glm.py``) transmits under the ``eval``
+    (GLM-5.3, ``evaluation/ragas_glm.py``) transmits under the ``eval``
     data class with the ``evaluate`` purpose, so that one pair is granted. An
     unused grant is an over-grant: it widens what could leave the box without a
     caller needing it.

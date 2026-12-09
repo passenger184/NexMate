@@ -2,7 +2,7 @@
 
 Kept separate from ragas_eval.py so the two phases can run under different
 interpreters: this module only needs ragas/langchain/datasets. The judge is
-GLM-5.3-Flash through the owner-approved LiteLLM proxy and the embeddings are
+GLM-5.3 through the owner-approved LiteLLM proxy and the embeddings are
 the Qwen3 GPU embedder (``evaluation/ragas_glm.py``); the generation model is
 never the judge and no local model or Ollama is involved.
 """

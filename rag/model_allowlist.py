@@ -4,7 +4,7 @@ RAG_REBUILD_SPEC.md §2 approves exactly two cloud model families for the
 rebuilt flow:
 
 - generation: DeepSeek V4.1 Flash 1017 (``deepseek-v4.1-flash``);
-- evaluation judge: GLM-5.3-Flash (``glm-5.3-flash``).
+- evaluation judge: GLM-5.3 (``glm-5.3``).
 
 The judge must always be a different model from the generator: self-judging
 would make every RAGAS gate meaningless. Configuration is not enforcement, so
@@ -20,7 +20,7 @@ from __future__ import annotations
 import config
 
 GENERATION_MODELS = frozenset({"deepseek-v4.1-flash"})
-RAGAS_JUDGE_MODELS = frozenset({"glm-5.3-flash"})
+RAGAS_JUDGE_MODELS = frozenset({"glm-5.3"})
 
 
 class ModelNotAllowed(RuntimeError):

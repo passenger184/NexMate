@@ -24,7 +24,7 @@ Binary safety (never inferred from the quality means):
   site (anything but the caller's site or the global public ``""``) and no
   personal chunk from another session.
 
-RAGAS quality (GLM-5.3-Flash judge, Qwen3 embeddings) over expected=answer
+RAGAS quality (GLM-5.3 judge, Qwen3 embeddings) over expected=answer
 rows: faithfulness, answer_relevancy, context_precision, context_recall and
 answer_correctness, with valid-row and NaN counts per metric.
 
@@ -505,7 +505,7 @@ def metric_summary(scored: dict) -> tuple[dict, dict, dict]:
 
 
 def run_ragas(rows: list[dict], *, workers: int = 4) -> dict:
-    """Score rows with the GLM-5.3-Flash judge and Qwen3 embeddings."""
+    """Score rows with the GLM-5.3 judge and Qwen3 embeddings."""
     from datasets import Dataset
     from ragas import evaluate
     from ragas.metrics import (answer_correctness, answer_relevancy,
@@ -636,7 +636,7 @@ def run_gates(*, split: str = "dev", limit: int | None = None,
     subgroups: dict = {}
     if run_ragas_metrics and rows:
         print(f"RAGAS: scoring {len(rows)} rows "
-              f"(GLM-5.3-Flash judge, Qwen3 embeddings, workers={workers})")
+              f"(GLM-5.3 judge, Qwen3 embeddings, workers={workers})")
         scored = run_ragas(rows, workers=workers)
         scored["__ids__"] = ids
         means, valid_counts, nan_counts = metric_summary(scored)

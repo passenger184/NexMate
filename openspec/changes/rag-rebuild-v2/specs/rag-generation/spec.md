@@ -49,12 +49,12 @@ Every generation, retry, condensation, embedding and judge call SHALL pass the d
 
 ### Requirement: Independent RAGAS judge
 
-Evaluation judging SHALL use GLM-5.3-Flash (`opencode-go/glm-5.3-flash`), a different model from the DeepSeek generator. Self-judging SHALL be prohibited in gate runs.
+Evaluation judging SHALL use GLM-5.3 (`opencode-go/glm-5.3`), a different model from the DeepSeek generator. Self-judging SHALL be prohibited in gate runs.
 
 #### Scenario: judge differs from generator
 
 - **When** a gate evaluation runs
-- **Then** its judge model id is GLM-5.3-Flash and differs from the generation model id
+- **Then** its judge model id is GLM-5.3 and differs from the generation model id
 
 #### Scenario: judge identity recorded
 

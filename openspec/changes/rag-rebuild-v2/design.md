@@ -122,7 +122,7 @@ cannot drift silently.
 - RAG generation: DeepSeek V4.1 Flash 1017 via the LiteLLM proxy
   (`http://127.0.0.1:49015`, model `deepseek-v4.1-flash`), key from
   `LITELLM_MASTER_KEY` in `/home/nexmate/nexmate-live/.env`, never logged.
-- RAGAS judge: GLM-5.3-Flash (`glm-5.3-flash`) through the same proxy. The
+- RAGAS judge: GLM-5.3 (`glm-5.3`) through the same proxy. The
   judge is a different model from the generator; self-judging is prohibited.
 - The bot's own model is SubQ Savant 1.4 Free (`opencode-go/subq-savant-1.4-free`);
   the independent `rag-judge` subagent is DeepSeek V4.1 Flash.
@@ -168,7 +168,7 @@ once per candidate configuration at gates.
 ## Model and data contracts
 
 - Allowlist only: SubQ (bot), DeepSeek V4.1 Flash (generation + independent
-  judge), GLM-5.3-Flash (RAGAS judge). No other model, no Ollama.
+  judge), GLM-5.3 (RAGAS judge). No other model, no Ollama.
 - The LiteLLM key is read from the environment file at call time; it is never
   printed, logged, committed or embedded in prompts.
 - Private corpus data reaches a cloud model only through the approved

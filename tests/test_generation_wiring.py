@@ -66,7 +66,7 @@ class RebuildConfigDefaultsTest(unittest.TestCase):
         self.assertEqual(config.GENERATION_MAX_TOKENS, 2048)
 
     def test_ragas_judge_is_glm_and_differs_from_generator(self) -> None:
-        self.assertEqual(config.RAGAS_JUDGE_MODEL, "glm-5.3-flash")
+        self.assertEqual(config.RAGAS_JUDGE_MODEL, "glm-5.3")
         self.assertNotEqual(config.RAGAS_JUDGE_MODEL, config.GENERATION_MODEL)
 
 

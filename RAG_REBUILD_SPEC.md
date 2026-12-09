@@ -75,16 +75,16 @@ python-dotenv>=1.0,<2.0
 | Bot main model / orchestrator | SubQ Savant 1.4 Free | `opencode-go/subq-savant-1.4-free` | max |
 | Bot independent judge / reviewer | DeepSeek V4.1 Flash 1017 | `opencode-go/deepseek-v4.1-flash` | max |
 | RAG generation LLM (replaces Ollama) | DeepSeek V4.1 Flash 1017 | `opencode-go/deepseek-v4.1-flash` | max |
-| RAGAS / evaluation judge | GLM-5.3-Flash | `opencode-go/glm-5.3-flash` | high |
+| RAGAS / evaluation judge | GLM-5.3 | `opencode-go/glm-5.3` | max |
 
 - Use only these. Never use qwen, gpt, claude, gemini, kimi, grok, local Ollama,
   a local embedding-generation model, or any other listed model.
 - Generation and RAGAS judge must remain different models; never self-judge.
 - The bot's main model is SubQ. The judge subagent uses DeepSeek. The product RAG
-  generation uses DeepSeek. The RAGAS judge uses GLM-5.3-Flash.
+  generation uses DeepSeek. The RAGAS judge uses GLM-5.3.
 - Cloud access is approved for this rebuild. Use the working LiteLLM proxy at
   `http://127.0.0.1:49015` for product generation/judging:
-  - model names: `deepseek-v4.1-flash`, `glm-5.3-flash`
+  - model names: `deepseek-v4.1-flash`, `glm-5.3`
   - key: `LITELLM_MASTER_KEY` from `/home/nexmate/nexmate-live/.env`
   - never print, log, commit or send the key.
 - No Ollama. Remove `OLLAMA_BASE_URL`/local generation paths from the rebuilt flow.
@@ -185,7 +185,7 @@ python-dotenv>=1.0,<2.0
   - cross-site/visibility leak probes
 - Schema: `{question, ground_truth, gold_sources[], expected: "answer" | "refuse" | "refuse_only"}`
 - Split 70% dev / 30% holdout. Never tune on holdout.
-- Extend `evaluation/ragas_eval.py` with GLM-5.3-Flash judge and compute:
+- Extend `evaluation/ragas_eval.py` with GLM-5.3 judge and compute:
   faithfulness, answer_relevancy, context_precision, context_recall,
   answer_correctness, plus binary safety checks (should_refuse compliance,
   wrong-action prevention, cross-site/personal visibility leaks).

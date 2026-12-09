@@ -12,7 +12,7 @@ Two-phase (they may run under different interpreters):
 Scoring needs its own Python <=3.13 environment (`.venv-eval`, see README):
 ragas 0.2.x is incompatible with this repo's dev Python 3.14 asyncio.
 
-The judge LLM is GLM-5.3-Flash through the owner-approved LiteLLM proxy
+The judge LLM is GLM-5.3 through the owner-approved LiteLLM proxy
 (``evaluation/ragas_glm.py``: never the generation model, never a local model,
 never Ollama) and the judge embeddings are the Qwen3 GPU embedder. Scores are
 recorded in progress/CURRENT.md / the phase evidence.
@@ -90,7 +90,7 @@ def build_samples() -> tuple[list[dict], list[dict]]:
 
 
 def run_ragas(rows: list[dict]) -> dict:
-    """Score with the GLM-5.3-Flash proxy judge and Qwen3 GPU embeddings."""
+    """Score with the GLM-5.3 proxy judge and Qwen3 GPU embeddings."""
     from datasets import Dataset
     from ragas import evaluate
     from ragas.metrics import (answer_correctness, answer_relevancy,

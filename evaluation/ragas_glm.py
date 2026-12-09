@@ -1,7 +1,7 @@
-"""GLM-5.3-Flash RAGAS judge and Qwen3 embedding factories (Phase 5).
+"""GLM-5.3 RAGAS judge and Qwen3 embedding factories (Phase 5).
 
 The judge is the owner-approved LiteLLM proxy model (RAG_REBUILD_SPEC.md §2):
-**GLM-5.3-Flash** judges, **DeepSeek V4.1 Flash** generates, and the two must
+**GLM-5.3** judges, **DeepSeek V4.1 Flash** generates, and the two must
 never be the same model (self-judging would make every gate meaningless).
 There is no local model and no Ollama anywhere in this path.
 
@@ -15,7 +15,7 @@ queries with the Qwen3 query instruction.
 
 Usage:
     from evaluation.ragas_glm import judge_embeddings, judge_llm
-    llm = judge_llm()          # egress-checked GLM-5.3-Flash wrapper
+    llm = judge_llm()          # egress-checked GLM-5.3 wrapper
     embeddings = judge_embeddings()
 """
 
@@ -64,7 +64,7 @@ class Qwen3LangchainEmbeddings(Embeddings):
 
 
 def judge_llm():
-    """The RAGAS judge: GLM-5.3-Flash via the approved LiteLLM proxy.
+    """The RAGAS judge: GLM-5.3 via the approved LiteLLM proxy.
 
     The transmission is checked against the deny-by-default egress table
     (``eval``/``litellm_proxy``/``evaluate``) and the model pair against the
