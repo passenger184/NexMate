@@ -60,7 +60,7 @@ def _response(content=None, reasoning=None):
 class RebuildConfigDefaultsTest(unittest.TestCase):
     def test_rebuilt_generation_defaults_are_the_proxy(self) -> None:
         self.assertEqual(config.GENERATION_PROVIDER, PROXY)
-        self.assertEqual(config.GENERATION_MODEL, "deepseek-v4.1-flash")
+        self.assertEqual(config.GENERATION_MODEL, "muse-ember-1.1-free")
         self.assertEqual(config.GENERATION_BASE_URL,
                          "http://127.0.0.1:49015")
         self.assertEqual(config.GENERATION_MAX_TOKENS, 2048)
@@ -84,7 +84,7 @@ class RebuiltGenerationPathTest(unittest.TestCase):
                       OLLAMA_BASE_URL="http://ollama.invalid:11434"), \
                 mock.patch.object(config, "GENERATION_PROVIDER", PROXY), \
                 mock.patch.object(config, "GENERATION_MODEL",
-                                  "deepseek-v4.1-flash"), \
+                                  "muse-ember-1.1-free"), \
                 mock.patch.object(config, "GENERATION_BASE_URL",
                                   "http://127.0.0.1:49015"), \
                 mock.patch.object(config, "GENERATION_MAX_TOKENS", 2048), \
@@ -96,7 +96,7 @@ class RebuiltGenerationPathTest(unittest.TestCase):
         self.assertEqual(answer, "Answer [1].")
         adapter = complete.call_args.args[0]
         self.assertEqual(adapter.provider, PROXY)
-        self.assertEqual(adapter.model, "deepseek-v4.1-flash")
+        self.assertEqual(adapter.model, "muse-ember-1.1-free")
         self.assertEqual(adapter.base_url, "http://127.0.0.1:49015")
         self.assertEqual(adapter.api_key, SYNTHETIC_KEY)
         self.assertEqual(complete.call_args.kwargs["max_tokens"], 2048)
@@ -208,7 +208,7 @@ class ProxySecretTest(unittest.TestCase):
     def test_proxy_key_is_excluded_from_prompts_and_errors(self) -> None:
         grants = frozenset({("prompt", PROXY, "answer")})
         with env_vars(GENERATION_PROVIDER=PROXY,
-                      GENERATION_MODEL="deepseek-v4.1-flash",
+                      GENERATION_MODEL="muse-ember-1.1-free",
                       LITELLM_MASTER_KEY=SYNTHETIC_KEY), \
                 mock.patch.object(egress, "_grants", grants), \
                 mock.patch.object(providers, "complete_text",
@@ -383,7 +383,7 @@ class RebuildTransmissionRecordingTest(unittest.TestCase):
         egress.reset_used_transmissions()
         self.addCleanup(egress.reset_used_transmissions)
         env = env_vars(GENERATION_PROVIDER=PROXY,
-                       GENERATION_MODEL="deepseek-v4.1-flash",
+                       GENERATION_MODEL="muse-ember-1.1-free",
                        LITELLM_MASTER_KEY=SYNTHETIC_KEY)
         env.__enter__()
         self.addCleanup(env.__exit__, None, None, None)
@@ -493,8 +493,8 @@ class ModelAllowlistTest(unittest.TestCase):
     def test_equal_judge_is_refused(self) -> None:
         with self.assertRaises(model_allowlist.ModelNotAllowed) as ctx:
             model_allowlist.assert_model_allowlist(
-                generation_model="deepseek-v4.1-flash",
-                judge_model="deepseek-v4.1-flash")
+                generation_model="muse-ember-1.1-free",
+                judge_model="muse-ember-1.1-free")
         self.assertIn("self-judge", str(ctx.exception))
 
     def test_complete_refuses_a_non_allowlisted_proxy_model(self) -> None:

@@ -2,7 +2,7 @@
 
 ### Requirement: Cloud generation through the allowlisted model
 
-Answer generation SHALL use DeepSeek V4.1 Flash 1017 (`opencode-go/deepseek-v4.1-flash`) through the LiteLLM proxy at `http://127.0.0.1:49015`. No local generation model and no Ollama path SHALL remain in the rebuilt flow. The proxy key SHALL be read from configuration at call time and never printed, logged, committed or sent in a prompt.
+Answer generation SHALL use Muse Ember 1.1 Free (`opencode-go/muse-ember-1.1-free`) through the LiteLLM proxy at `http://127.0.0.1:49015`. No local generation model and no Ollama path SHALL remain in the rebuilt flow. The proxy key SHALL be read from configuration at call time and never printed, logged, committed or sent in a prompt.
 
 #### Scenario: no local generation fallback
 

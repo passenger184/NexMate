@@ -119,8 +119,8 @@ cannot drift silently.
 
 ### D8. Generation and judging
 
-- RAG generation: DeepSeek V4.1 Flash 1017 via the LiteLLM proxy
-  (`http://127.0.0.1:49015`, model `deepseek-v4.1-flash`), key from
+- RAG generation: Muse Ember 1.1 Free via the LiteLLM proxy
+  (`http://127.0.0.1:49015`, model `muse-ember-1.1-free`), key from
   `LITELLM_MASTER_KEY` in `/home/nexmate/nexmate-live/.env`, never logged.
 - RAGAS judge: GLM-5.3 (`glm-5.3`) through the same proxy. The
   judge is a different model from the generator; self-judging is prohibited.
@@ -167,8 +167,8 @@ once per candidate configuration at gates.
 
 ## Model and data contracts
 
-- Allowlist only: SubQ (bot), DeepSeek V4.1 Flash (generation), Muse Ember 1.1
-  Free (independent judge), GLM-5.3 (RAGAS judge). No other model, no Ollama.
+- Allowlist only: SubQ (bot), Muse Ember 1.1 Free (generation + independent
+  judge), GLM-5.3 (RAGAS judge). No other model, no Ollama.
 - The LiteLLM key is read from the environment file at call time; it is never
   printed, logged, committed or embedded in prompts.
 - Private corpus data reaches a cloud model only through the approved

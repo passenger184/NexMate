@@ -3,7 +3,7 @@
 RAG_REBUILD_SPEC.md §2 approves exactly two cloud model families for the
 rebuilt flow:
 
-- generation: DeepSeek V4.1 Flash 1017 (``deepseek-v4.1-flash``);
+- generation: Muse Ember 1.1 Free (``muse-ember-1.1-free``);
 - evaluation judge: GLM-5.3 (``glm-5.3``).
 
 The judge must always be a different model from the generator: self-judging
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import config
 
-GENERATION_MODELS = frozenset({"deepseek-v4.1-flash"})
+GENERATION_MODELS = frozenset({"muse-ember-1.1-free"})
 RAGAS_JUDGE_MODELS = frozenset({"glm-5.3"})
 
 

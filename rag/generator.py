@@ -1,7 +1,7 @@
 """Answer generation via litellm — the ONLY provider-aware module.
 
 The rebuilt flow (rag-rebuild-v2) reads GENERATION_PROVIDER (default
-``litellm_proxy``), GENERATION_MODEL (default ``deepseek-v4.1-flash``),
+``litellm_proxy``), GENERATION_MODEL (default ``muse-ember-1.1-free``),
 GENERATION_BASE_URL and the proxy key ``LITELLM_MASTER_KEY`` from the
 environment. ``OLLAMA_BASE_URL`` is consulted only for the legacy rollback
 provider selection (``GENERATION_PROVIDER=ollama``). Switching providers is a

@@ -328,12 +328,12 @@ EGRESS_MARKER_PREFIX = "NXM4MARK"
 # --- RAG rebuild generation (rag-rebuild-v2 Phase 3) -----------------------
 # The rebuilt flow generates through the owner-approved LiteLLM proxy
 # (RAG_REBUILD_SPEC.md §2); Ollama survives only as the legacy rollback path
-# (`GENERATION_PROVIDER=ollama`). The proxy serves DeepSeek V4.1 Flash for
+# (`GENERATION_PROVIDER=ollama`). The proxy serves Muse Ember 1.1 Free for
 # generation and GLM-5.3 for the independent RAGAS judge. The proxy key
 # is LITELLM_MASTER_KEY in the environment at call time: never a config value,
 # never logged, never placed in a prompt.
 GENERATION_PROVIDER = os.environ.get("GENERATION_PROVIDER", "litellm_proxy")
-GENERATION_MODEL = os.environ.get("GENERATION_MODEL", "deepseek-v4.1-flash")
+GENERATION_MODEL = os.environ.get("GENERATION_MODEL", "muse-ember-1.1-free")
 GENERATION_BASE_URL = os.environ.get(
     "GENERATION_BASE_URL", "http://127.0.0.1:49015")
 # Output budget per call. The generation model is a reasoning model: it

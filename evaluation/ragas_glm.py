@@ -1,7 +1,7 @@
 """GLM-5.3 RAGAS judge and Qwen3 embedding factories (Phase 5).
 
 The judge is the owner-approved LiteLLM proxy model (RAG_REBUILD_SPEC.md §2):
-**GLM-5.3** judges, **DeepSeek V4.1 Flash** generates, and the two must
+**GLM-5.3** judges, **Muse Ember 1.1 Free** generates, and the two must
 never be the same model (self-judging would make every gate meaningless).
 There is no local model and no Ollama anywhere in this path.
 
