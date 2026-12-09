@@ -1193,3 +1193,13 @@ negative tests in the same change.
 **Consequences:** update version/packaging policy; validate install/upgrade/backup/restore/rollback in both deployment forms; document the supported matrix.
 
 **Code/test anchors:** `frappe_app/pyproject.toml`, `apps.json`, `scripts/live/compose.yaml`, `scripts/deploy-live.sh`, planned Docker packaging; `tests/test_live_deploy.py`; new install/upgrade/backup/restore/rollback matrix tests (P3-2). Evidence pending.
+
+## [2026-12-08] GLM-5.3 replaces GLM-5.3-Flash for all active GLM roles
+
+**Decision:** Every active bot and product role that used GLM-5.3-Flash now uses **GLM-5.3** — `opencode-go/glm-5.3` on OpenCode Go at variant **max** where the config selects a variant, and LiteLLM proxy model `glm-5.3`. This covers the Architect's small/fast model and its researcher, reviewer and security agents; the RAG rebuild's RAGAS judge; and the RAG spec, config, allowlist and tests. `glm-5.3-flash` is no longer assigned to any role or approved for any gate run.
+
+**Context:** Owner directive 2026-12-08: use GLM-5.3, not GLM-5.3-Flash. The Orca model catalog confirms `opencode-go/glm-5.3` supports effort `max`.
+
+**Alternatives considered:** keep `glm-5.3-flash`; switch to another GLM variant. Both rejected.
+
+**Consequences:** active configs, agent definitions, memories, the binding RAG spec, defaults, allowlist and tests use `opencode-go/glm-5.3`/`glm-5.3`; the RAGAS judge remains a different model from the DeepSeek generator (no self-judging). Historical evidence retains the old id where it records a past run. No production-write, cloud-consent or release approval is granted by this model change.

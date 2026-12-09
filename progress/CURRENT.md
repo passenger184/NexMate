@@ -1,3 +1,7 @@
+## 2026-12-08 — model policy: GLM-5.3 replaces GLM-5.3-Flash
+
+Owner directive: every active GLM role now uses `opencode-go/glm-5.3` (variant `max` where the config selects one; LiteLLM proxy model `glm-5.3`), replacing `glm-5.3-flash`. Applied to the Architect small model and its reviewer/researcher/security agents, the RAG bot's RAGAS judge, and the RAG spec/config/allowlist/tests. Historical evidence retains the old id. No production-write, cloud-consent or release approval.
+
 ## 2026-12-08 — P3-3 decision evidence (partial; U1/U7/U8 tests, U8 policy)
 
 Worktree `/home/nexmate/NexMate-p3-3`, branch `p3-3-decision-evidence`

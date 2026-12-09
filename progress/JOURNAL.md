@@ -1901,3 +1901,12 @@ remain gaps. Local evidence: 1096 tests OK, coverage 76% (floor 75), ruff,
 frontend 200/200, typecheck/build, OpenSpec 5/0 + 18/0. Watcher deployed
 `48bb9c7`; 8099 returned HTTP 200. No production write, RAG change or
 Administrator password change.
+
+## [2026-12-08] GLM-5.3 replaces GLM-5.3-Flash
+
+Owner directive applied across both bots: the Architect small model and its
+reviewer/researcher/security agents, the RAG bot's RAGAS judge, and the RAG
+rebuild spec/config/allowlist/tests now use `opencode-go/glm-5.3` (variant
+max where selectable; proxy `glm-5.3`). `glm-5.3-flash` remains only in
+historical evidence and archive entries. The Orca catalog confirms the model
+and max effort. No generation call was made by this change.
