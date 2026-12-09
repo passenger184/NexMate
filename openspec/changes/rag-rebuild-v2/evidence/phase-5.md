@@ -165,3 +165,14 @@ section expansion of the final chunks (recall without rerank loss),
 embedding-dimension 512 (recorded in the fingerprint), and the generation
 prompt revisited with a coverage-oriented variant. The gates are not yet
 passed and the phase is not reported complete.
+
+## 2026-12-09 - blocked on the LiteLLM proxy
+
+After the server restart the LiteLLM proxy at `http://127.0.0.1:49015` is no
+longer listening (`curl /health/liveliness` -> HTTP 000; no process, container,
+unit or start script found in the workspace). A full dev gate run with the
+GLM-5.3 judge was started and crashed at item ~20 with
+`rag.providers.ProviderError: unreachable`, writing no artifact. Dev sweeps,
+RAGAS scoring and the holdout gate cannot run until the proxy is restarted.
+All code and evidence up to this point is committed on
+`feat/rag-rebuild-v2`; no gate result is claimed from the interrupted run.
