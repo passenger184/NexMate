@@ -73,14 +73,14 @@ python-dotenv>=1.0,<2.0
 | Role | Model | OpenCode Go ID | Variant |
 |---|---|---|---|
 | Bot main model / orchestrator | SubQ Savant 1.4 Free | `opencode-go/subq-savant-1.4-free` | max |
-| Bot independent judge / reviewer | DeepSeek V4.1 Flash 1017 | `opencode-go/deepseek-v4.1-flash` | max |
+| Bot independent judge / reviewer | Muse Ember 1.1 Free | `opencode-go/muse-ember-1.1-free` | max |
 | RAG generation LLM (replaces Ollama) | DeepSeek V4.1 Flash 1017 | `opencode-go/deepseek-v4.1-flash` | max |
 | RAGAS / evaluation judge | GLM-5.3 | `opencode-go/glm-5.3` | max |
 
 - Use only these. Never use qwen, gpt, claude, gemini, kimi, grok, local Ollama,
   a local embedding-generation model, or any other listed model.
 - Generation and RAGAS judge must remain different models; never self-judge.
-- The bot's main model is SubQ. The judge subagent uses DeepSeek. The product RAG
+- The bot's main model is SubQ. The judge subagent uses Muse Ember. The product RAG
   generation uses DeepSeek. The RAGAS judge uses GLM-5.3.
 - Cloud access is approved for this rebuild. Use the working LiteLLM proxy at
   `http://127.0.0.1:49015` for product generation/judging:
@@ -228,7 +228,7 @@ Report final holdout metrics, sweep logs and branch status. Do not merge to main
   confidence band and latency. Without it, failures become archaeology.
 - LanceDB metadata indexes on `site`, `audience`, `erpnext_version`, `visibility`
   so filters stay fast as the corpus grows.
-- Keep tests and evidence; the independent judge (DeepSeek) reviews gates.
+- Keep tests and evidence; the independent judge (Muse Ember) reviews gates.
 
 ## 8. Execution order and reporting
 
