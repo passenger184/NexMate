@@ -1910,3 +1910,19 @@ rebuild spec/config/allowlist/tests now use `opencode-go/glm-5.3` (variant
 max where selectable; proxy `glm-5.3`). `glm-5.3-flash` remains only in
 historical evidence and archive entries. The Orca catalog confirms the model
 and max effort. No generation call was made by this change.
+
+## [2026-12-09] RAG code/gate judge -> Muse Ember 1.1 Free
+
+Owner directive: the independent `rag-judge` reviewer now uses
+`opencode-go/muse-ember-1.1-free#max`. The bot orchestrator remains SubQ, RAG
+generation remains DeepSeek V4.1 Flash, and the RAGAS judge remains GLM-5.3.
+Applied to the agent file, model policy, soul, memory, owner decisions, the
+binding RAG spec/design and the active ACP snapshot. No model call was made.
+
+## [2026-12-09] RAG generation -> Muse Ember 1.1 Free
+
+Owner directive: RAG generation now uses `muse-ember-1.1-free` through the
+LiteLLM proxy (OpenCode Go ID `opencode-go/muse-ember-1.1-free`). The code/gate
+judge is also Muse Ember; the RAGAS judge remains GLM-5.3. The proxy config
+gained the model and was restarted; its authenticated model list includes it.
+Existing DeepSeek-era dev metrics require re-baselining. A minimal completion through the proxy returned OK (cost 0).

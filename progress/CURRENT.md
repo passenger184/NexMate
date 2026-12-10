@@ -1,3 +1,11 @@
+## 2026-12-09 — RAG generation moves to Muse Ember 1.1 Free (max)
+
+Owner directive. `GENERATION_MODEL`, the generation allowlist, tests and binding spec now use proxy `muse-ember-1.1-free` (OpenCode Go `opencode-go/muse-ember-1.1-free`). The LiteLLM proxy config gained the model and the proxy was restarted; its authenticated model list reports 32 models including `muse-ember-1.1-free`; a minimal completion returned `OK` (cost 0). The code/gate judge is also Muse Ember; the RAGAS judge remains GLM-5.3. Existing DeepSeek-era dev metrics need a fresh baseline. No production-write, cloud-consent or release approval.
+
+## 2026-12-09 — RAG code/gate judge moves to Muse Ember 1.1 Free (max)
+
+Owner directive. `rag-judge` now uses `opencode-go/muse-ember-1.1-free#max`; the bot main stays SubQ, the bot small/fast model and RAG generation stay DeepSeek V4.1 Flash, and the RAGAS judge stays GLM-5.3. No production-write, cloud-consent or release approval.
+
 ## 2026-12-08 — model policy: GLM-5.3 replaces GLM-5.3-Flash
 
 Owner directive: every active GLM role now uses `opencode-go/glm-5.3` (variant `max` where the config selects one; LiteLLM proxy model `glm-5.3`), replacing `glm-5.3-flash`. Applied to the Architect small model and its reviewer/researcher/security agents, the RAG bot's RAGAS judge, and the RAG spec/config/allowlist/tests. Historical evidence retains the old id. No production-write, cloud-consent or release approval.

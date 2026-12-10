@@ -1203,3 +1203,23 @@ negative tests in the same change.
 **Alternatives considered:** keep `glm-5.3-flash`; switch to another GLM variant. Both rejected.
 
 **Consequences:** active configs, agent definitions, memories, the binding RAG spec, defaults, allowlist and tests use `opencode-go/glm-5.3`/`glm-5.3`; the RAGAS judge remains a different model from the DeepSeek generator (no self-judging). Historical evidence retains the old id where it records a past run. No production-write, cloud-consent or release approval is granted by this model change.
+
+## [2026-12-09] RAG code/gate judge moves to Muse Ember 1.1 Free (max)
+
+**Decision:** The RAG rebuild's independent code/gate reviewer (`rag-judge`) now uses **Muse Ember 1.1 Free** — `opencode-go/muse-ember-1.1-free`, variant **max**. The bot's main model remains SubQ; the bot's small/fast model and RAG generation remain DeepSeek V4.1 Flash; the RAGAS judge remains GLM-5.3. The roles stay distinct; no self-judging.
+
+**Context:** Owner directive 2026-12-09. Muse Ember 1.1 Free is newly available on OpenCode Go, supports effort `max`, and is free for a limited time. The previous code/gate judge was DeepSeek V4.1 Flash.
+
+**Alternatives considered:** keep DeepSeek as the code/gate judge; use another Muse variant. Both rejected.
+
+**Consequences:** `rag-judge` reviews run on Muse Ember 1.1 Free at max; the bot orchestrator, RAG generation and RAGAS judge are unchanged. The model is free only temporarily, so its continued availability and cost require re-approval when that changes. Historical evidence retains the old judge where it records a past review. No production-write, cloud-consent or release approval.
+
+## [2026-12-09] RAG generation moves to Muse Ember 1.1 Free
+
+**Decision:** The rebuilt RAG flow now generates with **Muse Ember 1.1 Free** through the LiteLLM proxy — OpenCode Go ID `opencode-go/muse-ember-1.1-free`, proxy alias `muse-ember-1.1-free`, variant **max**. The code/gate judge is also Muse Ember; the RAGAS judge remains **GLM-5.3**, so generation and RAGAS judging are still different models (no self-judging). The bot orchestrator remains SubQ.
+
+**Context:** Owner directive 2026-12-09, following the move of the code/gate judge to Muse Ember. The model supports effort `max` and is free for a limited time. RAG generation previously used DeepSeek V4.1 Flash.
+
+**Alternatives considered:** keep DeepSeek generation; use another Muse variant; call the OpenCode Go endpoint directly instead of the proxy. Rejected: the proxy is the existing generation/egress boundary, and a direct provider change would alter the approved architecture.
+
+**Consequences:** `GENERATION_MODEL`, the generation allowlist, tests, binding spec/design and bot policy use `muse-ember-1.1-free`; the proxy config gains the model and the proxy was restarted. Existing dev metrics were generated with DeepSeek and must be re-baselined with Muse Ember before gate comparisons. Muse Ember's free availability is temporary; re-approve or re-pin when it changes. The code/gate judge and generation are now the same model, reducing code-review independence; the RAGAS judge remains independent. No production-write, cloud-consent or release approval.
